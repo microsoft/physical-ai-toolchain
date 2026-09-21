@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import contextlib
 import enum
+import json
+import os
 import pathlib
 import secrets
 import socket
@@ -516,7 +518,7 @@ def test_class2dict_rejects_tensor_exceeding_codec_limit(monkeypatch: pytest.Mon
     monkeypatch.setattr(class2dict, "_get_torch", lambda: _FakeTorch)
     _FakeTorch.allocation_count = 0
 
-    with pytest.raises(CodecLimitsError, match="tensor bytes exceed max_bytes_length=8"):
+    with pytest.raises(CodecLimitsError, match="tensor bytes 12 exceed max_bytes_length=8"):
         class2dict.from_dict(
             _tensor_wire_payload(data=b"", shape=[3]),
             cls=_FakeTensor,
@@ -524,6 +526,114 @@ def test_class2dict_rejects_tensor_exceeding_codec_limit(monkeypatch: pytest.Mon
         )
 
     assert _FakeTorch.allocation_count == 0
+
+
+_MIB = 1024 * 1024
+
+
+def test_codec_limits_default_to_8_mib_without_environment() -> None:
+    limits = safe_codec.limits_from_env({})
+
+    assert limits.max_encoded_bytes == 8 * _MIB
+    assert limits.max_bytes_length == 8 * _MIB
+
+
+@pytest.mark.parametrize(
+    ("encoded", "value", "expected"),
+    [
+        ("67108864", "33554432", (64 * _MIB, 32 * _MIB)),
+        (str(256 * _MIB), str(256 * _MIB), (256 * _MIB, 256 * _MIB)),  # the ceiling itself is allowed
+        ("33554432", None, (32 * _MIB, 8 * _MIB)),  # raising only the message limit keeps the value default
+    ],
+)
+def test_codec_limits_can_be_raised_up_to_the_ceiling(
+    encoded: str, value: str | None, expected: tuple[int, int]
+) -> None:
+    environ = {"REMOTER_MAX_ENCODED_BYTES": encoded}
+    if value is not None:
+        environ["REMOTER_MAX_BYTES_LENGTH"] = value
+
+    limits = safe_codec.limits_from_env(environ)
+
+    assert (limits.max_encoded_bytes, limits.max_bytes_length) == expected
+
+
+@pytest.mark.parametrize("name", ["REMOTER_MAX_ENCODED_BYTES", "REMOTER_MAX_BYTES_LENGTH"])
+@pytest.mark.parametrize("raw", ["0", "-1", "not-an-integer", "1e6", "", str(256 * _MIB + 1), str(4 * 1024 * _MIB)])
+def test_codec_limit_outside_1_byte_to_256_mib_is_rejected(name: str, raw: str) -> None:
+    # Keep the message limit at the ceiling so only the bad value can fail.
+    environ = {"REMOTER_MAX_ENCODED_BYTES": str(256 * _MIB), name: raw}
+
+    with pytest.raises(ValueError, match=f"{name} must be an integer from 1 to 268435456 bytes"):
+        safe_codec.limits_from_env(environ)
+
+
+def test_value_limit_cannot_exceed_message_limit() -> None:
+    with pytest.raises(
+        ValueError, match=r"REMOTER_MAX_BYTES_LENGTH \(16777216\) cannot exceed REMOTER_MAX_ENCODED_BYTES"
+    ):
+        safe_codec.limits_from_env({"REMOTER_MAX_BYTES_LENGTH": str(16 * _MIB)})
+
+
+def test_lowering_only_the_message_limit_lowers_the_value_limit_with_it() -> None:
+    limits = safe_codec.limits_from_env({"REMOTER_MAX_ENCODED_BYTES": str(4 * _MIB)})
+    assert limits.max_encoded_bytes == 4 * _MIB
+    assert limits.max_bytes_length == 4 * _MIB
+
+
+def test_codec_and_transports_share_the_configured_limits() -> None:
+    from remoter import msgtcp, msgudp
+
+    configured = safe_codec.CONFIGURED_LIMITS
+    frame_bytes = configured.max_encoded_bytes + 1 + msgsock.ENCRYPTED_MESSAGE_OVERHEAD
+    assert remoter._CODEC_LIMITS is configured
+    assert frame_bytes == msgtcp._MAX_FRAME_BYTES
+    assert frame_bytes == msgudp._MAX_WIRE_FRAME_BYTES
+
+
+def _run_limits_probe(size: int, **limits: str) -> subprocess.CompletedProcess[str]:
+    runtime_root = pathlib.Path(__file__).resolve().parents[1]
+    env = {key: value for key, value in os.environ.items() if not key.startswith("REMOTER_MAX_")}
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(runtime_root), env.get("PYTHONPATH")]))
+    env["PRINTLOGLEVEL"] = "warning"
+    env.update(limits)
+    return subprocess.run(
+        [sys.executable, "-m", "tests.codec_limits_probe", str(size)],
+        cwd=runtime_root,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+
+def _probe_result(process: subprocess.CompletedProcess[str]) -> dict[str, Any]:
+    for line in process.stdout.splitlines():
+        if line.startswith("CODEC_LIMITS_PROBE="):
+            return json.loads(line.removeprefix("CODEC_LIMITS_PROBE="))
+    raise AssertionError(f"probe printed no result\n{process.stdout}\n{process.stderr}")
+
+
+def test_message_over_8_mib_crosses_tcp_only_with_raised_limits() -> None:
+    size = 12 * _MIB  # about one float32 frame from four 480x640 cameras, over the 8 MiB default
+
+    default = _probe_result(_run_limits_probe(size))
+    raised = _probe_result(
+        _run_limits_probe(size, REMOTER_MAX_ENCODED_BYTES=str(32 * _MIB), REMOTER_MAX_BYTES_LENGTH=str(16 * _MIB))
+    )
+
+    assert default["max_encoded_bytes"] == 8 * _MIB
+    assert not default["delivered"]  # the TCP receiver closes the connection on the oversized frame
+    assert raised["max_encoded_bytes"] == 32 * _MIB
+    assert raised["payload_bytes"] > 8 * _MIB
+    assert raised["delivered"]
+
+
+def test_invalid_codec_limit_fails_when_the_runtime_starts() -> None:
+    process = _run_limits_probe(1024, REMOTER_MAX_ENCODED_BYTES=str(512 * _MIB))
+
+    assert process.returncode != 0
+    assert "REMOTER_MAX_ENCODED_BYTES must be an integer from 1 to 268435456 bytes" in process.stderr
 
 
 def test_unknown_type_fails_without_adapter_and_no_reduce_exec() -> None:

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import os
 import struct
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -28,6 +29,52 @@ class CodecLimits:
     max_collection_length: int = 100_000
     max_str_length: int = 1_048_576
     max_bytes_length: int = 8 * 1024 * 1024
+
+
+MAX_ENCODED_BYTES_ENV = "REMOTER_MAX_ENCODED_BYTES"
+MAX_BYTES_LENGTH_ENV = "REMOTER_MAX_BYTES_LENGTH"
+# Ceiling for both byte limits. A receiver buffers a whole message before decoding
+# it, so these limits bound the memory any authenticated peer can make it allocate.
+LIMIT_CEILING_BYTES = 256 * 1024 * 1024
+
+
+def _byte_limit_from_env(environ: Mapping[str, str], name: str, default: int) -> int:
+    raw = environ.get(name)
+    if raw is None:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        value = 0
+    if not 0 < value <= LIMIT_CEILING_BYTES:
+        raise ValueError(f"{name} must be an integer from 1 to {LIMIT_CEILING_BYTES} bytes (256 MiB), got {raw!r}")
+    return value
+
+
+def limits_from_env(environ: Mapping[str, str] | None = None) -> CodecLimits:
+    """Codec limits with ``REMOTER_MAX_ENCODED_BYTES`` and ``REMOTER_MAX_BYTES_LENGTH`` applied.
+
+    Both default to 8 MiB and may be raised to 256 MiB. A single value cannot be larger
+    than the message that carries it, so the value limit may not exceed the message limit;
+    when only the message limit is set below 8 MiB, the value limit follows it down.
+    """
+    environ = os.environ if environ is None else environ
+    defaults = CodecLimits()
+    max_encoded_bytes = _byte_limit_from_env(environ, MAX_ENCODED_BYTES_ENV, defaults.max_encoded_bytes)
+    max_bytes_length = _byte_limit_from_env(
+        environ, MAX_BYTES_LENGTH_ENV, min(defaults.max_bytes_length, max_encoded_bytes)
+    )
+    if max_bytes_length > max_encoded_bytes:
+        raise ValueError(
+            f"{MAX_BYTES_LENGTH_ENV} ({max_bytes_length}) cannot exceed "
+            f"{MAX_ENCODED_BYTES_ENV} ({max_encoded_bytes}); set {MAX_ENCODED_BYTES_ENV} at least as high"
+        )
+    return CodecLimits(max_encoded_bytes=max_encoded_bytes, max_bytes_length=max_bytes_length)
+
+
+# Read once at import, so the codec and every transport enforce the same limits and an
+# invalid setting fails when the process starts rather than on the first large message.
+CONFIGURED_LIMITS = limits_from_env()
 
 
 @dataclass(frozen=True)

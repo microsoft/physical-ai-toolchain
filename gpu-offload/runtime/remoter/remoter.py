@@ -33,10 +33,10 @@ from typing import Any
 from . import class2dict, msgqueue, msgsock, msgtcp, msgudp, msgunix, rmtconfig, rmtconfigkube, simplelog
 from .k8sutils_compat import utils
 from .safe_codec import (
+    CONFIGURED_LIMITS,
     AdapterContext,
     AdapterRegistry,
     CodecError,
-    CodecLimits,
     TypeAdapter,
 )
 from .safe_codec import (
@@ -55,7 +55,8 @@ class ThreadContext(threading.local):
 
 threadctx = ThreadContext()  # instantiated once per thread
 
-_CODEC_LIMITS = CodecLimits()
+
+_CODEC_LIMITS = CONFIGURED_LIMITS
 _CODEC_REGISTRY = AdapterRegistry()
 _CODEC_CONTEXT = AdapterContext(role="remoter")
 
