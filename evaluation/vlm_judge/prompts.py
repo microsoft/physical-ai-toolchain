@@ -51,6 +51,21 @@ Do not output anything after </answer>."""
 
 
 _ANSWER_RE = re.compile(r"<answer>\s*([AB])\s*</answer>", re.IGNORECASE)
+_THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_CLOSE_THINK_RE = re.compile(r"</think>", re.IGNORECASE)
+_OPEN_THINK_RE = re.compile(r"<think>", re.IGNORECASE)
+
+
+def _strip_reasoning(text: str) -> str:
+    """Remove completed, echoed-then-closed, and truncated ``<think>`` blocks."""
+    cleaned = _THINK_RE.sub("", text)
+    closing = list(_CLOSE_THINK_RE.finditer(cleaned))
+    if closing:
+        cleaned = cleaned[closing[-1].end() :]
+    opening = _OPEN_THINK_RE.search(cleaned)
+    if opening:
+        cleaned = cleaned[: opening.start()]
+    return cleaned
 
 
 def render_outcome_prompt(*, instruction: str, n_frames: int) -> str:
@@ -59,10 +74,11 @@ def render_outcome_prompt(*, instruction: str, n_frames: int) -> str:
 
 def parse_outcome_response(text: str) -> bool | None:
     """Return ``True`` (SUCCESS), ``False`` (FAILURE), or ``None`` on format violation."""
-    match = _ANSWER_RE.search(text or "")
-    if match is None:
+    cleaned = _strip_reasoning(text or "")
+    answers = {match.group(1).upper() for match in _ANSWER_RE.finditer(cleaned)}
+    if len(answers) != 1:
         return None
-    return match.group(1).upper() == "A"
+    return next(iter(answers)) == "A"
 
 
 # -------------------------------------------------------------------------
@@ -152,14 +168,13 @@ def render_process_repair_prompt(*, original_prompt: str, n_frames: int) -> str:
 
 
 _JSON_ARRAY_RE = re.compile(r"\[[^\[\]]*\]", re.DOTALL)
-_THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 
 
 def parse_process_response(text: str, *, n_frames: int) -> list[int] | None:
     """Extract exactly the requested integer scores without inventing or coercing values."""
     if not text:
         return None
-    cleaned = _THINK_RE.sub("", text)
+    cleaned = _strip_reasoning(text)
     match = _JSON_ARRAY_RE.search(cleaned)
     if match is None:
         return None
@@ -255,8 +270,9 @@ def parse_milestone_response(text: str) -> list[dict[str, object]] | None:
     """Extract the milestones list from a JSON object response, or ``None``."""
     if not text:
         return None
-    match = _MILESTONE_OBJECT_RE.search(text)
-    candidate = match.group(0) if match else text.strip()
+    cleaned = _strip_reasoning(text)
+    match = _MILESTONE_OBJECT_RE.search(cleaned)
+    candidate = match.group(0) if match else cleaned.strip()
     try:
         payload = json.loads(candidate)
     except json.JSONDecodeError:
@@ -336,7 +352,8 @@ def render_failure_prompt(*, instruction: str) -> str:
 
 def parse_failure_response(text: str) -> str | None:
     """Return the snake_case failure-mode label, or ``None`` on format violation."""
-    match = _FAILURE_LETTER_RE.search(text or "")
-    if match is None:
+    cleaned = _strip_reasoning(text or "")
+    letters = {match.group(1).upper() for match in _FAILURE_LETTER_RE.finditer(cleaned)}
+    if len(letters) != 1:
         return None
-    return _FAILURE_LABEL_BY_LETTER.get(match.group(1).upper())
+    return _FAILURE_LABEL_BY_LETTER.get(next(iter(letters)))

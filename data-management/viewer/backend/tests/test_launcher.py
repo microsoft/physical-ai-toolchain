@@ -8,6 +8,7 @@ import shutil
 import socket
 import subprocess
 from collections.abc import Iterator
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -64,7 +65,14 @@ def launcher(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     shutil.copy2(uvicorn, backend_bin / "python")
     (backend / ".env").write_text(f"DATA_DIR={root}\n", encoding="utf-8")
 
-    for name in ("DATA_DIR", "VLM_JUDGE_ENABLED", "VLM_JUDGE_BACKEND", "LOG_LEVEL", "CURATION_RELEASE_AZUREML_ENABLED"):
+    for name in (
+        "DATA_DIR",
+        "VLM_JUDGE_ENABLED",
+        "VLM_JUDGE_BACKEND",
+        "VLM_JUDGE_PROVIDERS",
+        "LOG_LEVEL",
+        "CURATION_RELEASE_AZUREML_ENABLED",
+    ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("PATH", f"{backend_bin}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("HEALTH_TIMEOUT", "5")
@@ -212,6 +220,20 @@ def test_judge_runtime_uses_frozen_evaluator_profile(
     assert _option_value(calls[0], "--python") == "3.12"
     assert "--group" not in calls[0]
     assert calls[1] == ["pip", "check", "--python", str(launcher.parent / "backend/.venv/bin/python")]
+
+
+def test_named_endpoint_adds_http_client_alongside_local_judge(launcher: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("VLM_JUDGE_ENABLED", "true")
+    monkeypatch.setenv("VLM_JUDGE_BACKEND", "qwen3-vl")
+    with (launcher.parent / "backend/.env").open("a") as settings:
+        settings.write('VLM_JUDGE_PROVIDERS={"nano":{"model_id":"nano","base_url":"http://localhost:8001/v1"}}\n')
+    result = subprocess.run(
+        ["bash", str(launcher), "--backend"], capture_output=True, text=True, timeout=LAUNCH_TIMEOUT, check=False
+    )
+    assert result.returncode == 23, result.stdout + result.stderr
+    sync = shlex.split((launcher.parent / "backend/uv-calls.txt").read_text().splitlines()[0])
+    extras = {right for left, right in pairwise(sync) if left == "--extra"}
+    assert {"openai", "qwen3-vl"} <= extras
 
 
 @pytest.mark.parametrize(("log_level", "expected_level"), [(None, "info"), ("debug", "debug")])

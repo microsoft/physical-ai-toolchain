@@ -45,7 +45,7 @@ from physical_ai_curation.adapters.local_dataset import LocalDatasetResolver
 from physical_ai_curation.adapters.local_storage import LocalCurationStorage
 from physical_ai_curation.application import apply_judge_result
 from physical_ai_curation.jobs import DatasetResolver, JudgeJobs, fingerprint
-from physical_ai_curation.models import EPISODE_KEY_PATTERN, EpisodeIndexKey, validate_json_integer
+from physical_ai_curation.models import EPISODE_KEY_PATTERN, EpisodeIndexKey, JudgeProviderId, validate_json_integer
 from physical_ai_curation.saved_input import SavedInputError
 from physical_ai_curation.storage import CurationStorage, JobStore
 
@@ -72,6 +72,7 @@ class JobOptions(BaseModel):
     """Caller-controlled options, separate from operator-owned runtime identity."""
 
     model_config = ConfigDict(extra="forbid")
+    provider: JudgeProviderId = "default"
     views: list[
         Annotated[
             str,
@@ -557,6 +558,8 @@ def build_router(
         executor = ServiceExecutor(service)
 
     def prepare_config(options: dict[str, Any]) -> dict[str, Any]:
+        if options.get("provider", "default") != "default":
+            raise HTTPException(status_code=404, detail="Unknown judge provider")
         if executor is None:
             raise HTTPException(status_code=503, detail="Judge unavailable")
         return executor.configuration(options)

@@ -950,6 +950,119 @@ def test_get_returns_uncached_status_initially(vlm_client: TestClient) -> None:
     assert body["prompt_version"].startswith("outcome-mcq-v1")
 
 
+def test_named_provider_routes_job_and_isolates_evidence_and_cache(
+    tmp_path: Path, restore_default_app: pytest.MonkeyPatch
+) -> None:
+    import openai
+    from evaluation.vlm_judge.backend import EchoBackend
+    from evaluation.vlm_judge.openai_shim import build_app
+
+    endpoint = {"model_id": "local-reasoner", "base_url": "http://localhost:8001/v1", "revision": "a" * 40}
+    restore_default_app.setenv("VLM_JUDGE_PROVIDERS", json.dumps({"cosmos": endpoint, "standby": endpoint}))
+    restore_default_app.setenv("OPENAI_API_KEY", "must-not-be-forwarded")
+    _build_dataset(tmp_path / DATASET_ID, instruction=INSTRUCTION)
+    client = _reload_app(restore_default_app, tmp_path)
+    backend = EchoBackend()
+    backend.name = endpoint["model_id"]
+    constructor = openai.OpenAI
+    path = f"/api/datasets/{DATASET_ID}/episodes/0/judge"
+    with TestClient(build_app(backend)) as shim:
+
+        def local_client(**kwargs: Any) -> openai.OpenAI:
+            assert kwargs["api_key"] == "EMPTY"
+            return constructor(http_client=shim, **kwargs)
+
+        restore_default_app.setattr(openai, "OpenAI", local_client)
+        assert client.get("/api/judge/providers").json() == {"providers": ["default", "cosmos", "standby"]}
+        response = client.post(path, json={"provider": "cosmos"})
+        job = _finish_job(client, response)
+
+    assert (job["status"], job["judged"], job["applied"]) == ("succeeded", 1, 0)
+    assert job["config"]["execution"]["revision"] == endpoint["revision"]
+    assert endpoint["base_url"] not in json.dumps(job["config"])
+    evidence = client.get("/api/judge/results", params={"dataset_id": DATASET_ID, "episode_index": 0}).json()["items"]
+    assert evidence[0]["result"]["judge_model"] == endpoint["model_id"]
+    assert evidence[0]["config_revision"] == job["config_revision"]
+    assert client.get(path, params={"provider": "cosmos"}).json()["cached"] is True
+    assert client.get(path, params={"provider": "standby"}).json()["cached"] is False
+    assert job["config"]["execution"]["provider"] == "cosmos"
+    assert client.get(path).json()["cached"] is False
+    default = _finish_job(client, client.post(path, json={}))
+    assert default["targets"][0]["result"]["judge_model"] == "echo"
+    assert default["config_revision"] != job["config_revision"]
+
+
+@pytest.mark.parametrize("batch", [False, True])
+def test_unknown_provider_is_rejected_before_job_acceptance(vlm_client: TestClient, batch: bool) -> None:
+    path = f"/api/datasets/{DATASET_ID}/episodes/0/judge"
+    options = {"provider": "not-configured"}
+    response = (
+        vlm_client.post(
+            "/api/judge/jobs",
+            json={"dataset_id": DATASET_ID, "episode_indices": [0], "options": options},
+            headers={"Idempotency-Key": "unknown-provider"},
+        )
+        if batch
+        else vlm_client.post(path, json=options)
+    )
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Unknown judge provider"
+
+
+@pytest.mark.parametrize("removed", [False, True], ids=["retargeted", "removed"])
+def test_recovered_job_does_not_reroute_to_a_different_provider(
+    tmp_path: Path, restore_default_app: pytest.MonkeyPatch, removed: bool
+) -> None:
+    endpoint = {"base_url": "http://localhost:8001/v1", "model_id": "original"}
+    restore_default_app.setenv("VLM_JUDGE_PROVIDERS", json.dumps({"local": endpoint}))
+    _build_dataset(tmp_path / DATASET_ID, instruction=INSTRUCTION)
+    client = _reload_app(restore_default_app, tmp_path)
+    response = client.post(f"/api/datasets/{DATASET_ID}/episodes/0/judge", json={"provider": "local"})
+    assert response.status_code == 202, response.text
+
+    updated = {} if removed else {"local": {**endpoint, "model_id": "replacement"}}
+    restore_default_app.setenv("VLM_JUDGE_PROVIDERS", json.dumps(updated))
+    recovered = _reload_app(restore_default_app, tmp_path)
+    # Reading status initializes the recovered job store without starting a worker.
+    assert recovered.get(response.headers["Location"]).json()["status"] == "queued"
+    completed = _finish_job(recovered, response)
+    assert completed["status"] == "failed"
+    assert completed["errors"] == 1 and completed["judged"] == 0
+    assert completed["targets"][0]["result"] is None
+
+
+def test_sample_approval_cannot_authorize_another_provider(
+    tmp_path: Path, restore_default_app: pytest.MonkeyPatch
+) -> None:
+    from physical_ai_curation.models import DatasetLabelsFile
+    from physical_ai_curation.saved_input import label_baseline
+
+    restore_default_app.setenv(
+        "VLM_JUDGE_PROVIDERS", '{"other":{"base_url":"http://localhost:8001/v1","model_id":"another-model"}}'
+    )
+    dataset = tmp_path / DATASET_ID
+    _build_dataset(dataset, instruction=INSTRUCTION)
+    labels = DatasetLabelsFile(dataset_id=DATASET_ID, episodes={"0": ["SUCCESS"]})
+    (dataset / "meta" / "episode_labels.json").write_text(labels.model_dump_json())
+    client = _reload_app(restore_default_app, tmp_path)
+    path = "/api/judge/jobs"
+    snapshot = client.get(f"/api/datasets/{DATASET_ID}/episodes/0/judge/snapshot").json()["snapshot_id"]
+    base = {"dataset_id": DATASET_ID, "episode_indices": [0], "snapshot_ids": {"0": snapshot}}
+    reference = {"snapshot_id": snapshot, "labels_revision": label_baseline(labels, 0)["revision"]}
+    sample = _finish_job(
+        client,
+        client.post(
+            path, json={**base, "mode": "sample", "samples": {"0": reference}}, headers={"Idempotency-Key": "sample"}
+        ),
+    )
+    approval = client.post(f"{path}/{sample['id']}/approve", json={})
+    assert approval.status_code == 201, approval.text
+    batch = {**base, "mode": "judge", "approval_id": approval.json()["id"]}
+    mismatch = client.post(path, json={**batch, "options": {"provider": "other"}}, headers={"Idempotency-Key": "other"})
+    assert mismatch.status_code == 409, mismatch.text
+    assert _finish_job(client, client.post(path, json=batch, headers={"Idempotency-Key": "approved"}))["judged"] == 1
+
+
 def test_get_reports_disabled_when_service_is_unavailable(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -960,7 +1073,7 @@ def test_get_reports_disabled_when_service_is_unavailable(
 
     import src.api.routers.vlm_judge as router_mod
 
-    monkeypatch.setattr(router_mod, "get_vlm_judge_service", lambda _config: None)
+    monkeypatch.setattr(router_mod, "get_vlm_judge_service", lambda _config, _provider: None)
 
     rsp = client.get(f"/api/datasets/{DATASET_ID}/episodes/0/judge")
     assert rsp.status_code == 200
@@ -1205,8 +1318,8 @@ def test_backend_and_pin_changes_invalidate_service_and_viewer_cache(
         ("qwen3-vl", "b" * 40, False),
     ]:
         service = JudgeService(replace(base, backend=replace(base.backend, kind=kind, revision=revision)))
-        monkeypatch.setattr(router_mod, "get_vlm_judge_service", lambda _config, selected=service: selected)
-        monkeypatch.setattr(service_mod, "_service", service)
+        monkeypatch.setattr(router_mod, "get_vlm_judge_service", lambda _config, _provider, selected=service: selected)
+        monkeypatch.setitem(service_mod._services, "default", service)
         if hasattr(vlm_client.app.state, "judge_jobs"):
             del vlm_client.app.state.judge_jobs
         before = vlm_client.get(path).json()

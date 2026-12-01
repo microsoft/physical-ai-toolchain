@@ -30,6 +30,7 @@ def validate_json_integer(value: object) -> object:
 
 
 JsonInteger = Annotated[int, BeforeValidator(validate_json_integer)]
+JudgeProviderId = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")]
 
 EPISODE_KEY_PATTERN = r"^-?[0-9]+$(?![\s\S])"
 

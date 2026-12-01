@@ -2,7 +2,7 @@
 title: Dataset Analysis Tool
 description: Run and configure the web application for analyzing and annotating episode-based robotics datasets
 author: Microsoft
-ms.date: 2026-11-05
+ms.date: 2026-11-25
 ms.topic: overview
 ---
 
@@ -390,6 +390,7 @@ container build profiles and Azure setup, see the
 | `VLM_JUDGE_MODEL_REVISION` | Unset                         | Required full Hub commit SHA for native Qwen; omit for explicit local model directories |
 | `VLM_JUDGE_BASE_URL`       | —                             | OpenAI-compatible server URL (`openai-compat` only)                                     |
 | `VLM_JUDGE_API_KEY`        | —                             | API key for non-Azure endpoints; ignored for Azure endpoints                            |
+| `VLM_JUDGE_PROVIDERS`      | `{}`                          | Named OpenAI-compatible endpoints available for per-job selection                       |
 | `VLM_JUDGE_N_FRAMES`       | `12`                          | Frames sampled per episode                                                              |
 | `VLM_JUDGE_PROCESS_METHOD` | `gvl`                         | Process-reward method: `gvl` (shuffle-and-rank) or `chronological`                      |
 | `VLM_JUDGE_CACHE_DIR`      | Unset                         | Disposable inference cache, not durable job authority                                   |
@@ -410,6 +411,36 @@ Hub pin. Existing viewer authentication and CSRF remain unchanged; standalone
 `VLM_JUDGE_ALLOW_UNAUTHENTICATED`, `VLM_JUDGE_DATASETS` and `VLM_JUDGE_LOCAL_ACTOR`
 do not govern this router.
 Viewer media must remain inside its dataset directory, including metadata-derived paths.
+
+#### Choose a provider per job
+
+`GET /api/judge/providers` lists the configured names. Omit `provider` or use
+`default` to keep using `VLM_JUDGE_BACKEND`. To use another provider, set
+`"provider": "cosmos"` in the episode judge POST body or `options.provider` in a
+sample or dataset job. Read that provider's cache with
+`GET /api/datasets/{id}/episodes/{index}/judge?provider=cosmos`. Named jobs record
+the alias in `config.execution.provider`; approving a sample for one provider
+does not approve another.
+
+Define the allowed endpoints in `VLM_JUDGE_PROVIDERS` before starting the viewer.
+The [environment example](backend/.env.example) shows a loopback Cosmos configuration.
+Clients cannot supply a URL, model ID, or credential. For authenticated endpoints,
+`api_key_env` names a separate secret in the viewer environment; named providers
+do not inherit `OPENAI_API_KEY`. Outside loopback, use HTTPS. Selected frames and
+the saved instruction go to the endpoint, so only configure approved destinations.
+For Compose, include `openai` in `JUDGE_EXTRAS` when building the backend and
+pass any endpoint-specific secret variables to the backend container.
+
+To serve [Cosmos3-Nano](https://huggingface.co/nvidia/Cosmos3-Nano) locally, run
+the following from the repository root in a CUDA-compatible evaluator environment
+with the `api` and `qwen3-vl` extras. The shim loads the native Transformers
+reasoner, not the diffusion generator. `--device-map cuda:0` requires GPU placement.
+
+```bash
+python -m evaluation.vlm_judge.openai_shim --host 127.0.0.1 --port 8001 \
+  --model-id nvidia/Cosmos3-Nano \
+  --model-revision 45666784803b3a7ad577e0def405f9afcc3bddb2 --device-map cuda:0
+```
 
 > [!NOTE]
 > **Process-reward method (`VLM_JUDGE_PROCESS_METHOD`).** The per-frame progress

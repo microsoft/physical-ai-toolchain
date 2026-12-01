@@ -239,6 +239,7 @@ start_backend() {
         --extra analysis --extra export --extra azure --extra auth
     )
     local judge_extra=""
+    local judge_providers="${VLM_JUDGE_PROVIDERS:-}"
     local should_install_vlm_judge=false
     local azureml_enabled="${CURATION_RELEASE_AZUREML_ENABLED:-}"
     if [[ -z "${azureml_enabled}" ]] && [[ -f "${BACKEND_DIR}/.env" ]]; then
@@ -273,6 +274,12 @@ start_backend() {
             judge_extra="qwen3-vl"
         elif [[ "${VLM_JUDGE_BACKEND:-echo}" == "openai-compat" ]]; then
             judge_extra="openai"
+        fi
+        if [[ ! -v VLM_JUDGE_PROVIDERS && -f "${BACKEND_DIR}/.env" ]]; then
+            judge_providers="$(sed -n 's/^VLM_JUDGE_PROVIDERS=//p' "${BACKEND_DIR}/.env" | tail -n 1)"
+        fi
+        if [[ "${judge_extra}" != "openai" && -n "${judge_providers}" && "${judge_providers}" != "{}" ]]; then
+            backend_sync_args+=(--extra openai)
         fi
     fi
 

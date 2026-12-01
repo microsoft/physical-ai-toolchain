@@ -24,6 +24,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi import Path as PathParam
+from physical_ai_curation.models import JudgeProviderId
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 from ..auth import PrincipalContext, require_principal_context
@@ -80,6 +81,11 @@ def build_optional_job_router() -> APIRouter:
     from physical_ai_curation.api import build_job_router
 
     router = APIRouter(responses=error_responses(400, 404, 409, 503))
+
+    @router.get("/providers")
+    def list_providers(config: AppConfig = Depends(get_app_config)) -> dict[str, list[str]]:
+        return {"providers": ["default", *sorted(config.vlm_judge_providers)]}
+
     router.include_router(
         build_job_router(
             get_judge_jobs,
@@ -107,6 +113,7 @@ class JudgeRequest(SanitizedModel):
     """Optional overrides on a per-call basis."""
 
     model_config = ConfigDict(extra="forbid")
+    provider: JudgeProviderId = "default"
     snapshot_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     annotation_author_id: str | None = Field(default=None, min_length=1, max_length=256)
 
@@ -203,13 +210,14 @@ async def get_saved_input_snapshot(
 async def get_episode_judgment(
     dataset_id: str = Depends(_judge_dataset_id),
     episode_idx: int = Depends(path_int_param("episode_idx", ge=0)),
+    provider: JudgeProviderId = "default",
     service: DatasetService = Depends(get_dataset_service),
     config: AppConfig = Depends(get_app_config),
     principal: PrincipalContext = Depends(require_principal_context),
     annotations: AnnotationService = Depends(get_annotation_service),
 ) -> JudgeStatus:
     """Return any cached judgment for ``(dataset_id, episode_idx)`` without inference."""
-    judge_service = get_vlm_judge_service(config)
+    judge_service = get_vlm_judge_service(config, provider)
     if judge_service is None:
         return JudgeStatus(enabled=False, cached=False)
 
@@ -273,7 +281,7 @@ async def run_episode_judgment(
     annotations: AnnotationService = Depends(get_annotation_service),
 ) -> dict[str, Any]:
     """Persist a one-target job before responding; the worker owns inference."""
-    judge_service = get_vlm_judge_service(config)
+    judge_service = get_vlm_judge_service(config, payload.provider)
     if judge_service is None:
         raise HTTPException(
             status_code=503,

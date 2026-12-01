@@ -51,6 +51,7 @@ def test_given_echo_shim_when_querying_health_and_models_then_lists_the_served_m
     [
         ({"messages": [], "stream": True}, 400, "Streaming is not supported"),
         ({"messages": [], "max_tokens": 0}, 422, ""),
+        ({"model": "another-provider", "messages": []}, 404, "Requested model is not served here"),
         (
             {
                 "messages": [
@@ -73,7 +74,7 @@ def test_given_echo_shim_when_querying_health_and_models_then_lists_the_served_m
             "Remote image URLs are disabled",
         ),
     ],
-    ids=["streaming", "invalid-token-limit", "file-url", "remote-url"],
+    ids=["streaming", "invalid-token-limit", "wrong-model", "file-url", "remote-url"],
 )
 def test_given_unsupported_shim_request_when_completing_then_rejects_request(
     body: dict[str, object], status: int, detail: str, monkeypatch: pytest.MonkeyPatch
@@ -125,7 +126,7 @@ def test_given_shim_launch_arguments_when_starting_then_forwards_model_and_serve
     serve = mocker.Mock()
     uvicorn.run = serve
     monkeypatch.setitem(sys.modules, "uvicorn", uvicorn)
-    model = mocker.patch.object(openai_shim, "Qwen3VLBackend", return_value=openai_shim.EchoBackend())
+    model = mocker.patch.object(openai_shim, "TransformersBackend", return_value=openai_shim.EchoBackend())
 
     result = openai_shim.main(
         [

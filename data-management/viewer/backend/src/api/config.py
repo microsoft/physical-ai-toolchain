@@ -18,6 +18,9 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
+from physical_ai_curation.models import JudgeProviderId
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, TypeAdapter, ValidationError, field_validator
+
 from .detection_constants import ALLOWED_DETECTION_MODELS
 
 logger = logging.getLogger(__name__)
@@ -25,6 +28,42 @@ logger = logging.getLogger(__name__)
 _DEFAULT_CORS = (
     "http://localhost:5173,http://localhost:5174,http://localhost:5175,http://localhost:5176,http://localhost:5177"
 )
+
+
+class JudgeEndpoint(BaseModel):
+    """An operator-approved OpenAI-compatible model endpoint."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    model_id: str = Field(pattern=r"^\S+$")
+    base_url: HttpUrl
+    revision: str | None = Field(default=None, pattern=r"^[a-fA-F0-9]{40}$")
+    api_key_env: str | None = Field(default=None, pattern=r"^[A-Z_][A-Z0-9_]*$")
+
+    @field_validator("base_url")
+    @classmethod
+    def validate_endpoint(cls, url: HttpUrl) -> HttpUrl:
+        if url.username or url.password or url.query is not None or url.fragment is not None:
+            raise ValueError("Judge endpoints cannot include credentials, query strings or fragments")
+        if url.scheme != "https" and url.host not in {"127.0.0.1", "localhost", "[::1]"}:
+            raise ValueError("Judge endpoints outside loopback require HTTPS")
+        return url
+
+
+def _judge_endpoints() -> Mapping[str, JudgeEndpoint]:
+    try:
+        endpoints = TypeAdapter(dict[JudgeProviderId, JudgeEndpoint]).validate_json(
+            os.environ.get("VLM_JUDGE_PROVIDERS") or "{}"
+        )
+    except ValidationError:
+        raise ValueError(
+            "Invalid VLM_JUDGE_PROVIDERS: expected named model endpoints with valid IDs and URLs"
+        ) from None
+    if "default" in endpoints:
+        raise ValueError("VLM_JUDGE_PROVIDERS cannot redefine the default provider")
+    for name, endpoint in endpoints.items():
+        if endpoint.api_key_env and not os.environ.get(endpoint.api_key_env):
+            raise ValueError(f"Missing API key environment variable for judge provider {name}")
+    return MappingProxyType(endpoints)
 
 
 @dataclass(frozen=True)
@@ -92,13 +131,16 @@ class AppConfig:
     """Model identifier for the chosen backend."""
 
     vlm_judge_model_revision: str | None = None
-    """Immutable HF commit SHA pinning the qwen3-vl model download; None uses the mutable default branch."""
+    """Required full HF commit SHA for a Hub model; omit for an explicit local directory."""
 
     vlm_judge_base_url: str | None = None
     """OpenAI-compatible base URL (vLLM, NIM, Azure OpenAI)."""
 
     vlm_judge_api_key: str | None = None
     """API key for the OpenAI-compatible backend."""
+
+    vlm_judge_providers: Mapping[str, JudgeEndpoint] = field(default_factory=lambda: MappingProxyType({}))
+    """Additional endpoints selectable by name, never by caller-supplied URL."""
 
     vlm_judge_n_frames: int = 12
     """Number of frames sampled per episode."""
@@ -213,6 +255,7 @@ def load_config(env_path: Path | None = None) -> AppConfig:
         vlm_judge_model_revision=vlm_judge_model_revision,
         vlm_judge_base_url=vlm_judge_base_url,
         vlm_judge_api_key=vlm_judge_api_key,
+        vlm_judge_providers=_judge_endpoints(),
         vlm_judge_n_frames=vlm_judge_n_frames,
         vlm_judge_process_method=vlm_judge_process_method,
         vlm_judge_cache_dir=vlm_judge_cache_dir,

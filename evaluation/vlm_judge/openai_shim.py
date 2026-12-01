@@ -1,7 +1,7 @@
-"""Minimal OpenAI-compatible chat-completions shim for Qwen3VLBackend.
+"""OpenAI-compatible chat completions for a native Transformers VLM.
 
 A thin FastAPI app that exposes ``POST /v1/chat/completions`` so any
-OpenAI-compatible client can drive a locally-loaded ``Qwen3VLBackend``.
+OpenAI-compatible client can drive a locally loaded image-text-to-text model.
 Use it as the standalone model server when vLLM / NIM / Azure OpenAI is
 not available — the dataviewer (or any other consumer) then connects
 via ``VLM_JUDGE_BACKEND=openai-compat`` and ``VLM_JUDGE_BASE_URL=
@@ -27,7 +27,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from .backend import EchoBackend, GenerationConfig, JudgeBackend, Qwen3VLBackend
+from .backend import EchoBackend, GenerationConfig, JudgeBackend, TransformersBackend
 from .swagger_ui import install_responsive_swagger_ui
 
 # Remote image fetching is OFF by default: the shim runs untrusted-input
@@ -69,7 +69,7 @@ def build_app(backend: JudgeBackend):
     """Build a FastAPI app that serves OpenAI-compatible chat completions."""
     from fastapi import FastAPI, HTTPException
 
-    app = FastAPI(title="Qwen3-VL OpenAI-compat shim", version="0.1.0", docs_url=None)
+    app = FastAPI(title="VLM OpenAI-compatible model server", version="0.1.0", docs_url=None)
     install_responsive_swagger_ui(app)
 
     @app.get("/health")
@@ -92,6 +92,8 @@ def build_app(backend: JudgeBackend):
 
     @app.post("/v1/chat/completions")
     def chat_completions(request: ChatCompletionRequest) -> dict[str, Any]:
+        if request.model is not None and request.model != backend.name:
+            raise HTTPException(status_code=404, detail="Requested model is not served here")
         if request.stream:
             raise HTTPException(status_code=400, detail="Streaming is not supported")
         system_prompt, user_prompt, images = _flatten_messages(request.messages)
@@ -204,7 +206,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
     _LOGGER.info("Loading %s on device_map=%s dtype=%s", args.model_id, args.device_map, args.dtype)
-    backend = Qwen3VLBackend(
+    backend = TransformersBackend(
         model_id=args.model_id,
         revision=args.model_revision,
         device_map=args.device_map,

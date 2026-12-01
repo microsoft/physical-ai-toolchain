@@ -55,16 +55,19 @@ class JudgeBackend(ABC):
 # -------------------------------------------------------------------------
 
 
-class Qwen3VLBackend(JudgeBackend):
-    """Local Qwen3-VL judge backed by Hugging Face transformers.
+class TransformersBackend(JudgeBackend):
+    """Local judge for native Transformers image-text-to-text checkpoints.
 
-    Defaults to ``Qwen/Qwen3-VL-4B-Instruct`` which fits on a 24GB GPU in
-    bf16. Larger variants (``8B``, ``30B-A3B``) work the same way; pass the
-    model id via ``model_id`` and adjust ``dtype`` / ``device_map`` as needed.
     Hub models require ``revision`` as a full commit SHA. Explicit absolute,
     ``./`` or ``../`` directories load offline without a revision. Repository
     Python code is never enabled.
     """
+
+    @staticmethod
+    def _load_model(*, model_id: str, **kwargs: Any) -> Any:
+        from transformers import AutoModelForImageTextToText
+
+        return AutoModelForImageTextToText.from_pretrained(model_id, **kwargs)
 
     def __init__(
         self,
@@ -107,7 +110,7 @@ class Qwen3VLBackend(JudgeBackend):
             trust_remote_code=trust_remote_code,
             local_files_only=local_files_only,
         )
-        self._model = _load_qwen3_vl_model(
+        self._model = self._load_model(
             model_id=model_id,
             revision=revision,
             device_map=device_map,
@@ -210,6 +213,12 @@ def _load_qwen3_vl_model(
     raise RuntimeError(
         f"Unable to load {model_id} with installed transformers; last error: {last_err}",
     )
+
+
+class Qwen3VLBackend(TransformersBackend):
+    """Local Qwen3-VL judge with the existing Qwen-specific loader selection."""
+
+    _load_model = staticmethod(_load_qwen3_vl_model)
 
 
 # -------------------------------------------------------------------------

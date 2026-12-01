@@ -433,6 +433,68 @@ def test_returns_none_when_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
     assert vjs.get_vlm_judge_service(_config(monkeypatch, enabled=False)) is None
 
 
+@pytest.mark.parametrize(
+    ("name", "fields"),
+    [
+        ("default", {}),
+        ("bad/name", {}),
+        ("cosmos", {"base_url": "http://untrusted.example/v1"}),
+        ("cosmos", {"base_url": "https://user:secret@example.invalid/v1"}),
+        ("cosmos", {"api_key": "inline-secret"}),
+        ("cosmos", {"api_key_env": "SYNTHETIC_MISSING_PROVIDER_KEY"}),
+    ],
+)
+def test_invalid_named_endpoint_fails_configuration_without_disclosing_secrets(
+    monkeypatch: pytest.MonkeyPatch, name: str, fields: dict[str, str]
+) -> None:
+    monkeypatch.delenv("SYNTHETIC_MISSING_PROVIDER_KEY", raising=False)
+    monkeypatch.setenv(
+        "VLM_JUDGE_PROVIDERS", json.dumps({name: {"base_url": "http://localhost/v1", "model_id": "example", **fields}})
+    )
+    with pytest.raises(ValueError) as error:
+        load_config()
+    assert "secret" not in str(error.value)
+
+
+def test_named_endpoint_uses_scoped_api_key_env_and_omits_secrets_from_identity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("VLM_JUDGE_ENABLED", "true")
+    monkeypatch.setenv("VLM_JUDGE_BACKEND", "echo")
+    monkeypatch.setenv("OPENAI_API_KEY", "default-openai-secret")
+    monkeypatch.setenv("VLM_JUDGE_API_KEY", "default-judge-secret")
+    monkeypatch.setenv("SYNTHETIC_COSMOS_TOKEN", "scoped-cosmos-secret")
+    monkeypatch.setenv(
+        "VLM_JUDGE_PROVIDERS",
+        json.dumps(
+            {
+                "cosmos": {
+                    "model_id": "nvidia/Cosmos3-Nano",
+                    "base_url": "https://cosmos.example.invalid/v1",
+                    "api_key_env": "SYNTHETIC_COSMOS_TOKEN",
+                },
+                "local": {
+                    "model_id": "nvidia/Cosmos-Reason2-2B",
+                    "base_url": "http://127.0.0.1:18453/v1",
+                },
+            }
+        ),
+    )
+
+    config = load_config()
+    cosmos_service = vjs.get_vlm_judge_service(config, "cosmos")
+    local_service = vjs.get_vlm_judge_service(config, "local")
+
+    assert cosmos_service is not None
+    assert local_service is not None
+    assert cosmos_service.config.backend.api_key == "scoped-cosmos-secret"
+    assert local_service.config.backend.api_key == "EMPTY"
+    identity_json = json.dumps(cosmos_service.execution_config)
+    assert "scoped-cosmos-secret" not in identity_json
+    assert "cosmos.example.invalid" not in identity_json
+    assert cosmos_service.execution_config["provider"] == "cosmos"
+
+
 def _write_cli_metadata(root: Path, instruction: str, indices: tuple[int, ...]) -> None:
     (root / "meta").mkdir()
     (root / "meta" / "info.json").write_text(

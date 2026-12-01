@@ -32,6 +32,28 @@ class TestOutcomeParser:
         assert parse_outcome_response("") is None
         assert parse_outcome_response("<answer>Z</answer>") is None
 
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            ("<think>compare <answer>A</answer> and <answer>B</answer></think><answer>B</answer>", False),
+            (
+                "<think>...</think>\nReasoning:\n<answer>A</answer> - SUCCESS\n"
+                "<answer>B</answer> - FAILURE\n</think>\n<answer>B</answer>",
+                False,
+            ),
+            ("<think>maybe <answer>A</answer> because the gripper", None),
+            ("<answer>A</answer> or <answer>B</answer>", None),
+        ],
+        ids=[
+            "think-discusses-both",
+            "echoed-think-then-closing-tag",
+            "truncated-unclosed-think",
+            "conflicting-answers",
+        ],
+    )
+    def test_ignores_reasoning_tags_and_rejects_ambiguous_answers(self, text: str, expected: bool | None) -> None:
+        assert parse_outcome_response(text) is expected
+
 
 class TestProcessParser:
     def test_given_malformed_array_when_parsing_then_rejects_without_coercion(self) -> None:
@@ -107,6 +129,15 @@ class TestMilestoneParser:
     def test_rejects_missing_milestones(self) -> None:
         assert parse_milestone_response('{"steps": []}') is None
 
+    def test_ignores_json_inside_think_block(self) -> None:
+        text = (
+            '<think>draft: {"milestones": [{"name": "draft", "completed": false}]}</think>'
+            '{"milestones": [{"name": "approach", "completed": true, "frame_range": "0-2", "evidence": "moves"}]}'
+        )
+        out = parse_milestone_response(text)
+        assert out is not None
+        assert [m["name"] for m in out] == ["approach"]
+
 
 class TestFailureParser:
     def test_parses_letter(self) -> None:
@@ -116,6 +147,18 @@ class TestFailureParser:
     def test_invalid_letter(self) -> None:
         assert parse_failure_response("<answer>Z</answer>") is None
         assert parse_failure_response("nothing here") is None
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            ("<think>could be <answer>A</answer> or <answer>C</answer></think><answer>C</answer>", "dropped"),
+            ("<think>maybe <answer>A</answer> truncated", None),
+            ("<answer>A</answer> or <answer>C</answer>", None),
+        ],
+        ids=["think-discusses-options", "truncated-unclosed-think", "conflicting-answers"],
+    )
+    def test_ignores_reasoning_tags_and_rejects_ambiguous_failure_modes(self, text: str, expected: str | None) -> None:
+        assert parse_failure_response(text) is expected
 
 
 class TestShuffleAnchor:

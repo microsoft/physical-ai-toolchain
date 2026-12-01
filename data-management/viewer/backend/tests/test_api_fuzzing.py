@@ -434,6 +434,19 @@ def _generation_meta(mode: schemathesis.GenerationMode) -> CaseMetadata:
     )
 
 
+@pytest.mark.parametrize("api_schema", [True], indirect=True, ids=["vlm"])
+def test_valid_but_unconfigured_provider_is_a_missing_resource(api_schema: OpenApiSchema) -> None:
+    operation = api_schema["/api/datasets/{dataset_id}/episodes/{episode_idx}/judge"]["GET"]
+    response = api_schema.make_case(
+        operation=operation,
+        path_parameters={"dataset_id": "sample", "episode_idx": 0},
+        query={"provider": "unconfigured"},
+        meta=_generation_meta(schemathesis.GenerationMode.POSITIVE),
+    ).call_and_validate()
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Unknown judge provider"
+
+
 def _call_body_contract(
     api_schema: OpenApiSchema,
     path: str,

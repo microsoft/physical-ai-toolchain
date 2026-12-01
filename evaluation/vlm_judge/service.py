@@ -48,6 +48,8 @@ class BackendConfig:
     api_key: str | None = None
     device_map: str = "auto"
     dtype: str = "bfloat16"
+    provider: str | None = None
+    """Operator-selected endpoint alias, included in named providers' cache and evidence identity."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,6 +91,7 @@ class JudgeService:
             model_locator = str(Path(model_locator).resolve())
         return {
             "backend": backend.kind,
+            **({"provider": backend.provider} if backend.provider is not None else {}),
             "model_id": model_locator,
             "revision": backend.revision.lower() if backend.revision else None,
             "deployment": hashlib.sha256((backend.base_url or "").encode("utf-8")).hexdigest(),

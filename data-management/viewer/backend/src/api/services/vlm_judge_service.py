@@ -9,6 +9,7 @@ first request so importing this module does not load model weights.
 from __future__ import annotations
 
 import logging
+import os
 from dataclasses import replace
 from pathlib import Path
 from threading import Lock
@@ -24,32 +25,33 @@ from .label_storage import BlobLabelStorage, LocalLabelStorage
 from .saved_input_service import ViewerDatasetResolver
 
 if TYPE_CHECKING:
+    from evaluation.vlm_judge import JudgeService
     from physical_ai_curation.jobs import JudgeJobs
     from physical_ai_curation.saved_input import SavedInputSnapshot
     from physical_ai_dataset_io.lerobot import EpisodeRecord
 
 logger = logging.getLogger(__name__)
 
-_service = None
+_services: dict[str, JudgeService] = {}
 _service_lock = Lock()
 _PROCESS_METHODS = ("gvl", "chronological")
 
 
-def get_vlm_judge_service(config: AppConfig):
-    """Return the singleton ``JudgeService``, building it on first call.
+def get_vlm_judge_service(config: AppConfig, provider: str = "default") -> JudgeService | None:
+    """Return the selected provider's service without loading its model.
 
     Returns ``None`` when ``vlm_judge_enabled`` is false so callers can skip
     mounting the router without conditional imports of optional deps.
     """
-    global _service
     if not config.vlm_judge_enabled:
         return None
-    if _service is not None:
-        return _service
+    endpoint = config.vlm_judge_providers.get(provider)
+    if provider != "default" and endpoint is None:
+        raise HTTPException(status_code=404, detail="Unknown judge provider")
 
     with _service_lock:
-        if _service is not None:
-            return _service
+        if provider in _services:
+            return _services[provider]
 
         try:
             from evaluation.vlm_judge import (
@@ -67,13 +69,24 @@ def get_vlm_judge_service(config: AppConfig):
             return None
 
         cache_dir = Path(config.vlm_judge_cache_dir) if config.vlm_judge_cache_dir else None
-        backend = BackendConfig(
-            kind=config.vlm_judge_backend,
-            model_id=config.vlm_judge_model_id,
-            revision=config.vlm_judge_model_revision,
-            base_url=config.vlm_judge_base_url,
-            api_key=config.vlm_judge_api_key,
-        )
+        if endpoint is None:
+            backend = BackendConfig(
+                kind=config.vlm_judge_backend,
+                model_id=config.vlm_judge_model_id,
+                revision=config.vlm_judge_model_revision,
+                base_url=config.vlm_judge_base_url,
+                api_key=config.vlm_judge_api_key,
+            )
+        else:
+            backend = BackendConfig(
+                kind="openai-compat",
+                provider=provider,
+                model_id=endpoint.model_id,
+                revision=endpoint.revision,
+                base_url=str(endpoint.base_url),
+                # Do not forward the default provider's OPENAI_API_KEY to another endpoint.
+                api_key=os.environ[endpoint.api_key_env] if endpoint.api_key_env else "EMPTY",
+            )
         frames = FrameConfig(n_frames=config.vlm_judge_n_frames)
         method = config.vlm_judge_process_method
         if method not in _PROCESS_METHODS:
@@ -83,7 +96,7 @@ def get_vlm_judge_service(config: AppConfig):
             )
         process_method = method if method in _PROCESS_METHODS else "gvl"
         agent = AgentConfig(process_method=process_method)
-        _service = JudgeService(
+        _services[provider] = JudgeService(
             ServiceConfig(backend=backend, frames=frames, agent=agent, cache_dir=cache_dir),
         )
         logger.info(
@@ -93,18 +106,18 @@ def get_vlm_judge_service(config: AppConfig):
             process_method,
             cache_dir,
         )
-        return _service
+        return _services[provider]
 
 
 def reset_vlm_judge_service() -> None:
-    """Drop the cached service singleton (used by tests)."""
-    global _service
+    """Drop cached services (used by tests)."""
     with _service_lock:
-        _service = None
+        _services.clear()
 
 
 def prepare_job_configuration(options: dict[str, Any]) -> dict[str, Any]:
-    service = get_vlm_judge_service(get_app_config())
+    provider = options.get("provider", "default")
+    service = get_vlm_judge_service(get_app_config(), provider)
     if service is None:
         raise HTTPException(status_code=503, detail="VLM judge is unavailable")
     from physical_ai_curation.adapters.evaluator import ServiceExecutor
@@ -154,7 +167,16 @@ async def create_judge_jobs(config: AppConfig, datasets: DatasetService, annotat
     if service is not None:
         from physical_ai_curation.adapters.evaluator import ServiceExecutor
 
-        executor = ServiceExecutor(service, prepare_media=prepare_media, cache_directory=cache_directory)
+        async def execute(
+            record: EpisodeRecord, snapshot: SavedInputSnapshot, declared: dict[str, Any]
+        ) -> dict[str, Any]:
+            selected = get_vlm_judge_service(config, declared["execution"].get("provider", "default"))
+            if selected is None:
+                raise ValueError("Saved judge provider is unavailable")
+            execute_selected = ServiceExecutor(selected, prepare_media=prepare_media, cache_directory=cache_directory)
+            return await execute_selected(record, snapshot, declared)
+
+        executor = execute
 
     return JudgeJobs(
         store,
