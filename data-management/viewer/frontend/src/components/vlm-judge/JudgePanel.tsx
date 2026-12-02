@@ -22,6 +22,7 @@ import { useEpisodeReadiness } from '@/hooks/use-episode-readiness'
 import {
   useApplyJudgeResult,
   useJudgeEvidence,
+  useJudgeProviders,
   useRunVlmJudge,
   useVlmJudgeStatus,
 } from '@/hooks/use-vlm-judge'
@@ -29,6 +30,13 @@ import { outcomeToLabel } from '@/hooks/use-vlm-judge-batch'
 import { ApiClientError } from '@/lib/api-client'
 import { cn } from '@/lib/utils'
 import type { VlmJudgeResult } from '@/types'
+
+import {
+  AdvancedJudgeSettings,
+  EMPTY_TIER1_DRAFT,
+  resolveTier1Draft,
+  type Tier1DraftState,
+} from './AdvancedJudgeSettings'
 
 const METHOD_LABELS: Record<string, string> = {
   gvl: 'GVL (shuffle-and-rank)',
@@ -139,7 +147,19 @@ export const JudgePanel = memo(function JudgePanel({
 }: JudgePanelProps) {
   const capabilities = useCapabilities(datasetId)
   const judgeEnabled = capabilities.data?.vlmJudgeEnabled === true
-  const status = useVlmJudgeStatus({ datasetId, episodeIndex, enabled: judgeEnabled })
+  const [providerOverride, setProviderOverride] = useState<string>('default')
+  const [tier1Draft, setTier1Draft] = useState<Tier1DraftState>(EMPTY_TIER1_DRAFT)
+  const providers = useJudgeProviders(judgeEnabled)
+  const providerItems = providers.data?.items ?? []
+  const effectiveProvider = providerItems.some((item) => item.id === providerOverride)
+    ? providerOverride
+    : 'default'
+  const status = useVlmJudgeStatus({
+    datasetId,
+    episodeIndex,
+    ...(effectiveProvider !== 'default' ? { provider: effectiveProvider } : {}),
+    enabled: judgeEnabled,
+  })
   const runMutation = useRunVlmJudge()
   const application = useApplyJudgeResult()
   const evidence = useJudgeEvidence(datasetId, episodeIndex, judgeEnabled)
@@ -157,10 +177,15 @@ export const JudgePanel = memo(function JudgePanel({
   const available = status.data?.processMethods
   const methods = available && available.length > 0 ? available : ['gvl', 'chronological']
   const effectiveMethod = methodOverride ?? status.data?.processMethod ?? 'gvl'
+  const tier1Resolved = resolveTier1Draft(tier1Draft)
 
-  const assessment = evidence.data?.items.find(
-    (item) => item.resultKind === 'judge' && item.applicability !== 'withdrawn',
-  )
+  const assessment = evidence.data?.items.find((item) => {
+    if (item.resultKind !== 'judge' || item.applicability === 'withdrawn') return false
+    if (providerItems.length > 1 && effectiveProvider !== 'default') {
+      return (item.config?.execution?.provider ?? 'default') === effectiveProvider
+    }
+    return true
+  })
   const result = assessment?.resultKind === 'judge' ? assessment.result : null
   const enabled = judgeEnabled && status.data?.enabled !== false
   const errorMessage = useMemo(() => {
@@ -170,13 +195,15 @@ export const JudgePanel = memo(function JudgePanel({
   }, [runMutation.error, status.error])
 
   const handleRun = (force: boolean) => {
-    if (!enabled || !readiness.ready || !viewsReady) return
+    if (!enabled || !readiness.ready || !viewsReady || tier1Resolved.error) return
     runMutation.mutate({
       datasetId,
       episodeIndex,
       options: {
+        ...(effectiveProvider !== 'default' ? { provider: effectiveProvider } : {}),
         ...cameraOptions,
         processMethod: effectiveMethod,
+        ...tier1Resolved.options,
         force,
       },
     })
@@ -378,13 +405,35 @@ export const JudgePanel = memo(function JudgePanel({
       </p>
 
       <div className="space-y-1.5 border-t pt-2">
+        {providerItems.length > 1 && (
+          <div className="space-y-1">
+            <label
+              htmlFor="vlm-judge-provider"
+              className="text-muted-foreground block text-xs font-medium"
+            >
+              Judge provider
+            </label>
+            <Select value={effectiveProvider} onValueChange={setProviderOverride} disabled={busy}>
+              <SelectTrigger id="vlm-judge-provider" className="h-7 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {providerItems.map((item) => (
+                  <SelectItem key={item.id} value={item.id} className="text-xs">
+                    {item.id} ({item.modelId})
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
         <label
           htmlFor="vlm-process-method"
           className="text-muted-foreground block text-xs font-medium"
         >
           Scoring technique
         </label>
-        <Select value={effectiveMethod} onValueChange={setMethodOverride}>
+        <Select value={effectiveMethod} onValueChange={setMethodOverride} disabled={busy}>
           <SelectTrigger id="vlm-process-method" className="h-7 text-xs">
             <SelectValue />
           </SelectTrigger>
@@ -401,6 +450,14 @@ export const JudgePanel = memo(function JudgePanel({
           {status.data?.nFrames != null && <span> · {status.data.nFrames} frames</span>}
         </p>
       </div>
+
+      <AdvancedJudgeSettings
+        idPrefix="episode-vlm"
+        draft={tier1Draft}
+        defaults={providers.data?.defaults}
+        disabled={busy}
+        onChange={setTier1Draft}
+      />
 
       {cameras.length > 0 && (
         <fieldset className="space-y-1" disabled={busy}>
@@ -439,7 +496,7 @@ export const JudgePanel = memo(function JudgePanel({
           type="button"
           size="sm"
           onClick={() => handleRun(false)}
-          disabled={!enabled || busy || !readiness.ready || !viewsReady}
+          disabled={!enabled || busy || !readiness.ready || !viewsReady || !!tier1Resolved.error}
         >
           <Play className="mr-1 size-3" />
           {runMutation.isPending ? 'Running…' : result ? 'Re-evaluate' : 'Run judge'}
@@ -450,7 +507,7 @@ export const JudgePanel = memo(function JudgePanel({
             size="sm"
             variant="outline"
             onClick={() => handleRun(true)}
-            disabled={!enabled || busy || !readiness.ready || !viewsReady}
+            disabled={!enabled || busy || !readiness.ready || !viewsReady || !!tier1Resolved.error}
           >
             <RefreshCw className="mr-1 size-3" />
             Force fresh

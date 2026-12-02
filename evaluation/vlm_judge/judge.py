@@ -28,6 +28,8 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger("evaluation.vlm_judge")
 
+VOTING_POLICIES: tuple[str, ...] = ("majority", "supermajority", "unanimous")
+
 
 @dataclass(slots=True)
 class JudgeResult:
@@ -102,6 +104,8 @@ def score_episode(
     n_outcome_samples: int = 5,
     outcome_temperature: float = 0.6,
     outcome_top_p: float = 0.95,
+    voting_policy: str = "majority",
+    outcome_max_tokens: int = 384,
     process_seed: int = 0,
     process_method: str = "gvl",
 ) -> JudgeResult:
@@ -117,6 +121,8 @@ def score_episode(
         n_samples=n_outcome_samples,
         temperature=outcome_temperature,
         top_p=outcome_top_p,
+        voting_policy=voting_policy,
+        max_new_tokens=outcome_max_tokens,
     )
     process = _run_process(
         backend=backend,
@@ -153,10 +159,14 @@ def _run_outcome(
     n_samples: int,
     temperature: float,
     top_p: float,
+    voting_policy: str = "majority",
+    max_new_tokens: int = 384,
 ) -> dict[str, Any]:
+    if voting_policy not in VOTING_POLICIES:
+        raise ValueError(f"Unsupported voting_policy: {voting_policy!r}")
     user_prompt = render_outcome_prompt(instruction=instruction, n_frames=len(frames))
     config = GenerationConfig(
-        max_new_tokens=384,
+        max_new_tokens=max_new_tokens,
         temperature=temperature,
         top_p=top_p,
     )
@@ -177,15 +187,21 @@ def _run_outcome(
     if not votes:
         raise ValueError("Judge outcome has no valid decisions")
 
-    success_rate = sum(votes) / len(votes)
-    if sum(votes) * 2 == len(votes):
-        return {"success": None, "confidence": 0.5, "n_valid_votes": len(votes)}
-    success = success_rate >= 0.5
-    confidence = success_rate if success else 1.0 - success_rate
+    total = len(votes)
+    yes = sum(votes)
+    if yes * 2 == total:
+        return {"success": None, "confidence": 0.5, "n_valid_votes": total}
+    success = yes * 2 > total
+    winning_votes = yes if success else total - yes
+    confidence = winning_votes / total
+    if voting_policy == "unanimous" and winning_votes != total:
+        return {"success": None, "confidence": confidence, "n_valid_votes": total}
+    if voting_policy == "supermajority" and winning_votes * 3 < 2 * total:
+        return {"success": None, "confidence": confidence, "n_valid_votes": total}
     return {
         "success": bool(success),
         "confidence": confidence,
-        "n_valid_votes": len(votes),
+        "n_valid_votes": total,
     }
 
 

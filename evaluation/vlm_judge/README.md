@@ -1,7 +1,7 @@
 ---
 title: VLM-as-Judge
 description: Run vision-language evaluations with saved inputs, approval-gated jobs and confined HTTP media access
-ms.date: 2026-10-26
+ms.date: 2026-12-02
 ---
 
 Open-weight-first harness that scores LeRobot manipulation episodes and
@@ -564,9 +564,15 @@ GPU or network is required.
 The dataviewer mounts this harness as a per-episode **JudgePanel**: reviewers
 run the judge inline next to human labels, and results are cached per dataset
 under `<dataset>/annotations/vlm_judge/`. The backend reuses the same
-`JudgeService` shown above via its own router and service factory. See the
-dataviewer's [VLM-as-Judge setup guidance](../../data-management/viewer/README.md#vlm-as-judge-experimental)
-for enabling it (`VLM_JUDGE_ENABLED=true`), backend options, and usage.
+`JudgeService` shown above via its own router and service factory, exposing
+bounded Tier 1 per-job overrides (provider selection, voting rule, sample count,
+temperature, `top_p`, milestone threshold, frame count, and frame size) while
+keeping instructions bound to saved snapshots, prompts pinned to
+`PROMPT_VERSION`, and model endpoints restricted to operator configuration. See
+the dataviewer's
+[VLM-as-Judge setup guidance](../../data-management/viewer/README.md#per-job-settings-and-deferred-overrides)
+for enabling it (`VLM_JUDGE_ENABLED=true`), per-job controls, and the rationale
+behind deferred prompt and endpoint overrides.
 
 ## 🗺️ Roadmap
 

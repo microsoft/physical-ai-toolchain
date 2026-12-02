@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictFloat, field_validator
 
 try:
     from starlette.requests import Request
@@ -45,7 +45,13 @@ from physical_ai_curation.adapters.local_dataset import LocalDatasetResolver
 from physical_ai_curation.adapters.local_storage import LocalCurationStorage
 from physical_ai_curation.application import apply_judge_result
 from physical_ai_curation.jobs import DatasetResolver, JudgeJobs, fingerprint
-from physical_ai_curation.models import EPISODE_KEY_PATTERN, EpisodeIndexKey, JudgeProviderId, validate_json_integer
+from physical_ai_curation.models import (
+    EPISODE_KEY_PATTERN,
+    EpisodeIndexKey,
+    JudgeProviderId,
+    JudgeVotingPolicy,
+    validate_json_integer,
+)
 from physical_ai_curation.saved_input import SavedInputError
 from physical_ai_curation.storage import CurationStorage, JobStore
 
@@ -81,6 +87,13 @@ class JobOptions(BaseModel):
     ] = Field(default_factory=list, max_length=16)
     annotation_author_id: str | None = Field(default=None, min_length=1, max_length=256)
     process_method: Literal["gvl", "chronological"] | None = None
+    n_frames: Annotated[int, Field(ge=2, le=24), BeforeValidator(validate_json_integer)] | None = None
+    frame_size: Annotated[int, Field(ge=128, le=1024), BeforeValidator(validate_json_integer)] | None = None
+    n_outcome_samples: Annotated[int, Field(ge=1, le=9), BeforeValidator(validate_json_integer)] | None = None
+    voting_policy: JudgeVotingPolicy | None = None
+    outcome_temperature: Annotated[StrictFloat, Field(ge=0.0, le=2.0, allow_inf_nan=False)] | None = None
+    outcome_top_p: Annotated[StrictFloat, Field(ge=0.05, le=1.0, allow_inf_nan=False)] | None = None
+    milestone_threshold: Annotated[StrictFloat, Field(ge=0.0, le=1.0, allow_inf_nan=False)] | None = None
     force: bool = Field(default=False, strict=True)
 
     @field_validator("views")

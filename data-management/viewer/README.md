@@ -2,7 +2,7 @@
 title: Dataset Analysis Tool
 description: Run and configure the web application for analyzing and annotating episode-based robotics datasets
 author: Microsoft
-ms.date: 2026-11-25
+ms.date: 2026-12-02
 ms.topic: overview
 ---
 
@@ -382,21 +382,27 @@ The launcher selects the evaluator dependencies for the configured backend. For
 container build profiles and Azure setup, see the
 [deployment guide](../../evaluation/vlm_judge/README.md).
 
-| Variable                   | Default                       | Description                                                                             |
-|----------------------------|-------------------------------|-----------------------------------------------------------------------------------------|
-| `VLM_JUDGE_ENABLED`        | `false`                       | Enable the viewer judge and durable `/api/judge` lifecycle routes                       |
-| `VLM_JUDGE_BACKEND`        | `echo`                        | `qwen3-vl` (local HF), `openai-compat` (vLLM, NIM, Azure OpenAI), or `echo`             |
-| `VLM_JUDGE_MODEL_ID`       | `Qwen/Qwen3-VL-4B-Instruct`   | HF model id or remote model name                                                        |
-| `VLM_JUDGE_MODEL_REVISION` | Unset                         | Required full Hub commit SHA for native Qwen; omit for explicit local model directories |
-| `VLM_JUDGE_BASE_URL`       | —                             | OpenAI-compatible server URL (`openai-compat` only)                                     |
-| `VLM_JUDGE_API_KEY`        | —                             | API key for non-Azure endpoints; ignored for Azure endpoints                            |
-| `VLM_JUDGE_PROVIDERS`      | `{}`                          | Named OpenAI-compatible endpoints available for per-job selection                       |
-| `VLM_JUDGE_N_FRAMES`       | `12`                          | Frames sampled per episode                                                              |
-| `VLM_JUDGE_PROCESS_METHOD` | `gvl`                         | Process-reward method: `gvl` (shuffle-and-rank) or `chronological`                      |
-| `VLM_JUDGE_CACHE_DIR`      | Unset                         | Disposable inference cache, not durable job authority                                   |
-| `VLM_JUDGE_JOB_DIR`        | Derived local default         | Durable local job root; Compose uses `/state/judge`, Azure mode uses shared Blob state  |
-| `VLM_JUDGE_CAPACITY`       | `1`                           | Shared maximum concurrent judgment work for a capacity scope                            |
-| `VLM_JUDGE_CAPACITY_SCOPE` | `configured-inference-device` | Shared identity for workers using the same inference capacity                           |
+| Variable                        | Default                       | Description                                                                             |
+|---------------------------------|-------------------------------|-----------------------------------------------------------------------------------------|
+| `VLM_JUDGE_ENABLED`             | `false`                       | Enable the viewer judge and durable `/api/judge` lifecycle routes                       |
+| `VLM_JUDGE_BACKEND`             | `echo`                        | `qwen3-vl` (local HF), `openai-compat` (vLLM, NIM, Azure OpenAI), or `echo`             |
+| `VLM_JUDGE_MODEL_ID`            | `Qwen/Qwen3-VL-4B-Instruct`   | HF model id or remote model name                                                        |
+| `VLM_JUDGE_MODEL_REVISION`      | Unset                         | Required full Hub commit SHA for native Qwen; omit for explicit local model directories |
+| `VLM_JUDGE_BASE_URL`            | —                             | OpenAI-compatible server URL (`openai-compat` only)                                     |
+| `VLM_JUDGE_API_KEY`             | —                             | API key for non-Azure endpoints; ignored for Azure endpoints                            |
+| `VLM_JUDGE_PROVIDERS`           | `{}`                          | Named OpenAI-compatible endpoints available for per-job selection                       |
+| `VLM_JUDGE_N_FRAMES`            | `12`                          | Default frames sampled per episode (`2` to `24`)                                        |
+| `VLM_JUDGE_FRAME_SIZE`          | `448`                         | Default square letterbox resolution in pixels (`128` to `1024`)                         |
+| `VLM_JUDGE_N_OUTCOME_SAMPLES`   | `3`                           | Default outcome MCQ self-consistency sample count (`1` to `9`)                          |
+| `VLM_JUDGE_VOTING_POLICY`       | `majority`                    | Default vote rule: `majority`, `supermajority`, or `unanimous`                          |
+| `VLM_JUDGE_OUTCOME_TEMPERATURE` | `0.6`                         | Default outcome sampling temperature (`0.0` to `2.0`)                                   |
+| `VLM_JUDGE_OUTCOME_TOP_P`       | `0.95`                        | Default outcome nucleus sampling `top_p` (`0.05` to `1.0`)                              |
+| `VLM_JUDGE_MILESTONE_THRESHOLD` | `0.85`                        | Default confidence threshold below which milestone decomposition runs (`0.0` to `1.0`)  |
+| `VLM_JUDGE_PROCESS_METHOD`      | `gvl`                         | Default process-reward method: `gvl` (shuffle-and-rank) or `chronological`              |
+| `VLM_JUDGE_CACHE_DIR`           | Unset                         | Disposable inference cache, not durable job authority                                   |
+| `VLM_JUDGE_JOB_DIR`             | Derived local default         | Durable local job root; Compose uses `/state/judge`, Azure mode uses shared Blob state  |
+| `VLM_JUDGE_CAPACITY`            | `1`                           | Shared maximum concurrent judgment work for a capacity scope                            |
+| `VLM_JUDGE_CAPACITY_SCOPE`      | `configured-inference-device` | Shared identity for workers using the same inference capacity                           |
 
 Configure inference authentication for the target environment, independently of
 Blob storage authentication. The current Azure inference setup is for development;
@@ -441,6 +447,44 @@ python -m evaluation.vlm_judge.openai_shim --host 127.0.0.1 --port 8001 \
   --model-id nvidia/Cosmos3-Nano \
   --model-revision 45666784803b3a7ad577e0def405f9afcc3bddb2 --device-map cuda:0
 ```
+
+#### Per-job settings and deferred overrides
+
+`GET /api/judge/providers` returns the registered provider catalog (`providers` and
+`items`), supported `voting_policies` and `process_methods`, and the server's active
+`defaults`. Callers can override any Tier 1 setting per request on
+`POST /api/datasets/{id}/episodes/{index}/judge` or in `options` on
+`POST /api/judge/jobs`. In the UI, both the episode **Judge assessment** panel and
+**Dataset workspace** expose **Judge provider** (when two or more providers are
+configured), **Scoring technique**, camera selection, and a collapsible **Advanced
+judge settings** section.
+
+| Request field         | Bounds / values                           | UI control          | Effect on cache and approvals                                    |
+|-----------------------|-------------------------------------------|---------------------|------------------------------------------------------------------|
+| `provider`            | Registered alias (`default` when omitted) | Judge provider      | Isolates cache keys, `config.execution.provider`, and approvals  |
+| `process_method`      | `gvl`, `chronological`                    | Scoring technique   | Selects shuffled GVL or in-order prompt; hashed into `agent`     |
+| `views`               | Subset of episode video camera keys       | Judge cameras       | Restricts horizontally tiled views; bound to snapshot and job    |
+| `voting_policy`       | `majority`, `supermajority`, `unanimous`  | Voting rule         | Requires `>50%`, `>=2/3`, or `100%` valid votes before a verdict |
+| `n_outcome_samples`   | Integer `1` to `9`                        | Outcome votes       | Self-consistency passes per episode                              |
+| `outcome_temperature` | Float `0.0` to `2.0`                      | Temperature         | Sampling temperature for outcome passes                          |
+| `outcome_top_p`       | Float `0.05` to `1.0`                     | Top-p               | Nucleus sampling cutoff when temperature is above `0`            |
+| `milestone_threshold` | Float `0.0` to `1.0`                      | Milestone threshold | Runs milestone decomposition when confidence is below this value |
+| `n_frames`            | Integer `2` to `24`                       | Sampled frames      | Frames extracted per camera view; hashed into `execution.frames` |
+| `frame_size`          | Integer `128` to `1024`                   | Frame size (px)     | Square letterbox size before encoding frames                     |
+
+Every Tier 1 override enters `config_revision` and the disk cache key. In **Dataset
+workspace**, selecting a current approval locks the provider, cameras, process
+method, and advanced settings to the approved sample job so target runs cannot drift
+from the calibrated configuration.
+
+Other judge internals remain server-owned or saved-resource-bound and are not
+exposed as raw per-job request fields yet:
+
+| Deferred capability                                      | Current behavior                                         | Reason not exposed as a raw per-job field yet                                                                                                                                                                                                                                            |
+|----------------------------------------------------------|----------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Ephemeral request-body `instruction`                     | Rejected with HTTP `422`                                 | Durable evidence and AI-applied labels bind to a saved `snapshot_id` (`MachineOrigin.input_revision`) required for auditability and selective withdrawal. Save edits in Language Instruction first.                                                                                      |
+| Raw system and user prompt templates                     | Versioned in code via `PROMPT_VERSION`                   | `read_evidence` enforces declared prompt identity, and all four judge steps rely on strict output parsers (`<answer>`, fixed-length progress arrays, milestone JSON, failure codes). Custom rubrics require structured, content-addressed prompt slots rather than raw template strings. |
+| Caller-supplied `base_url`, `api_key`, or Hub `model_id` | Operator-configured via `VLM_JUDGE_PROVIDERS` and `.env` | Prevents server-side request forgery (SSRF), exfiltration of workspace frames and instructions to unapproved hosts, credential exposure, and unbounded GPU or disk allocation.                                                                                                           |
 
 > [!NOTE]
 > **Process-reward method (`VLM_JUDGE_PROCESS_METHOD`).** The per-frame progress

@@ -308,6 +308,20 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         help="N for outcome MCQ self-consistency voting (use 1 for greedy single pass)",
     )
     parser.add_argument(
+        "--voting-policy",
+        choices=("majority", "supermajority", "unanimous"),
+        default="majority",
+        help="Outcome vote aggregation rule",
+    )
+    parser.add_argument("--outcome-temperature", type=float, default=0.6, help="Outcome sampling temperature")
+    parser.add_argument("--outcome-top-p", type=float, default=0.95, help="Outcome nucleus sampling top_p")
+    parser.add_argument(
+        "--process-method",
+        choices=("gvl", "chronological"),
+        default="gvl",
+        help="Process-reward method",
+    )
+    parser.add_argument(
         "--frame-size",
         type=int,
         default=448,

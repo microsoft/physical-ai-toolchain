@@ -28,6 +28,7 @@ import {
   fetchEpisodes,
   fetchJudgeEvidence,
   fetchJudgeInventory,
+  fetchJudgeProviders,
   fetchVlmJudgeStatus,
   mutateJudgeDataset,
   mutationFetch,
@@ -1122,6 +1123,92 @@ describe('fetchVlmJudgeStatus', () => {
     expect(result.enabled).toBe(true)
     expect(result.judgeModel).toBe('Qwen/Qwen3-VL-4B-Instruct')
     expect(result.promptVersion).toBe('outcome-mcq-v1')
+  })
+
+  it('appends non-default provider query parameter and fetches provider catalog', async () => {
+    mockFetch
+      .mockResolvedValueOnce(
+        jsonResponse({
+          enabled: true,
+          cached: true,
+          judge_model: 'nvidia/Cosmos3-Nano',
+          prompt_version: 'outcome-mcq-v1',
+          cache_key: 'cosmos-key',
+          result: null,
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          providers: ['default', 'cosmos'],
+          items: [{ id: 'cosmos', model_id: 'nvidia/Cosmos3-Nano', backend: 'openai-compat' }],
+          defaults: {
+            provider: 'default',
+            process_method: 'gvl',
+            n_frames: 12,
+            frame_size: 448,
+            n_outcome_samples: 3,
+            voting_policy: 'majority',
+            outcome_temperature: 0.6,
+            outcome_top_p: 0.95,
+            milestone_threshold: 0.85,
+          },
+          voting_policies: ['majority', 'supermajority', 'unanimous'],
+          process_methods: ['gvl', 'chronological'],
+        }),
+      )
+
+    const statusResult = await fetchVlmJudgeStatus('ds-1', 0, 'cosmos')
+    expect(statusResult.judgeModel).toBe('nvidia/Cosmos3-Nano')
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      1,
+      '/api/datasets/ds-1/episodes/0/judge?provider=cosmos',
+      { headers: {} },
+    )
+
+    const catalog = await fetchJudgeProviders()
+    expect(catalog?.providers).toEqual(['default', 'cosmos'])
+    expect(catalog?.defaults.votingPolicy).toBe('majority')
+  })
+})
+
+describe('Tier 1 options serialization', () => {
+  it('forwards bounded Tier 1 overrides in submitJudgeJob', async () => {
+    mockFetch
+      .mockResolvedValueOnce(jsonResponse({ csrf_token: 'token' }))
+      .mockResolvedValueOnce(jsonResponse({ id: 'job-1', status: 'queued', total: 1 }, 202))
+
+    await submitJudgeJob(
+      'ds-1',
+      {
+        indices: [0],
+        mode: 'sample',
+        options: {
+          provider: 'cosmos',
+          processMethod: 'chronological',
+          nFrames: 8,
+          frameSize: 336,
+          nOutcomeSamples: 5,
+          votingPolicy: 'supermajority',
+          outcomeTemperature: 0.4,
+          outcomeTopP: 0.9,
+          milestoneThreshold: 0.75,
+        },
+      },
+      'req-tier1',
+    )
+
+    const sentBody = JSON.parse(String(mockFetch.mock.calls[1]?.[1]?.body ?? '{}'))
+    expect(sentBody.options).toEqual({
+      provider: 'cosmos',
+      process_method: 'chronological',
+      n_frames: 8,
+      frame_size: 336,
+      n_outcome_samples: 5,
+      voting_policy: 'supermajority',
+      outcome_temperature: 0.4,
+      outcome_top_p: 0.9,
+      milestone_threshold: 0.75,
+    })
   })
 })
 

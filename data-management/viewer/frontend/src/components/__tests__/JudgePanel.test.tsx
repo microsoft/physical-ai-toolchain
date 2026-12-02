@@ -10,6 +10,7 @@ import { useEpisodeStore } from '@/stores/episode-store'
 import type { VlmJudgeResult, VlmJudgeStatus } from '@/types'
 
 const mockUseStatus = vi.fn()
+const mockUseProviders = vi.fn()
 const mockUseCapabilities = vi.fn()
 const mockMutate = vi.fn()
 const mockUseRun = vi.fn()
@@ -38,6 +39,7 @@ vi.mock('@/hooks/use-episode-readiness', () => ({
 
 vi.mock('@/hooks/use-vlm-judge', () => ({
   useVlmJudgeStatus: (...args: unknown[]) => mockUseStatus(...args),
+  useJudgeProviders: (...args: unknown[]) => mockUseProviders(...args),
   useRunVlmJudge: () => mockUseRun(),
   useJudgeEvidence: () => mockEvidence(),
   useApplyJudgeResult: () => ({
@@ -898,6 +900,8 @@ describe('JudgePanel', () => {
     mockPrincipal.mockImplementation(() => ({ data: { scopeId: principalScope } }))
     mockSampleEvidence.mockReturnValue({ data: [] })
     mockUseStatus.mockReset()
+    mockUseProviders.mockReset()
+    mockUseProviders.mockReturnValue({ data: undefined, isLoading: false })
     mockUseCapabilities.mockReset()
     mockMutate.mockReset()
     mockUseRun.mockReset()
@@ -958,6 +962,185 @@ describe('JudgePanel', () => {
     })
     render(<JudgePanel datasetId="another" episodeIndex={3} />)
     expect(screen.queryByText('SUCCESS')).not.toBeInTheDocument()
+  })
+
+  it('switches providers and submits Tier 1 advanced settings from JudgePanel', async () => {
+    const user = userEvent.setup()
+    mockUseStatus.mockReturnValue({ data: status(), isLoading: false, error: null })
+    mockUseProviders.mockReturnValue({
+      data: {
+        providers: ['default', 'cosmos'],
+        items: [
+          {
+            id: 'default',
+            modelId: 'Qwen/Qwen3-VL-4B-Instruct',
+            backend: 'qwen3-vl',
+            revision: null,
+          },
+          {
+            id: 'cosmos',
+            modelId: 'nvidia/Cosmos3-Nano',
+            backend: 'openai-compat',
+            revision: 'abc',
+          },
+        ],
+        defaults: {
+          provider: 'default',
+          processMethod: 'gvl',
+          nFrames: 12,
+          frameSize: 448,
+          nOutcomeSamples: 3,
+          votingPolicy: 'majority',
+          outcomeTemperature: 0.6,
+          outcomeTopP: 0.95,
+          milestoneThreshold: 0.85,
+        },
+        votingPolicies: ['majority', 'supermajority', 'unanimous'],
+        processMethods: ['gvl', 'chronological'],
+      },
+      isLoading: false,
+    })
+    render(<JudgePanel datasetId="demo" episodeIndex={0} />)
+
+    await user.click(screen.getByRole('combobox', { name: 'Judge provider' }))
+    await user.click(screen.getByRole('option', { name: /cosmos.*Cosmos3-Nano/i }))
+
+    await user.click(screen.getByText('Advanced judge settings'))
+    await user.selectOptions(screen.getByLabelText('Voting rule'), 'unanimous')
+    const votesInput = screen.getByLabelText('Outcome votes')
+    await user.clear(votesInput)
+    await user.type(votesInput, '5')
+    const framesInput = screen.getByLabelText('Sampled frames')
+    await user.clear(framesInput)
+    await user.type(framesInput, '8')
+
+    await user.click(screen.getByRole('button', { name: 'Run judge' }))
+
+    expect(mockMutate).toHaveBeenCalledWith({
+      datasetId: 'demo',
+      episodeIndex: 0,
+      options: {
+        provider: 'cosmos',
+        processMethod: 'gvl',
+        votingPolicy: 'unanimous',
+        nOutcomeSamples: 5,
+        nFrames: 8,
+        force: false,
+      },
+    })
+  })
+
+  it('locks Tier 1 settings in DatasetWorkspace to the selected approval configuration', async () => {
+    const user = userEvent.setup()
+    const submit = vi.fn().mockResolvedValue({ id: 'batch' })
+    const sampleJob = {
+      id: 'sample-cosmos',
+      mode: 'sample',
+      status: 'succeeded',
+      total: 1,
+      judged: 1,
+      applied: 0,
+      errors: 0,
+      config: {
+        processMethod: 'chronological',
+        views: [],
+        execution: { provider: 'cosmos', frames: { nFrames: 8, targetSize: [336, 336] } },
+        agent: {
+          nOutcomeSamples: 5,
+          votingPolicy: 'supermajority',
+          outcomeTemperature: 0.4,
+          outcomeTopP: 0.9,
+          milestoneThreshold: 0.75,
+        },
+      },
+      configRevision: 'cosmos-rev',
+      targets: [],
+    }
+    mockBatch.mockReturnValue({ submit, isPending: false })
+    mockDatasetJobs.mockReturnValue({
+      inventory: { data: { items: [0, 1], total: 2, snapshotId: 'inv' } },
+      annotated: { data: [0] },
+      usable: { data: [0] },
+      providers: {
+        data: {
+          providers: ['default', 'cosmos'],
+          items: [
+            { id: 'default', modelId: 'echo', backend: 'echo', revision: null },
+            {
+              id: 'cosmos',
+              modelId: 'nvidia/Cosmos3-Nano',
+              backend: 'openai-compat',
+              revision: null,
+            },
+          ],
+          defaults: {
+            provider: 'default',
+            processMethod: 'gvl',
+            nFrames: 12,
+            frameSize: 448,
+            nOutcomeSamples: 3,
+            votingPolicy: 'majority',
+            outcomeTemperature: 0.6,
+            outcomeTopP: 0.95,
+            milestoneThreshold: 0.85,
+          },
+          votingPolicies: ['majority', 'supermajority', 'unanimous'],
+          processMethods: ['gvl', 'chronological'],
+        },
+      },
+      jobs: { data: { items: [sampleJob], total: 1 } },
+      approvals: {
+        data: { items: [{ id: 'app-1', current: true, sampleJobId: 'sample-cosmos' }] },
+      },
+      reset: {},
+      review: { data: sampleJob },
+      act: mockDatasetAction,
+      refresh: vi.fn(),
+    })
+    render(<DatasetWorkspace datasetId="demo" open enabled onToggle={vi.fn()} />)
+
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'Configuration approval' }),
+      'app-1',
+    )
+    expect(screen.getByRole('combobox', { name: 'Judge provider' })).toBeDisabled()
+    expect(screen.getByRole('combobox', { name: 'Judge provider' })).toHaveValue('cosmos')
+
+    await user.click(screen.getByRole('button', { name: 'Judge targets' }))
+    expect(submit).toHaveBeenCalledWith({
+      mode: 'judge',
+      indices: [1],
+      approvalId: 'app-1',
+      options: {
+        provider: 'cosmos',
+        processMethod: 'chronological',
+        views: [],
+        nFrames: 8,
+        frameSize: 336,
+        nOutcomeSamples: 5,
+        votingPolicy: 'supermajority',
+        outcomeTemperature: 0.4,
+        outcomeTopP: 0.9,
+        milestoneThreshold: 0.75,
+      },
+    })
+  })
+
+  it('blocks out-of-range Tier 1 overrides and restores readiness on reset', async () => {
+    const user = userEvent.setup()
+    mockUseStatus.mockReturnValue({ data: status(), isLoading: false, error: null })
+    render(<JudgePanel datasetId="demo" episodeIndex={0} />)
+
+    await user.click(screen.getByRole('button', { name: /advanced judge settings/i }))
+    const framesInput = screen.getByLabelText('Sampled frames')
+    await user.type(framesInput, '99')
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Sampled frames must be between 2 and 24.')
+    expect(screen.getByRole('button', { name: 'Run judge' })).toBeDisabled()
+
+    await user.click(screen.getByRole('button', { name: 'Reset overrides' }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Run judge' })).toBeEnabled()
   })
 
   it('shows a disabled hint when the judge backend is not enabled', () => {

@@ -15,6 +15,7 @@ import { usePrincipalContext } from '@/hooks/use-principal-context'
 import {
   fetchJudgeEvidence,
   fetchJudgeJob,
+  fetchJudgeProviders,
   fetchVlmJudgeSnapshot,
   fetchVlmJudgeStatus,
   mutateJudgeDataset,
@@ -25,12 +26,45 @@ import { recordDiagnosticEvent } from '@/lib/playback-diagnostics'
 import type { PrincipalContext } from '@/lib/principal-context'
 import { useDatasetStore } from '@/stores/dataset-store'
 import { useEpisodeStore } from '@/stores/episode-store'
-import type { JudgeJob, VlmJudgeResult, VlmJudgeRunOptions, VlmJudgeStatus } from '@/types'
+import type {
+  JudgeJob,
+  JudgeProvidersCatalog,
+  VlmJudgeResult,
+  VlmJudgeRunOptions,
+  VlmJudgeStatus,
+} from '@/types'
 
 export const vlmJudgeKeys = {
   all: ['vlm-judge'] as const,
-  episode: (datasetId: string, episodeIndex: number, principalScopeId: string) =>
-    [...vlmJudgeKeys.all, datasetId, episodeIndex, principalScopeId] as const,
+  providers: (principalScopeId: string) =>
+    [...vlmJudgeKeys.all, 'providers', principalScopeId] as const,
+  episode: (
+    datasetId: string,
+    episodeIndex: number,
+    principalScopeId: string,
+    provider = 'default',
+  ) =>
+    provider === 'default'
+      ? ([...vlmJudgeKeys.all, datasetId, episodeIndex, principalScopeId] as const)
+      : ([...vlmJudgeKeys.all, datasetId, episodeIndex, principalScopeId, provider] as const),
+}
+
+/**
+ * Fetch available VLM judge providers and server-side Tier 1 defaults.
+ */
+export function useJudgeProviders(enabled = true) {
+  const principal = usePrincipalContext()
+  const principalScopeId = principal.data?.scopeId
+  const ready = enabled && !!principalScopeId && !principal.error
+  return useQuery<JudgeProvidersCatalog | null>({
+    queryKey: principalScopeId
+      ? vlmJudgeKeys.providers(principalScopeId)
+      : [...vlmJudgeKeys.all, 'providers', 'idle'],
+    queryFn: () => fetchJudgeProviders(),
+    enabled: ready,
+    staleTime: 60_000,
+    retry: false,
+  })
 }
 
 export function useJudgeEvidence(datasetId: string | null, episodeIndex: number, enabled = true) {
@@ -144,16 +178,19 @@ export function useApplyJudgeResult() {
 interface UseVlmJudgeStatusOptions {
   datasetId: string | null
   episodeIndex: number | null
+  provider?: string
   enabled?: boolean
 }
 
 export function useVlmJudgeStatus({
   datasetId,
   episodeIndex,
+  provider = 'default',
   enabled = true,
 }: UseVlmJudgeStatusOptions) {
   const principal = usePrincipalContext()
   const principalScopeId = principal.data?.scopeId
+  const effectiveProvider = provider || 'default'
   const isReady =
     enabled &&
     !!principalScopeId &&
@@ -164,9 +201,12 @@ export function useVlmJudgeStatus({
   return useQuery<VlmJudgeStatus>({
     queryKey:
       datasetId && episodeIndex !== null && principalScopeId
-        ? vlmJudgeKeys.episode(datasetId, episodeIndex, principalScopeId)
+        ? vlmJudgeKeys.episode(datasetId, episodeIndex, principalScopeId, effectiveProvider)
         : [...vlmJudgeKeys.all, 'idle'],
-    queryFn: () => fetchVlmJudgeStatus(datasetId as string, episodeIndex as number),
+    queryFn: () =>
+      effectiveProvider === 'default'
+        ? fetchVlmJudgeStatus(datasetId as string, episodeIndex as number)
+        : fetchVlmJudgeStatus(datasetId as string, episodeIndex as number, effectiveProvider),
     enabled: isReady,
     staleTime: 60_000,
     gcTime: 5 * 60_000,
@@ -214,7 +254,7 @@ export function useRunVlmJudge() {
       assertSnapshotCurrent(queryClient, datasetId, episodeIndex, snapshot)
       return result
     },
-    onSuccess: (result, { datasetId, episodeIndex }, context) => {
+    onSuccess: (result, { datasetId, episodeIndex, options }, context) => {
       if (
         !context?.scopeId ||
         context.scopeId !==
@@ -222,7 +262,12 @@ export function useRunVlmJudge() {
       ) {
         throw new Error('Judge context changed. Reload before judging.')
       }
-      const queryKey = vlmJudgeKeys.episode(datasetId, episodeIndex, context.scopeId)
+      const queryKey = vlmJudgeKeys.episode(
+        datasetId,
+        episodeIndex,
+        context.scopeId,
+        options?.provider ?? 'default',
+      )
       const existing = queryClient.getQueryData<VlmJudgeStatus>(queryKey)
       const status: VlmJudgeStatus = {
         ...existing,

@@ -973,7 +973,7 @@ def test_named_provider_routes_job_and_isolates_evidence_and_cache(
             return constructor(http_client=shim, **kwargs)
 
         restore_default_app.setattr(openai, "OpenAI", local_client)
-        assert client.get("/api/judge/providers").json() == {"providers": ["default", "cosmos", "standby"]}
+        assert client.get("/api/judge/providers").json()["providers"] == ["default", "cosmos", "standby"]
         response = client.post(path, json={"provider": "cosmos"})
         job = _finish_job(client, response)
 
@@ -1007,6 +1007,137 @@ def test_unknown_provider_is_rejected_before_job_acceptance(vlm_client: TestClie
     )
     assert response.status_code == 404
     assert response.json()["detail"] == "Unknown judge provider"
+
+
+def test_tier1_settings_override_per_job_and_isolate_approvals_and_cache(
+    tmp_path: Path, restore_default_app: pytest.MonkeyPatch
+) -> None:
+    from physical_ai_curation.models import DatasetLabelsFile
+    from physical_ai_curation.saved_input import label_baseline
+
+    dataset = tmp_path / DATASET_ID
+    _build_dataset(dataset, instruction=INSTRUCTION)
+    labels = DatasetLabelsFile(dataset_id=DATASET_ID, episodes={"0": ["SUCCESS"]})
+    (dataset / "meta" / "episode_labels.json").write_text(labels.model_dump_json())
+    restore_default_app.setenv(
+        "VLM_JUDGE_PROVIDERS",
+        '{"cosmos":{"model_id":"nvidia/Cosmos3-Nano","base_url":"http://localhost:8001/v1","revision":"'
+        + "c" * 40
+        + '"}}',
+    )
+    client = _reload_app(restore_default_app, tmp_path)
+
+    catalog = client.get("/api/judge/providers")
+    assert catalog.status_code == 200
+    catalog_body = catalog.json()
+    assert catalog_body["providers"] == ["default", "cosmos"]
+    assert [item["id"] for item in catalog_body["items"]] == ["default", "cosmos"]
+    assert catalog_body["items"][1]["model_id"] == "nvidia/Cosmos3-Nano"
+    assert "localhost:8001" not in json.dumps(catalog_body)
+    assert catalog_body["voting_policies"] == ["majority", "supermajority", "unanimous"]
+    assert catalog_body["defaults"]["n_frames"] == 6
+    assert catalog_body["defaults"]["n_outcome_samples"] == 3
+    assert catalog_body["defaults"]["voting_policy"] == "majority"
+
+    ep_path = f"/api/datasets/{DATASET_ID}/episodes/0/judge"
+    overrides = {
+        "n_frames": 4,
+        "frame_size": 336,
+        "n_outcome_samples": 5,
+        "voting_policy": "unanimous",
+        "outcome_temperature": 0.4,
+        "outcome_top_p": 0.9,
+        "milestone_threshold": 0.75,
+        "process_method": "chronological",
+    }
+    accepted = client.post(ep_path, json=overrides)
+    job = _finish_job(client, accepted)
+    assert job["status"] == "succeeded"
+    assert job["config"]["execution"]["frames"] == {"n_frames": 4, "target_size": [336, 336]}
+    assert job["config"]["agent"]["n_outcome_samples"] == 5
+    assert job["config"]["agent"]["voting_policy"] == "unanimous"
+    assert job["config"]["agent"]["outcome_temperature"] == 0.4
+    assert job["config"]["agent"]["outcome_top_p"] == 0.9
+    assert job["config"]["agent"]["milestone_threshold"] == 0.75
+    assert job["targets"][0]["result"]["n_frames"] == 4
+    assert job["targets"][0]["result"]["outcome_n_valid_votes"] == 5
+
+    # Default run on the same episode does not reuse the overridden run's cache or config_revision
+    default_job = _finish_job(client, client.post(ep_path, json={}))
+    assert default_job["targets"][0]["cached"] is False
+    assert default_job["targets"][0]["result"]["n_frames"] == 6
+    assert default_job["config_revision"] != job["config_revision"]
+
+    # Sample approval locks to the exact Tier 1 settings
+    snapshot = client.get(f"{ep_path}/snapshot").json()["snapshot_id"]
+    reference = {"snapshot_id": snapshot, "labels_revision": label_baseline(labels, 0)["revision"]}
+    sample_resp = client.post(
+        "/api/judge/jobs",
+        json={
+            "dataset_id": DATASET_ID,
+            "episode_indices": [0],
+            "mode": "sample",
+            "options": overrides,
+            "snapshot_ids": {"0": snapshot},
+            "samples": {"0": reference},
+        },
+        headers={"Idempotency-Key": "tier1-sample"},
+    )
+    sample_job = _finish_job(client, sample_resp)
+    approval = client.post(f"/api/judge/jobs/{sample_job['id']}/approve", json={}).raise_for_status().json()
+
+    mismatch = client.post(
+        "/api/judge/jobs",
+        json={
+            "dataset_id": DATASET_ID,
+            "episode_indices": [0],
+            "mode": "judge",
+            "approval_id": approval["id"],
+            "options": {**overrides, "voting_policy": "majority"},
+            "snapshot_ids": {"0": snapshot},
+        },
+        headers={"Idempotency-Key": "tier1-mismatch"},
+    )
+    assert mismatch.status_code == 409
+
+    matched = client.post(
+        "/api/judge/jobs",
+        json={
+            "dataset_id": DATASET_ID,
+            "episode_indices": [0],
+            "mode": "judge",
+            "approval_id": approval["id"],
+            "options": overrides,
+            "snapshot_ids": {"0": snapshot},
+        },
+        headers={"Idempotency-Key": "tier1-matched"},
+    )
+    assert _finish_job(client, matched)["judged"] == 1
+
+
+@pytest.mark.parametrize(
+    "bad_option",
+    [
+        {"n_frames": 1},
+        {"n_frames": 25},
+        {"frame_size": 64},
+        {"n_outcome_samples": 0},
+        {"n_outcome_samples": 10},
+        {"voting_policy": "plurality"},
+        {"outcome_temperature": -0.1},
+        {"outcome_top_p": 1.5},
+        {"milestone_threshold": 1.1},
+    ],
+)
+def test_invalid_tier1_settings_are_rejected_with_422(vlm_client: TestClient, bad_option: dict[str, object]) -> None:
+    ep_resp = vlm_client.post(f"/api/datasets/{DATASET_ID}/episodes/0/judge", json=bad_option)
+    assert ep_resp.status_code == 422
+    batch_resp = vlm_client.post(
+        "/api/judge/jobs",
+        json={"dataset_id": DATASET_ID, "episode_indices": [0], "options": bad_option},
+        headers={"Idempotency-Key": "bad-tier1"},
+    )
+    assert batch_resp.status_code == 422
 
 
 @pytest.mark.parametrize("removed", [False, True], ids=["retargeted", "removed"])

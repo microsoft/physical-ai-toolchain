@@ -639,6 +639,38 @@ const VLM_JUDGE_DISABLED: VlmJudgeStatus = {
   result: null,
 }
 
+function serializeTier1Options(options: VlmJudgeRunOptions): Record<string, unknown> {
+  return {
+    ...(options.provider && options.provider !== 'default' ? { provider: options.provider } : {}),
+    ...(options.nFrames !== undefined ? { n_frames: options.nFrames } : {}),
+    ...(options.frameSize !== undefined ? { frame_size: options.frameSize } : {}),
+    ...(options.nOutcomeSamples !== undefined
+      ? { n_outcome_samples: options.nOutcomeSamples }
+      : {}),
+    ...(options.votingPolicy !== undefined ? { voting_policy: options.votingPolicy } : {}),
+    ...(options.outcomeTemperature !== undefined
+      ? { outcome_temperature: options.outcomeTemperature }
+      : {}),
+    ...(options.outcomeTopP !== undefined ? { outcome_top_p: options.outcomeTopP } : {}),
+    ...(options.milestoneThreshold !== undefined
+      ? { milestone_threshold: options.milestoneThreshold }
+      : {}),
+  }
+}
+
+/**
+ * Fetch registered VLM judge providers and Tier 1 setting defaults.
+ *
+ * @returns The provider catalog, or `null` when the judge router is disabled (`404`).
+ */
+export async function fetchJudgeProviders(): Promise<
+  import('@/types/vlm-judge').JudgeProvidersCatalog | null
+> {
+  const response = await apiFetch('/judge/providers', { cache: 'no-store' })
+  if (response.status === 404) return null
+  return handleResponse<import('@/types/vlm-judge').JudgeProvidersCatalog>(response)
+}
+
 /**
  * Fetch any cached VLM-judge result for an episode without running inference.
  *
@@ -650,8 +682,11 @@ const VLM_JUDGE_DISABLED: VlmJudgeStatus = {
 export async function fetchVlmJudgeStatus(
   datasetId: string,
   episodeIndex: number,
+  provider?: string,
 ): Promise<VlmJudgeStatus> {
-  const response = await apiFetch(`/datasets/${datasetId}/episodes/${episodeIndex}/judge`)
+  const suffix =
+    provider && provider !== 'default' ? `?${new URLSearchParams({ provider }).toString()}` : ''
+  const response = await apiFetch(`/datasets/${datasetId}/episodes/${episodeIndex}/judge${suffix}`)
   if (response.status === 404) return VLM_JUDGE_DISABLED
   return handleResponse<VlmJudgeStatus>(response)
 }
@@ -674,6 +709,7 @@ export async function runVlmJudge(
         annotation_author_id: options.annotationAuthorId,
         views: options.views,
         process_method: options.processMethod,
+        ...serializeTier1Options(options),
         force: options.force ?? false,
       }),
     },
@@ -737,6 +773,7 @@ export async function submitJudgeJob(
         process_method: options.processMethod,
         views: options.views,
         annotation_author_id: options.annotationAuthorId,
+        ...serializeTier1Options(options),
         force: options.force,
       },
     }),

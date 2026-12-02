@@ -121,6 +121,9 @@ def _video_fingerprints(video_paths: Mapping[str, Path | str]) -> list[dict[str,
 def _serialise_config(config: object | None) -> object:
     if config is None:
         return None
+    to_identity = getattr(config, "to_identity_dict", None)
+    if callable(to_identity):
+        return to_identity()
     if is_dataclass(config) and not isinstance(config, type):
         return asdict(config)
     if isinstance(config, Mapping):

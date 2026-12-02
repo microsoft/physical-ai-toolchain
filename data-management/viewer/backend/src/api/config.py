@@ -145,6 +145,24 @@ class AppConfig:
     vlm_judge_n_frames: int = 12
     """Number of frames sampled per episode."""
 
+    vlm_judge_frame_size: int = 448
+    """Square letterbox resolution in pixels for sampled frames."""
+
+    vlm_judge_n_outcome_samples: int = 3
+    """Outcome MCQ self-consistency sample count."""
+
+    vlm_judge_voting_policy: str = "majority"
+    """Outcome vote aggregation rule: 'majority', 'supermajority', or 'unanimous'."""
+
+    vlm_judge_outcome_temperature: float = 0.6
+    """Outcome sampling temperature."""
+
+    vlm_judge_outcome_top_p: float = 0.95
+    """Outcome nucleus sampling top_p."""
+
+    vlm_judge_milestone_threshold: float = 0.85
+    """Confidence threshold below which milestone decomposition runs."""
+
     vlm_judge_process_method: str = "gvl"
     """Process-reward method: 'gvl' (shuffle-and-rank) or 'chronological'."""
 
@@ -227,7 +245,15 @@ def load_config(env_path: Path | None = None) -> AppConfig:
     vlm_judge_model_revision = os.environ.get("VLM_JUDGE_MODEL_REVISION") or None
     vlm_judge_base_url = os.environ.get("VLM_JUDGE_BASE_URL") or None
     vlm_judge_api_key = os.environ.get("VLM_JUDGE_API_KEY") or None
-    vlm_judge_n_frames = int(os.environ.get("VLM_JUDGE_N_FRAMES", "12"))
+    vlm_judge_n_frames = _ranged_int_env("VLM_JUDGE_N_FRAMES", 12, minimum=2, maximum=24)
+    vlm_judge_frame_size = _ranged_int_env("VLM_JUDGE_FRAME_SIZE", 448, minimum=128, maximum=1024)
+    vlm_judge_n_outcome_samples = _ranged_int_env("VLM_JUDGE_N_OUTCOME_SAMPLES", 3, minimum=1, maximum=9)
+    vlm_judge_voting_policy = os.environ.get("VLM_JUDGE_VOTING_POLICY", "majority").lower()
+    if vlm_judge_voting_policy not in {"majority", "supermajority", "unanimous"}:
+        raise ValueError("VLM_JUDGE_VOTING_POLICY must be 'majority', 'supermajority', or 'unanimous'")
+    vlm_judge_outcome_temperature = _ranged_float_env("VLM_JUDGE_OUTCOME_TEMPERATURE", 0.6, minimum=0.0, maximum=2.0)
+    vlm_judge_outcome_top_p = _ranged_float_env("VLM_JUDGE_OUTCOME_TOP_P", 0.95, minimum=0.05, maximum=1.0)
+    vlm_judge_milestone_threshold = _ranged_float_env("VLM_JUDGE_MILESTONE_THRESHOLD", 0.85, minimum=0.0, maximum=1.0)
     vlm_judge_process_method = os.environ.get("VLM_JUDGE_PROCESS_METHOD", "gvl").lower()
     vlm_judge_cache_dir = os.environ.get("VLM_JUDGE_CACHE_DIR") or None
 
@@ -257,6 +283,12 @@ def load_config(env_path: Path | None = None) -> AppConfig:
         vlm_judge_api_key=vlm_judge_api_key,
         vlm_judge_providers=_judge_endpoints(),
         vlm_judge_n_frames=vlm_judge_n_frames,
+        vlm_judge_frame_size=vlm_judge_frame_size,
+        vlm_judge_n_outcome_samples=vlm_judge_n_outcome_samples,
+        vlm_judge_voting_policy=vlm_judge_voting_policy,
+        vlm_judge_outcome_temperature=vlm_judge_outcome_temperature,
+        vlm_judge_outcome_top_p=vlm_judge_outcome_top_p,
+        vlm_judge_milestone_threshold=vlm_judge_milestone_threshold,
         vlm_judge_process_method=vlm_judge_process_method,
         vlm_judge_cache_dir=vlm_judge_cache_dir,
         vlm_judge_job_dir=os.environ.get("VLM_JUDGE_JOB_DIR") or None,
@@ -273,9 +305,22 @@ def _positive_int_env(name: str, default: int) -> int:
 
 
 def _bounded_float_env(name: str, default: float) -> float:
+    return _ranged_float_env(name, default, minimum=0.0, maximum=1.0)
+
+
+def _ranged_int_env(name: str, default: int, *, minimum: int, maximum: int) -> int:
+    value = int(os.environ.get(name, str(default)))
+    if not minimum <= value <= maximum:
+        raise ValueError(f"{name} must be between {minimum} and {maximum}")
+    return value
+
+
+def _ranged_float_env(name: str, default: float, *, minimum: float, maximum: float) -> float:
+    import math
+
     value = float(os.environ.get(name, str(default)))
-    if not 0.0 <= value <= 1.0:
-        raise ValueError(f"{name} must be between 0.0 and 1.0")
+    if not math.isfinite(value) or not minimum <= value <= maximum:
+        raise ValueError(f"{name} must be between {minimum} and {maximum}")
     return value
 
 

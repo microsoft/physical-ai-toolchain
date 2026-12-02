@@ -87,7 +87,10 @@ def get_vlm_judge_service(config: AppConfig, provider: str = "default") -> Judge
                 # Do not forward the default provider's OPENAI_API_KEY to another endpoint.
                 api_key=os.environ[endpoint.api_key_env] if endpoint.api_key_env else "EMPTY",
             )
-        frames = FrameConfig(n_frames=config.vlm_judge_n_frames)
+        frames = FrameConfig(
+            n_frames=config.vlm_judge_n_frames,
+            target_size=(config.vlm_judge_frame_size, config.vlm_judge_frame_size),
+        )
         method = config.vlm_judge_process_method
         if method not in _PROCESS_METHODS:
             logger.warning(
@@ -95,7 +98,14 @@ def get_vlm_judge_service(config: AppConfig, provider: str = "default") -> Judge
                 method,
             )
         process_method = method if method in _PROCESS_METHODS else "gvl"
-        agent = AgentConfig(process_method=process_method)
+        agent = AgentConfig(
+            n_outcome_samples=config.vlm_judge_n_outcome_samples,
+            outcome_temperature=config.vlm_judge_outcome_temperature,
+            outcome_top_p=config.vlm_judge_outcome_top_p,
+            voting_policy=config.vlm_judge_voting_policy,
+            process_method=process_method,
+            milestone_threshold=config.vlm_judge_milestone_threshold,
+        )
         _services[provider] = JudgeService(
             ServiceConfig(backend=backend, frames=frames, agent=agent, cache_dir=cache_dir),
         )

@@ -41,6 +41,7 @@ import { createTestQueryClient, renderHookWithProviders } from '@/test-utils/ren
 import type { VlmJudgeResult, VlmJudgeStatus } from '@/types'
 
 vi.mock('@/lib/api-client', () => ({
+  fetchJudgeProviders: vi.fn().mockResolvedValue(null),
   fetchVlmJudgeStatus: vi.fn(),
   fetchVlmJudgeSnapshot: vi.fn(),
   runVlmJudge: vi.fn(),

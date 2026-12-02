@@ -83,7 +83,12 @@ class JudgeService:
     @property
     def execution_config(self) -> dict[str, object]:
         """Credential-free identity of the declared inference and frame settings."""
+        return self.execution_config_for()
+
+    def execution_config_for(self, frame_config: FrameConfig | None = None) -> dict[str, object]:
+        """Return credential-free execution identity for ``frame_config`` or the service default."""
         backend = self._config.backend
+        frames = frame_config or self._config.frames
         model_locator = backend.model_id
         if backend.kind == "qwen3-vl" and (
             Path(model_locator).is_absolute() or model_locator.startswith(("./", "../"))
@@ -97,7 +102,7 @@ class JudgeService:
             "deployment": hashlib.sha256((backend.base_url or "").encode("utf-8")).hexdigest(),
             "device_map": backend.device_map,
             "dtype": backend.dtype,
-            "frames": asdict(self._config.frames),
+            "frames": asdict(frames),
         }
 
     @property
@@ -123,6 +128,8 @@ class JudgeService:
         force: bool = False,
         cache_dir: Path | None = None,
         process_method: str | None = None,
+        agent_config: AgentConfig | None = None,
+        frame_config: FrameConfig | None = None,
         media_identity: Mapping[str, str] | None = None,
         video_windows: Mapping[str, tuple[float, float]] | None = None,
         snapshot_id: str | None = None,
@@ -137,9 +144,11 @@ class JudgeService:
         configured process-reward method ('gvl' or 'chronological') for this
         call and is reflected in the cache key.
         """
-        effective_method = process_method or self._config.agent.process_method
-        agent_config = replace(self._config.agent, process_method=effective_method)
-        cache = self.cache_for(cache_dir)
+        base_agent = agent_config or self._config.agent
+        effective_method = process_method or base_agent.process_method
+        effective_agent = replace(base_agent, process_method=effective_method)
+        effective_frames = frame_config or self._config.frames
+        cache = self.cache_for(cache_dir, frame_config=effective_frames)
         cache_key = cache.key(
             episode_id=episode_id,
             snapshot_id=snapshot_id,
@@ -149,7 +158,7 @@ class JudgeService:
             prompt_version=PROMPT_VERSION,
             from_s=from_s,
             to_s=to_s,
-            agent_config=agent_config,
+            agent_config=effective_agent,
             media_identity=media_identity,
             video_windows=video_windows,
         )
@@ -159,30 +168,41 @@ class JudgeService:
                 _LOGGER.info("Judge cache hit key=%s", cache_key[:12])
                 return _result_from_dict(cached)
 
-        frames = self._extract(video_paths=video_paths, from_s=from_s, to_s=to_s, video_windows=video_windows)
-        agent = self._ensure_agent()
-        result = agent.judge(
-            episode_id=episode_id,
-            instruction=instruction,
-            frames=frames,
-            process_method=effective_method,
+        frames = self._extract(
+            video_paths=video_paths,
+            from_s=from_s,
+            to_s=to_s,
+            video_windows=video_windows,
+            frame_config=effective_frames,
         )
+        agent = self._ensure_agent()
+        judge_kwargs: dict[str, Any] = {
+            "episode_id": episode_id,
+            "instruction": instruction,
+            "frames": frames,
+            "process_method": effective_method,
+        }
+        if agent_config is not None:
+            judge_kwargs["agent_config"] = effective_agent
+        result = agent.judge(**judge_kwargs)
         result = JudgeResult.from_dict(result.to_dict())
         if result.episode_id != episode_id or result.instruction != instruction:
             raise ValueError("Judge result does not match the requested saved input")
         cache.put(cache_key, result.to_dict())
         return result
 
-    def cache_for(self, cache_dir: Path | None = None) -> JudgeCache:
+    def cache_for(self, cache_dir: Path | None = None, *, frame_config: FrameConfig | None = None) -> JudgeCache:
         """Return a cache rooted at ``cache_dir`` or the service-level default.
 
         The dataviewer passes a per-dataset directory so judgments live beside
         the episodes they describe; the CLI and policy-eval pipeline pass
         ``None`` and reuse the shared ``cache_dir`` from config.
         """
-        if cache_dir is None:
+        effective_frames = frame_config or self._config.frames
+        if cache_dir is None and effective_frames == self._config.frames:
             return self._cache
-        return JudgeCache(cache_dir, execution_config=self.execution_config)
+        root = cache_dir if cache_dir is not None else self._config.cache_dir
+        return JudgeCache(root, execution_config=self.execution_config_for(effective_frames))
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -203,10 +223,11 @@ class JudgeService:
         from_s: float | None,
         to_s: float | None,
         video_windows: Mapping[str, tuple[float, float]] | None = None,
+        frame_config: FrameConfig | None = None,
     ) -> list[Any]:
         if not video_paths:
             raise ValueError("video_paths must contain at least one entry")
-        frame_cfg = self._config.frames
+        frame_cfg = frame_config or self._config.frames
         per_view = []
         for view in sorted(video_paths):
             start, end = (video_windows or {}).get(view, (from_s, to_s))

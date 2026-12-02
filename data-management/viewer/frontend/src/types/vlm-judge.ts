@@ -44,15 +44,85 @@ export interface VlmJudgeStatus {
   result: VlmJudgeResult | null
 }
 
+export type JudgeVotingPolicy = 'majority' | 'supermajority' | 'unanimous'
+
+/** Credential-free metadata describing an operator-configured judge provider. */
+export interface JudgeProviderItem {
+  id: string
+  modelId: string
+  backend: string
+  revision?: string | null
+}
+
+/** Server-configured defaults for Tier 1 per-job judge settings. */
+export interface JudgeDefaultSettings {
+  provider: string
+  processMethod: string
+  nFrames: number
+  frameSize: number
+  nOutcomeSamples: number
+  votingPolicy: JudgeVotingPolicy
+  outcomeTemperature: number
+  outcomeTopP: number
+  milestoneThreshold: number
+}
+
+/** Provider catalog and Tier 1 default settings returned by `GET /api/judge/providers`. */
+export interface JudgeProvidersCatalog {
+  providers: string[]
+  items: JudgeProviderItem[]
+  defaults: JudgeDefaultSettings
+  votingPolicies: JudgeVotingPolicy[]
+  processMethods: string[]
+}
+
 export interface VlmJudgeRunOptions {
+  /** Registered provider alias (`'default'` when omitted). */
+  provider?: string
   snapshotId?: string
   annotationAuthorId?: string
   /** Restrict the judge to a subset of camera views. */
   views?: string[]
   /** Process-reward scoring technique: 'gvl' or 'chronological'. */
   processMethod?: string
+  /** Sampled frames per episode (`2` to `24`). */
+  nFrames?: number
+  /** Square letterbox resolution in pixels (`128` to `1024`). */
+  frameSize?: number
+  /** Outcome MCQ self-consistency sample count (`1` to `9`). */
+  nOutcomeSamples?: number
+  /** Outcome vote aggregation rule. */
+  votingPolicy?: JudgeVotingPolicy
+  /** Outcome sampling temperature (`0.0` to `2.0`). */
+  outcomeTemperature?: number
+  /** Outcome nucleus sampling `top_p` (`0.05` to `1.0`). */
+  outcomeTopP?: number
+  /** Confidence threshold (`0.0` to `1.0`) below which milestone decomposition runs. */
+  milestoneThreshold?: number
   /** Bypass the disk cache and force a fresh inference run. */
   force?: boolean
+}
+
+/** Persisted runtime configuration recorded on durable judge jobs and canonical evidence. */
+export interface JudgePersistedConfig {
+  processMethod?: string
+  views?: string[]
+  model?: string
+  execution?: {
+    backend?: string
+    provider?: string
+    modelId?: string
+    revision?: string | null
+    frames?: { nFrames?: number; targetSize?: [number, number] }
+  }
+  agent?: {
+    nOutcomeSamples?: number
+    votingPolicy?: JudgeVotingPolicy
+    outcomeTemperature?: number
+    outcomeTopP?: number
+    milestoneThreshold?: number
+    processMethod?: string
+  }
 }
 
 export interface JudgeJob {
@@ -66,7 +136,7 @@ export interface JudgeJob {
   applicationErrors?: number
   mode?: 'sample' | 'judge' | 'judge-and-label'
   configRevision?: string
-  config: { processMethod?: string; views?: string[]; model?: string }
+  config: JudgePersistedConfig
   targets?: Array<{
     episodeIndex: number
     status: string
@@ -137,6 +207,7 @@ interface JudgeEvidenceIdentity {
   runId: string
   resultId: string
   configRevision: string
+  config?: JudgePersistedConfig
   input: SavedInputSnapshot
   applicability: 'current' | 'stale' | 'withdrawn'
   applied: boolean

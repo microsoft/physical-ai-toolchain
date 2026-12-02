@@ -163,6 +163,47 @@ class TestJudgeAgent:
         with pytest.raises(ValueError, match="process result"):
             agent.judge(episode_id="ep3", instruction="pick", frames=_make_frames(6))
 
+    @pytest.mark.parametrize(
+        ("policy", "votes", "expected_outcome", "expected_confidence"),
+        [
+            ("majority", ["A", "A", "A", "B", "B"], True, 0.6),
+            ("supermajority", ["A", "A", "A", "B", "B"], None, 0.6),
+            ("supermajority", ["A", "A", "A", "A", "B"], True, 0.8),
+            ("unanimous", ["A", "A", "B"], None, 2 / 3),
+            ("unanimous", ["B", "B", "B"], False, 1.0),
+        ],
+    )
+    def test_voting_policies_enforce_quorum_thresholds(
+        self,
+        policy: str,
+        votes: list[str],
+        expected_outcome: bool | None,
+        expected_confidence: float,
+    ) -> None:
+        backend = ScriptedBackend()
+        for letter in votes:
+            backend.queue("SUCCESSFULLY completed", f"<answer>{letter}</answer>")
+        backend.queue("RANDOM ORDER", "[0, 20, 40, 60]")
+        backend.queue(
+            "Decompose the task",
+            '{"milestones": [{"name": "step", "completed": false, "frame_range": "0-3", "evidence": "check"}]}',
+        )
+        backend.queue("Failure modes", "<answer>D</answer>")
+
+        agent = JudgeAgent(
+            backend,
+            config=AgentConfig(
+                n_outcome_samples=len(votes),
+                voting_policy=policy,
+                milestone_threshold=0.5,
+            ),
+        )
+        result = agent.judge(episode_id="ep-vote", instruction="pick", frames=_make_frames(4))
+
+        assert result.outcome_success is expected_outcome
+        assert result.outcome_confidence == pytest.approx(expected_confidence)
+        assert result.outcome_n_valid_votes == len(votes)
+
 
 class TestProcessFormatRepair:
     @pytest.mark.parametrize("method", ["gvl", "chronological"])

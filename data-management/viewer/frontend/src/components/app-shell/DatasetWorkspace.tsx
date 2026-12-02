@@ -2,6 +2,13 @@ import { ChevronDown, ChevronLeft, Play, RefreshCw, Square } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
+import {
+  AdvancedJudgeSettings,
+  EMPTY_TIER1_DRAFT,
+  resolveTier1Draft,
+  type Tier1DraftState,
+  tier1OptionsFromJobConfig,
+} from '@/components/vlm-judge/AdvancedJudgeSettings'
 import { useEpisodeReadiness } from '@/hooks/use-episode-readiness'
 import { usePrincipalContext } from '@/hooks/use-principal-context'
 import { useJudgeDataset, useJudgeSamples, useVlmJudgeBatch } from '@/hooks/use-vlm-judge-batch'
@@ -93,7 +100,9 @@ function DatasetWorkspaceContent({
   accessError,
 }: DatasetWorkspaceProps & { unavailableReason: string; accessError: boolean }) {
   const [targetText, setTargetText] = useState('')
+  const [provider, setProvider] = useState('default')
   const [method, setMethod] = useState('gvl')
+  const [tier1Draft, setTier1Draft] = useState<Tier1DraftState>(EMPTY_TIER1_DRAFT)
   const [approvalId, setApprovalId] = useState('')
   const [groundingText, setGroundingText] = useState<string | null>(null)
   const [reviewId, setReviewId] = useState<string>()
@@ -161,8 +170,22 @@ function DatasetWorkspaceContent({
     approved &&
     (jobs.find((job) => job.id === approved.sampleJobId) ??
       (workspace.review.data?.id === approved.sampleJobId ? workspace.review.data : undefined))
+  const providerItems = workspace.providers?.data?.items ?? []
+  const providerDefaults = workspace.providers?.data?.defaults
+  const tier1Resolved = resolveTier1Draft(tier1Draft)
+  const effectiveProvider = approvalJob
+    ? (approvalJob.config.execution?.provider ?? 'default')
+    : providerItems.some((item) => item.id === provider)
+      ? provider
+      : 'default'
   const effectiveMethod = approvalJob?.config.processMethod ?? method
   const effectiveViews = approvalJob?.config.views ?? views
+  const effectiveTier1Options = approvalJob
+    ? tier1OptionsFromJobConfig(approvalJob.config, providerDefaults)
+    : {
+        ...(effectiveProvider !== 'default' ? { provider: effectiveProvider } : {}),
+        ...tier1Resolved.options,
+      }
   const launchable =
     canMutate &&
     targets.length > 0 &&
@@ -182,7 +205,11 @@ function DatasetWorkspaceContent({
         indices: targets,
         mode,
         approvalId,
-        options: { processMethod: effectiveMethod, views: effectiveViews },
+        options: {
+          processMethod: effectiveMethod,
+          views: effectiveViews,
+          ...effectiveTier1Options,
+        },
       })
       .catch(() => undefined)
   }
@@ -201,6 +228,7 @@ function DatasetWorkspaceContent({
     canMutate &&
     sampleIndices.length > 0 &&
     !groundingError &&
+    !tier1Resolved.error &&
     sampleIndices.every((index) => !!references[index]) &&
     readiness.ready &&
     !samples.error &&
@@ -216,17 +244,19 @@ function DatasetWorkspaceContent({
         (!readiness.ready ? readiness.reason : null) ??
         missing)
   const sampleBlockReason = blockReason(
-    groundingError
-      ? 'Fix the grounding episode list.'
-      : sampleIndices.length === 0
-        ? 'Enter at least one grounding episode.'
-        : samples.error
-          ? 'Saved annotations could not be loaded.'
-          : samples.isFetching
-            ? 'Loading saved human annotations.'
-            : unusable.length
-              ? `Episodes ${formatEpisodeList(unusable)} need a saved task instruction and one SUCCESS, FAILURE or PARTIAL label, or a saved task-completeness rating.`
-              : null,
+    tier1Resolved.error
+      ? tier1Resolved.error
+      : groundingError
+        ? 'Fix the grounding episode list.'
+        : sampleIndices.length === 0
+          ? 'Enter at least one grounding episode.'
+          : samples.error
+            ? 'Saved annotations could not be loaded.'
+            : samples.isFetching
+              ? 'Loading saved human annotations.'
+              : unusable.length
+                ? `Episodes ${formatEpisodeList(unusable)} need a saved task instruction and one SUCCESS, FAILURE or PARTIAL label, or a saved task-completeness rating.`
+                : null,
   )
   const targetBlockReason = blockReason(
     targetError
@@ -247,7 +277,11 @@ function DatasetWorkspaceContent({
         mode: 'sample',
         indices: sampleIndices,
         samples: references,
-        options: { processMethod: effectiveMethod, views: effectiveViews },
+        options: {
+          processMethod: effectiveMethod,
+          views: effectiveViews,
+          ...effectiveTier1Options,
+        },
       })
       .then((job) => {
         setReviewId(job.id)
@@ -462,6 +496,26 @@ function DatasetWorkspaceContent({
               )}
             </section>
             <section aria-label="Approved configuration" className="flex flex-wrap items-end gap-4">
+              {providerItems.length > 1 && (
+                <label className="grid gap-1 text-sm">
+                  Judge provider
+                  <select
+                    disabled={!!approved}
+                    value={effectiveProvider}
+                    onChange={(event) => {
+                      setProvider(event.target.value)
+                      setApprovalId('')
+                    }}
+                    className="rounded border p-2"
+                  >
+                    {providerItems.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.id} ({item.modelId})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <label className="grid gap-1 text-sm">
                 Process method
                 <select
@@ -530,10 +584,23 @@ function DatasetWorkspaceContent({
                   })}
                 </div>
               </fieldset>
+              <div className="max-w-xl basis-full">
+                <AdvancedJudgeSettings
+                  idPrefix="batch-vlm"
+                  draft={tier1Draft}
+                  defaults={providerDefaults}
+                  lockedConfig={approvalJob?.config}
+                  disabled={!!approved || busy}
+                  onChange={(next) => {
+                    setTier1Draft(next)
+                    setApprovalId('')
+                  }}
+                />
+              </div>
               {approvalJob && (
                 <p className="basis-full text-sm break-all">
-                  Approved configuration: {approvalJob.configRevision}; views:{' '}
-                  {effectiveViews.join(', ') || 'all'}
+                  Approved configuration: {approvalJob.configRevision}; provider:{' '}
+                  {effectiveProvider}; views: {effectiveViews.join(', ') || 'all'}
                 </p>
               )}
               <div className="grid max-w-xl basis-full gap-1 text-sm">

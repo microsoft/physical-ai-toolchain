@@ -33,6 +33,10 @@ def build_service(args: argparse.Namespace) -> JudgeService:
             frames=FrameConfig(n_frames=args.n_frames, target_size=(args.frame_size, args.frame_size)),
             agent=AgentConfig(
                 n_outcome_samples=args.n_outcome_samples,
+                outcome_temperature=getattr(args, "outcome_temperature", 0.6),
+                outcome_top_p=getattr(args, "outcome_top_p", 0.95),
+                voting_policy=getattr(args, "voting_policy", "majority"),
+                process_method=getattr(args, "process_method", "gvl"),
                 milestone_threshold=args.milestone_threshold,
             ),
             cache_dir=Path(args.cache_dir) if args.cache_dir else None,
@@ -53,6 +57,10 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--dtype", default="bfloat16")
     parser.add_argument("--n-frames", type=int, default=12)
     parser.add_argument("--n-outcome-samples", type=int, default=3)
+    parser.add_argument("--voting-policy", choices=("majority", "supermajority", "unanimous"), default="majority")
+    parser.add_argument("--outcome-temperature", type=float, default=0.6)
+    parser.add_argument("--outcome-top-p", type=float, default=0.95)
+    parser.add_argument("--process-method", choices=("gvl", "chronological"), default="gvl")
     parser.add_argument("--frame-size", type=int, default=448)
     parser.add_argument("--views", nargs="*", default=None)
     parser.add_argument("--instruction", default="", help="Override dataset metadata instruction")

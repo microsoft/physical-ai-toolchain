@@ -8,6 +8,7 @@ import {
   fetchJudgeInventory,
   fetchJudgeJob,
   fetchJudgeJobs,
+  fetchJudgeProviders,
   fetchJudgeReset,
   fetchVlmJudgeSnapshot,
   mutateJudgeDataset,
@@ -157,6 +158,13 @@ export function useJudgeDataset(
     enabled: ready,
     retry: false,
   })
+  const providers = useQuery({
+    queryKey: ['vlm-judge', 'providers', scopeId],
+    queryFn: () => fetchJudgeProviders(),
+    enabled: ready,
+    staleTime: 60_000,
+    retry: false,
+  })
   const reset = useQuery({
     queryKey: ['judge-dataset', datasetId, scopeId, sourceId, sourceRevision, 'reset'],
     queryFn: () => fetchJudgeReset(datasetId),
@@ -236,6 +244,7 @@ export function useJudgeDataset(
     groundingLabelRevisions: denied ? {} : groundingLabelRevisions,
     jobs: { ...jobs, data: denied ? undefined : jobs.data },
     approvals: { ...approvals, data: denied ? undefined : approvals.data },
+    providers: { ...providers, data: denied ? undefined : providers.data },
     reset: { ...reset, data: denied ? undefined : reset.data },
     review: { ...review, data: denied ? undefined : review.data },
     act: mutation.mutateAsync,

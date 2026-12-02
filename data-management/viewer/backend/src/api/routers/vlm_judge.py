@@ -24,8 +24,8 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi import Path as PathParam
-from physical_ai_curation.models import JudgeProviderId
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
+from physical_ai_curation.models import JudgeProviderId, JudgeVotingPolicy, validate_json_integer
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictBool, StrictFloat, field_validator
 
 from ..auth import PrincipalContext, require_principal_context
 from ..services.annotation_service import AnnotationService, get_annotation_service
@@ -76,15 +76,83 @@ def _job_actor(principal: PrincipalContext = Depends(require_principal_context))
     return principal.scope_id
 
 
+class JudgeProviderItem(BaseModel):
+    """Credential-free metadata for a selectable judge provider."""
+
+    id: str
+    model_id: str
+    backend: str
+    revision: str | None = None
+
+
+class JudgeDefaultSettings(BaseModel):
+    """Server defaults for Tier 1 per-job judge settings."""
+
+    provider: str = "default"
+    process_method: str
+    n_frames: int
+    frame_size: int
+    n_outcome_samples: int
+    voting_policy: JudgeVotingPolicy
+    outcome_temperature: float
+    outcome_top_p: float
+    milestone_threshold: float
+
+
+class JudgeProvidersCatalog(BaseModel):
+    """Registered judge providers and bounded Tier 1 setting defaults."""
+
+    providers: list[str]
+    items: list[JudgeProviderItem]
+    defaults: JudgeDefaultSettings
+    voting_policies: list[str]
+    process_methods: list[str]
+
+
 def build_optional_job_router() -> APIRouter:
     """Build curation routes independently of the optional evaluator runtime."""
     from physical_ai_curation.api import build_job_router
 
     router = APIRouter(responses=error_responses(400, 404, 409, 503))
 
-    @router.get("/providers")
-    def list_providers(config: AppConfig = Depends(get_app_config)) -> dict[str, list[str]]:
-        return {"providers": ["default", *sorted(config.vlm_judge_providers)]}
+    @router.get("/providers", response_model=JudgeProvidersCatalog)
+    def list_providers(config: AppConfig = Depends(get_app_config)) -> JudgeProvidersCatalog:
+        default_model = "echo" if config.vlm_judge_backend == "echo" else config.vlm_judge_model_id
+        items = [
+            JudgeProviderItem(
+                id="default",
+                model_id=default_model,
+                backend=config.vlm_judge_backend,
+                revision=config.vlm_judge_model_revision.lower() if config.vlm_judge_model_revision else None,
+            ),
+            *[
+                JudgeProviderItem(
+                    id=name,
+                    model_id=endpoint.model_id,
+                    backend="openai-compat",
+                    revision=endpoint.revision.lower() if endpoint.revision else None,
+                )
+                for name, endpoint in sorted(config.vlm_judge_providers.items())
+            ],
+        ]
+        method = config.vlm_judge_process_method if config.vlm_judge_process_method in PROCESS_METHODS else "gvl"
+        return JudgeProvidersCatalog(
+            providers=[item.id for item in items],
+            items=items,
+            defaults=JudgeDefaultSettings(
+                provider="default",
+                process_method=method,
+                n_frames=config.vlm_judge_n_frames,
+                frame_size=config.vlm_judge_frame_size,
+                n_outcome_samples=config.vlm_judge_n_outcome_samples,
+                voting_policy=config.vlm_judge_voting_policy,  # type: ignore[arg-type]
+                outcome_temperature=config.vlm_judge_outcome_temperature,
+                outcome_top_p=config.vlm_judge_outcome_top_p,
+                milestone_threshold=config.vlm_judge_milestone_threshold,
+            ),
+            voting_policies=list(VOTING_POLICIES),
+            process_methods=list(PROCESS_METHODS),
+        )
 
     router.include_router(
         build_job_router(
@@ -103,6 +171,7 @@ def build_optional_job_router() -> APIRouter:
 
 
 PROCESS_METHODS = ("gvl", "chronological")
+VOTING_POLICIES = ("majority", "supermajority", "unanimous")
 _PROCESS_METHOD_ALTERNATIVES = "|".join(
     r"[\r\n]*".join(re.escape(character) for character in method) for method in PROCESS_METHODS
 )
@@ -132,6 +201,34 @@ class JudgeRequest(SanitizedModel):
         default=None,
         description="Process-reward scoring technique: 'gvl' or 'chronological'. CR/LF characters are removed.",
         json_schema_extra={"pattern": rf"^[\r\n]*(?:{_PROCESS_METHOD_ALTERNATIVES})[\r\n]*$(?![\s\S])"},
+    )
+    n_frames: Annotated[int, Field(ge=2, le=24), BeforeValidator(validate_json_integer)] | None = Field(
+        default=None,
+        description="Frames sampled across the episode window (2-24).",
+    )
+    frame_size: Annotated[int, Field(ge=128, le=1024), BeforeValidator(validate_json_integer)] | None = Field(
+        default=None,
+        description="Square letterbox resolution in pixels for sampled frames (128-1024).",
+    )
+    n_outcome_samples: Annotated[int, Field(ge=1, le=9), BeforeValidator(validate_json_integer)] | None = Field(
+        default=None,
+        description="Outcome MCQ self-consistency sample count (1-9).",
+    )
+    voting_policy: JudgeVotingPolicy | None = Field(
+        default=None,
+        description="Outcome vote aggregation rule: 'majority', 'supermajority', or 'unanimous'.",
+    )
+    outcome_temperature: Annotated[StrictFloat, Field(ge=0.0, le=2.0, allow_inf_nan=False)] | None = Field(
+        default=None,
+        description="Outcome sampling temperature (0.0-2.0).",
+    )
+    outcome_top_p: Annotated[StrictFloat, Field(ge=0.05, le=1.0, allow_inf_nan=False)] | None = Field(
+        default=None,
+        description="Outcome nucleus sampling top_p (0.05-1.0).",
+    )
+    milestone_threshold: Annotated[StrictFloat, Field(ge=0.0, le=1.0, allow_inf_nan=False)] | None = Field(
+        default=None,
+        description="Confidence threshold below which milestone decomposition runs (0.0-1.0).",
     )
     force: StrictBool = Field(default=False, description="Bypass the cache and re-run")
 

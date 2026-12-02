@@ -27,6 +27,8 @@ class ExecutionOptions(BaseModel):
     from_s: float | None = None
     to_s: float | None = None
     cache_dir: Path | None = None
+    agent: dict[str, JsonValue] | None = None
+    frames: dict[str, JsonValue] | None = None
 
 
 class JudgeInvocation(BaseModel):

@@ -71,4 +71,4 @@ export {
   useSaveEpisodeLabels,
 } from './use-labels'
 export { usePrincipalContext } from './use-principal-context'
-export { useRunVlmJudge, useVlmJudgeStatus, vlmJudgeKeys } from './use-vlm-judge'
+export { useJudgeProviders, useRunVlmJudge, useVlmJudgeStatus, vlmJudgeKeys } from './use-vlm-judge'
