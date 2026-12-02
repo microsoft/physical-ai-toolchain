@@ -25,7 +25,13 @@ from threading import Lock
 from typing import Any
 
 from .agent import AgentConfig, JudgeAgent
-from .backend import EchoBackend, JudgeBackend, OpenAICompatibleBackend, Qwen3VLBackend
+from .backend import (
+    EchoBackend,
+    JudgeBackend,
+    OpenAICompatibleBackend,
+    Qwen3VLBackend,
+    fused_decode_rmsnorm_active,
+)
 from .cache import JudgeCache
 from .frames import FrameWindow, extract_frames, tile_horizontally
 from .judge import JudgeResult
@@ -48,6 +54,10 @@ class BackendConfig:
     api_key: str | None = None
     device_map: str = "auto"
     dtype: str = "bfloat16"
+    vote_batching: bool = True
+    """qwen3-vl: decode all outcome votes as one batch after a single prefill."""
+    fused_decode_rmsnorm: bool = True
+    """qwen3-vl with bfloat16: fused RMSNorm for decode steps; part of the cache identity when active."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,7 +97,7 @@ class JudgeService:
             Path(model_locator).is_absolute() or model_locator.startswith(("./", "../"))
         ):
             model_locator = str(Path(model_locator).resolve())
-        return {
+        identity: dict[str, object] = {
             "backend": backend.kind,
             "model_id": model_locator,
             "revision": backend.revision.lower() if backend.revision else None,
@@ -96,6 +106,11 @@ class JudgeService:
             "dtype": backend.dtype,
             "frames": asdict(self._config.frames),
         }
+        if backend.kind == "qwen3-vl" and fused_decode_rmsnorm_active(
+            enabled=backend.fused_decode_rmsnorm, dtype=backend.dtype
+        ):
+            identity["fused_decode_rmsnorm"] = True
+        return identity
 
     @property
     def config(self) -> ServiceConfig:
@@ -235,6 +250,8 @@ class JudgeService:
                 revision=cfg.revision,
                 device_map=cfg.device_map,
                 dtype=cfg.dtype,
+                vote_batching=cfg.vote_batching,
+                fused_decode_rmsnorm=cfg.fused_decode_rmsnorm,
             )
         if cfg.kind == "openai-compat":
             if not cfg.base_url:

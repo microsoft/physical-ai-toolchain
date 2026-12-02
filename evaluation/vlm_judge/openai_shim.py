@@ -181,6 +181,18 @@ def _decode_image(url: str):
     raise HTTPException(status_code=400, detail=f"Unsupported image_url scheme: {url[:32]}")
 
 
+def _env_flag(name: str, *, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    value = raw.strip().lower()
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    if value in {"0", "false", "no", "off"}:
+        return False
+    raise ValueError(f"{name} must be true or false")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="vlm_judge.openai_shim")
     # The shim has no authentication; supported usage stays on trusted-host loopback.
@@ -197,6 +209,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--device-map", default=os.environ.get("VLM_SHIM_DEVICE_MAP", "auto"))
     parser.add_argument("--dtype", default=os.environ.get("VLM_SHIM_DTYPE", "bfloat16"))
+    parser.add_argument(
+        "--fused-decode-rmsnorm",
+        action=argparse.BooleanOptionalAction,
+        default=_env_flag("VLM_SHIM_FUSED_DECODE_RMSNORM", default=True),
+        help="With bfloat16: fused RMSNorm for decode steps (requires CUDA)",
+    )
     args = parser.parse_args(argv)
 
     logging.basicConfig(
@@ -209,6 +227,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         revision=args.model_revision,
         device_map=args.device_map,
         dtype=args.dtype,
+        fused_decode_rmsnorm=args.fused_decode_rmsnorm,
     )
     app = build_app(backend)
 

@@ -1,0 +1,331 @@
+"""Batched outcome votes, decode-only fused RMSNorm and their configuration."""
+
+from __future__ import annotations
+
+import sys
+import threading
+import time
+from types import ModuleType, SimpleNamespace
+from typing import Any
+
+import pytest
+import torch
+from transformers import DynamicCache
+from transformers.models.qwen3_vl.modeling_qwen3_vl import Qwen3VLTextRMSNorm
+
+from evaluation.vlm_judge.backend import GenerationConfig, JudgeBackend, Qwen3VLBackend
+from evaluation.vlm_judge.fused_rmsnorm import FusedDecodeRMSNorm
+from evaluation.vlm_judge.judge import score_episode
+from evaluation.vlm_judge.prompts import OUTCOME_SYSTEM_PROMPT
+from evaluation.vlm_judge.service import BackendConfig, JudgeService, ServiceConfig
+
+PROMPT = [[11, 12, 13, 14]]
+
+
+class RecordingBackend(JudgeBackend):
+    name = "recording"
+
+    def __init__(self, responses: list[str]) -> None:
+        self.responses = list(responses)
+        self.calls: list[dict[str, Any]] = []
+
+    def generate(self, **kwargs: Any) -> str:
+        self.calls.append(kwargs)
+        return self.responses.pop(0)
+
+
+def _fake_qwen(monkeypatch: pytest.MonkeyPatch, calls: dict[str, Any], *, cache_length: int | None = None) -> None:
+    """Install fake processor and model classes that record the batched-sampling protocol."""
+
+    class Processor:
+        @classmethod
+        def from_pretrained(cls, model_id: str, **kwargs: Any) -> Processor:
+            return cls()
+
+        def apply_chat_template(self, messages: list[dict[str, Any]], **kwargs: Any) -> str:
+            return "prompt"
+
+        def __call__(self, **kwargs: Any) -> dict[str, torch.Tensor]:
+            calls["processor"] = calls.get("processor", 0) + 1
+            return {
+                "input_ids": torch.tensor(PROMPT),
+                "attention_mask": torch.ones(1, 4, dtype=torch.long),
+                "mm_token_type_ids": torch.tensor([[0, 1, 1, 0]]),
+                "pixel_values": torch.ones(2, 3),
+                "image_grid_thw": torch.tensor([[1, 1, 2]]),
+            }
+
+        def batch_decode(self, tokens: torch.Tensor, **kwargs: Any) -> list[str]:
+            return [" ".join(str(int(token)) for token in row) for row in tokens]
+
+    class Model:
+        device = torch.device("cpu")
+
+        @classmethod
+        def from_pretrained(cls, model_id: str, **kwargs: Any) -> Model:
+            return cls()
+
+        def eval(self) -> None:
+            pass
+
+        def __call__(self, **kwargs: Any) -> SimpleNamespace:
+            calls.setdefault("prefill", []).append(kwargs)
+            cache = DynamicCache()
+            length = kwargs["input_ids"].shape[1] if cache_length is None else cache_length
+            cache.update(torch.zeros(1, 1, length, 2), torch.zeros(1, 1, length, 2), layer_idx=0)
+            return SimpleNamespace(past_key_values=cache)
+
+        def generate(self, **kwargs: Any) -> torch.Tensor:
+            calls.setdefault("generate", []).append(kwargs)
+            rows = kwargs["input_ids"].shape[0]
+            suffix = torch.arange(rows).unsqueeze(1).repeat(1, 2) + 100
+            return torch.cat([kwargs["input_ids"], suffix], dim=1)
+
+    transformers = ModuleType("transformers")
+    transformers.AutoProcessor = Processor
+    transformers.Qwen3VLForConditionalGeneration = Model
+    transformers.DynamicCache = DynamicCache
+    monkeypatch.setitem(sys.modules, "transformers", transformers)
+
+
+def _sample(backend: JudgeBackend, n: int, temperature: float = 0.6) -> list[str]:
+    return backend.generate_samples(
+        system_prompt="system",
+        user_prompt="user",
+        images=[],
+        config=GenerationConfig(max_new_tokens=5, temperature=temperature, top_p=0.9),
+        n=n,
+    )
+
+
+class TestSampleContract:
+    def test_given_default_backend_when_sampling_then_calls_generate_once_per_sample(self) -> None:
+        backend = RecordingBackend(["a", "b", "c"])
+
+        assert _sample(backend, 3) == ["a", "b", "c"]
+        assert len(backend.calls) == 3
+        assert all(call == backend.calls[0] for call in backend.calls)
+
+    def test_given_zero_samples_when_sampling_then_rejects(self) -> None:
+        with pytest.raises(ValueError, match="at least 1"):
+            _sample(RecordingBackend([]), 0)
+
+    @pytest.mark.parametrize(
+        ("samples", "responses", "expected"),
+        [
+            (0, ["<answer>A</answer>"], (True, 1.0, 1)),
+            (3, ["<answer>A</answer>", "nonsense", "<answer>B</answer>"], (None, 0.5, 2)),
+            (3, ["<answer>B</answer>", "<answer>B</answer>", "nonsense"], (False, 1.0, 2)),
+        ],
+        ids=["zero-clamps-to-one", "split-tie-with-invalid", "failure-with-invalid"],
+    )
+    def test_given_outcome_votes_when_scoring_then_requests_all_votes_in_one_call(
+        self, mocker: Any, samples: int, responses: list[str], expected: tuple[bool | None, float, int]
+    ) -> None:
+        backend = RecordingBackend([*responses, "[0, 100]"])
+        spy = mocker.spy(backend, "generate_samples")
+
+        result = score_episode(
+            backend=backend, episode_id="e", instruction="Pick", frames=[object(), object()], n_outcome_samples=samples
+        )
+
+        assert spy.call_count == 1
+        assert spy.call_args.kwargs["n"] == max(1, samples)
+        assert spy.call_args.kwargs["system_prompt"] == OUTCOME_SYSTEM_PROMPT
+        assert (result.outcome_success, result.outcome_confidence, result.outcome_n_valid_votes) == expected
+
+
+class TestQwenBatchedSamples:
+    def test_given_vote_batching_when_sampling_then_prefills_once_and_decodes_rows_together(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls: dict[str, Any] = {}
+        _fake_qwen(monkeypatch, calls)
+        backend = Qwen3VLBackend(model_id="synthetic", revision="a" * 40, device_map="cpu", vote_batching=True)
+
+        rows = _sample(backend, 3)
+
+        assert rows == ["100 100", "101 101", "102 102"]
+        assert calls["processor"] == 1
+        (prefill,) = calls["prefill"]
+        assert prefill["input_ids"].tolist() == [PROMPT[0][:-1]]
+        assert prefill["mm_token_type_ids"].shape[1] == 3
+        assert "pixel_values" in prefill and prefill["logits_to_keep"] == 1
+        (generation,) = calls["generate"]
+        assert generation["input_ids"].tolist() == PROMPT * 3
+        assert generation["attention_mask"].shape == (3, 4)
+        assert not {"pixel_values", "image_grid_thw", "mm_token_type_ids"} & set(generation)
+        assert generation["past_key_values"].layers[0].keys.shape[0] == 3
+        assert generation["do_sample"] is True and generation["temperature"] == 0.6
+
+    @pytest.mark.parametrize(("batching", "n"), [(False, 3), (True, 1)])
+    def test_given_batching_off_or_single_sample_when_sampling_then_uses_native_generation(
+        self, monkeypatch: pytest.MonkeyPatch, batching: bool, n: int
+    ) -> None:
+        calls: dict[str, Any] = {}
+        _fake_qwen(monkeypatch, calls)
+        backend = Qwen3VLBackend(model_id="synthetic", revision="a" * 40, device_map="cpu", vote_batching=batching)
+
+        assert len(_sample(backend, n)) == n
+        assert "prefill" not in calls
+        assert calls["processor"] == n
+
+    def test_given_short_cache_when_sampling_then_raises_without_fallback(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls: dict[str, Any] = {}
+        _fake_qwen(monkeypatch, calls, cache_length=1)
+        backend = Qwen3VLBackend(model_id="synthetic", revision="a" * 40, device_map="cpu", vote_batching=True)
+
+        with pytest.raises(RuntimeError, match="dynamic cache"):
+            _sample(backend, 3)
+        assert "generate" not in calls
+
+    def test_given_concurrent_callers_when_sampling_then_model_calls_never_overlap(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls: dict[str, Any] = {}
+        _fake_qwen(monkeypatch, calls)
+        backend = Qwen3VLBackend(model_id="synthetic", revision="a" * 40, device_map="cpu", vote_batching=True)
+        model = backend._model
+        state = {"active": 0, "overlap": False}
+        native_call, native_generate = type(model).__call__, type(model).generate
+
+        def guarded(native: Any) -> Any:
+            def call(*args: Any, **kwargs: Any) -> Any:
+                state["active"] += 1
+                state["overlap"] |= state["active"] > 1
+                time.sleep(0.01)
+                try:
+                    return native(model, *args, **kwargs)
+                finally:
+                    state["active"] -= 1
+
+            return call
+
+        model.__dict__["generate"] = guarded(native_generate)
+        monkeypatch.setattr(type(model), "__call__", lambda self, **kw: guarded(native_call)(**kw))
+        threads = [threading.Thread(target=_sample, args=(backend, 3)) for _ in range(2)]
+        threads += [threading.Thread(target=_sample, args=(backend, 1, 0.0))]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        assert not state["overlap"]
+        assert len(calls["prefill"]) == 2
+
+
+class TinyText(torch.nn.Module):
+    def __init__(self) -> None:
+        super().__init__()
+        self.norms = torch.nn.ModuleList(Qwen3VLTextRMSNorm(8, eps=1e-6) for _ in range(2))
+        self.to(torch.bfloat16)
+        for norm in self.norms:
+            torch.nn.init.uniform_(norm.weight, 0.5, 1.5)
+        self.entered = threading.Event()
+        self.release = threading.Event()
+
+    def forward(self, input_ids: torch.Tensor, hold: bool = False) -> torch.Tensor:
+        hidden = torch.randn(input_ids.shape[0], input_ids.shape[1], 8, dtype=torch.bfloat16)
+        if hold:
+            self.entered.set()
+            self.release.wait(5)
+        for norm in self.norms:
+            hidden = norm(hidden)
+        return hidden
+
+
+class TestFusedDecodeRMSNorm:
+    def test_given_single_token_forward_when_normalizing_then_only_decode_uses_fused_kernel(self) -> None:
+        model = TinyText()
+        adapter = FusedDecodeRMSNorm(model, require_cuda=False)
+
+        model(input_ids=torch.ones(1, 5, dtype=torch.long))
+        assert adapter.counts["fused"] == 0
+        model(input_ids=torch.ones(3, 1, dtype=torch.long))
+        assert adapter.counts["fused"] == 2
+        assert adapter.counts["single_token_forwards"] == 1 and adapter.counts["other_forwards"] == 1
+
+    def test_given_bf16_inputs_when_fused_then_matches_native_within_tolerance(self) -> None:
+        model = TinyText()
+        hidden = torch.randn(4, 1, 8, dtype=torch.bfloat16)
+        native = model.norms[0](hidden).float()
+        adapter = FusedDecodeRMSNorm(model, require_cuda=False)
+        adapter._state.single_token = True
+        fused = model.norms[0](hidden).float()
+
+        assert adapter.counts["fused"] == 1
+        assert torch.linalg.vector_norm(fused - native) / torch.linalg.vector_norm(native) <= 0.005
+
+    def test_given_concurrent_prefill_when_other_thread_decodes_then_prefill_stays_native(self) -> None:
+        model = TinyText()
+        adapter = FusedDecodeRMSNorm(model, require_cuda=False)
+        prefill = threading.Thread(target=model, kwargs={"input_ids": torch.ones(1, 5, dtype=torch.long), "hold": True})
+        prefill.start()
+        assert model.entered.wait(5)
+        model(input_ids=torch.ones(1, 1, dtype=torch.long))
+        model.release.set()
+        prefill.join()
+
+        assert adapter.counts["fused"] == 2
+
+    def test_given_cpu_weights_when_cuda_required_then_names_disable_switches(self) -> None:
+        with pytest.raises(RuntimeError, match="VLM_JUDGE_FUSED_DECODE_RMSNORM=false"):
+            FusedDecodeRMSNorm(TinyText())
+
+    def test_given_model_without_text_norms_when_installing_then_rejects(self) -> None:
+        with pytest.raises(RuntimeError, match="no Qwen3-VL text RMSNorm"):
+            FusedDecodeRMSNorm(torch.nn.Linear(2, 2), require_cuda=False)
+
+    def test_given_installed_adapter_when_removed_then_native_forward_returns(self) -> None:
+        model = TinyText()
+        adapter = FusedDecodeRMSNorm(model, require_cuda=False)
+        adapter.remove()
+
+        model(input_ids=torch.ones(1, 1, dtype=torch.long))
+        assert "forward" not in model.norms[0].__dict__
+        assert adapter.counts["fused"] == 0
+
+    @pytest.mark.parametrize(("enabled", "dtype", "installed"), [(True, "bfloat16", True), (True, "float32", False)])
+    def test_given_backend_option_when_loading_then_installs_only_for_bfloat16(
+        self, monkeypatch: pytest.MonkeyPatch, mocker: Any, enabled: bool, dtype: str, installed: bool
+    ) -> None:
+        _fake_qwen(monkeypatch, {})
+        adapter = mocker.patch("evaluation.vlm_judge.fused_rmsnorm.FusedDecodeRMSNorm")
+
+        backend = Qwen3VLBackend(
+            model_id="synthetic", revision="a" * 40, device_map="cpu", dtype=dtype, fused_decode_rmsnorm=enabled
+        )
+
+        assert adapter.called is installed
+        assert (backend.fused_rmsnorm is not None) is installed
+
+
+class TestServiceConfiguration:
+    @pytest.mark.parametrize(
+        ("kind", "fused", "dtype", "recorded"),
+        [
+            ("qwen3-vl", True, "bfloat16", True),
+            ("qwen3-vl", False, "bfloat16", False),
+            ("qwen3-vl", True, "float32", False),
+            ("openai-compat", True, "bfloat16", False),
+        ],
+    )
+    def test_given_fused_option_when_identifying_then_records_only_active_setting(
+        self, kind: str, fused: bool, dtype: str, recorded: bool
+    ) -> None:
+        backend = BackendConfig(kind=kind, fused_decode_rmsnorm=fused, dtype=dtype)
+
+        identity = JudgeService(ServiceConfig(backend=backend)).execution_config
+
+        assert ("fused_decode_rmsnorm" in identity) is recorded
+        assert "vote_batching" not in identity
+
+    def test_given_options_when_building_qwen_backend_then_forwards_them(self, mocker: Any) -> None:
+        backend = mocker.patch("evaluation.vlm_judge.service.Qwen3VLBackend")
+
+        JudgeService._build_backend(BackendConfig(revision="a" * 40, vote_batching=False, fused_decode_rmsnorm=False))
+
+        assert backend.call_args.kwargs["vote_batching"] is False
+        assert backend.call_args.kwargs["fused_decode_rmsnorm"] is False

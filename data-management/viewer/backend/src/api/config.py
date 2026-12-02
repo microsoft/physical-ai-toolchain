@@ -106,6 +106,12 @@ class AppConfig:
     vlm_judge_process_method: str = "gvl"
     """Process-reward method: 'gvl' (shuffle-and-rank) or 'chronological'."""
 
+    vlm_judge_vote_batching: bool = True
+    """qwen3-vl: decode the outcome votes as one batch after a single prefill."""
+
+    vlm_judge_fused_decode_rmsnorm: bool = True
+    """qwen3-vl with bfloat16: fused RMSNorm for decode steps; requires CUDA and changes the cache identity."""
+
     vlm_judge_cache_dir: str | None = None
     """Directory for the SHA256-keyed result cache; None disables disk cache."""
 
@@ -215,6 +221,8 @@ def load_config(env_path: Path | None = None) -> AppConfig:
         vlm_judge_api_key=vlm_judge_api_key,
         vlm_judge_n_frames=vlm_judge_n_frames,
         vlm_judge_process_method=vlm_judge_process_method,
+        vlm_judge_vote_batching=_bool_env("VLM_JUDGE_VOTE_BATCHING", True),
+        vlm_judge_fused_decode_rmsnorm=_bool_env("VLM_JUDGE_FUSED_DECODE_RMSNORM", True),
         vlm_judge_cache_dir=vlm_judge_cache_dir,
         vlm_judge_job_dir=os.environ.get("VLM_JUDGE_JOB_DIR") or None,
         vlm_judge_capacity=_positive_int_env("VLM_JUDGE_CAPACITY", 1),
@@ -227,6 +235,17 @@ def _positive_int_env(name: str, default: int) -> int:
     if value <= 0:
         raise ValueError(f"{name} must be greater than zero")
     return value
+
+
+def _bool_env(name: str, default: bool) -> bool:
+    raw = os.environ.get(name, "").strip().lower()
+    if not raw:
+        return default
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    raise ValueError(f"{name} must be true or false")
 
 
 def _bounded_float_env(name: str, default: float) -> float:

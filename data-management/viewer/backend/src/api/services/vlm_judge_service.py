@@ -73,6 +73,8 @@ def get_vlm_judge_service(config: AppConfig):
             revision=config.vlm_judge_model_revision,
             base_url=config.vlm_judge_base_url,
             api_key=config.vlm_judge_api_key,
+            vote_batching=config.vlm_judge_vote_batching,
+            fused_decode_rmsnorm=config.vlm_judge_fused_decode_rmsnorm,
         )
         frames = FrameConfig(n_frames=config.vlm_judge_n_frames)
         method = config.vlm_judge_process_method
@@ -87,10 +89,13 @@ def get_vlm_judge_service(config: AppConfig):
             ServiceConfig(backend=backend, frames=frames, agent=agent, cache_dir=cache_dir),
         )
         logger.info(
-            "VLM judge service ready: backend=%s model=%s process=%s cache_dir=%s",
+            "VLM judge service ready: backend=%s model=%s process=%s vote_batching=%s fused_decode_rmsnorm=%s "
+            "cache_dir=%s",
             backend.kind,
             backend.model_id,
             process_method,
+            backend.vote_batching,
+            backend.fused_decode_rmsnorm,
             cache_dir,
         )
         return _service
