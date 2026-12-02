@@ -34,11 +34,11 @@ training/
 
 ## 🏋️ Training Approaches
 
-| Approach               | Directory | Framework                            | Status  |
-|------------------------|-----------|--------------------------------------|---------|
-| Reinforcement Learning | `rl/`     | SKRL (primary), RSL-RL (alternative) | Active  |
-| Imitation Learning     | `il/`     | LeRobot (ACT, Diffusion policies)    | Active  |
-| Vision-Language-Action | `vla/`    | Multi-modal transformer policies     | Active  |
+| Approach               | Directory | Framework                            | Status |
+|------------------------|-----------|--------------------------------------|--------|
+| Reinforcement Learning | `rl/`     | SKRL (primary), RSL-RL (alternative) | Active |
+| Imitation Learning     | `il/`     | LeRobot (ACT, Diffusion policies)    | Active |
+| Vision-Language-Action | `vla/`    | Multi-modal transformer policies     | Active |
 
 ## 🚀 Submission
 
@@ -49,10 +49,10 @@ Training jobs submit via Azure ML or OSMO. Each approach has dedicated submissio
 > sweep and wait for it to complete, then submit the training pipeline with the
 > selected child's outputs. Follow the [VLA Quick Start](vla/README.md#-quick-start).
 
-| Approach | Azure ML entry point                                                  | OSMO entry point                              |
-|----------|-----------------------------------------------------------------------|-----------------------------------------------|
-| RL       | `rl/scripts/submit-azureml-training.sh`                               | `rl/scripts/submit-osmo-training.sh`          |
-| IL       | `il/scripts/submit-azureml-lerobot-training.sh`                       | `il/scripts/submit-osmo-lerobot-training.sh`  |
+| Approach | Azure ML entry point                                                    | OSMO entry point                                     |
+|----------|-------------------------------------------------------------------------|------------------------------------------------------|
+| RL       | `rl/scripts/submit-azureml-training.sh`                                 | `rl/scripts/submit-osmo-training.sh`                 |
+| IL       | `il/scripts/submit-azureml-lerobot-training.sh`                         | `il/scripts/submit-osmo-lerobot-training.sh`         |
 | VLA      | [Calibration sweep, then training pipeline](vla/README.md#-quick-start) | `vla/scripts/submit-osmo-lerobot-vla-fine-tuning.sh` |
 
 Before a first training run on a new GPU target, run `smoke/scripts/submit-azureml-gpu-smoke.sh --instance-type <name> --stream`. It proves the GPU and the services training depends on. See [Smoke-Test a GPU Target](../docs/training/azureml-training.md#-smoke-test-a-gpu-target).

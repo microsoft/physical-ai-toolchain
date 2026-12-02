@@ -720,3 +720,9 @@ For observed failures, diagnostic signatures, and recovery actions, see [VLA Ful
 - [Attach a Kubernetes cluster to Azure ML](https://learn.microsoft.com/azure/machine-learning/how-to-attach-kubernetes-to-workspace)
 - [Deploy the Azure ML Kubernetes extension](https://learn.microsoft.com/azure/machine-learning/how-to-deploy-kubernetes-extension)
 - [Connect an existing Kubernetes cluster to Azure Arc](https://learn.microsoft.com/azure/azure-arc/kubernetes/quickstart-connect-cluster)
+
+---
+
+<!-- markdownlint-disable MD036 -->
+*🤖 Crafted with precision by ✨Copilot following brilliant human instruction, then carefully refined by our team of discerning human reviewers.*
+<!-- markdownlint-enable MD036 -->

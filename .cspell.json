@@ -12,6 +12,7 @@
 		"chunksize",
 		"CLOEXEC",
 		"frsize",
+		"fstat",
 		"FSIZE",
 		"getrlimit",
 		"inspectable",

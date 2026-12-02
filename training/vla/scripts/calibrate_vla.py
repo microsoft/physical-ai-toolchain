@@ -532,11 +532,11 @@ def _run_candidate(
         *probe_arguments,
     ]
     process = subprocess.Popen(command, start_new_session=True)
-    return_code: int | None = None
+    return_code: int | None
     try:
         return_code = process.wait(timeout=timeout_seconds)
     except subprocess.TimeoutExpired:
-        pass
+        return_code = None
     finally:
         # Workers can outlive the launcher, so stop the whole group before the next candidate starts.
         _terminate_process_group(process)

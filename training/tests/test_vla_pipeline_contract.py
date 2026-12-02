@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -177,6 +178,11 @@ def test_given_training_components_when_parsed_then_code_assets_are_training_sco
     for component_name in components:
         component = yaml.safe_load((_COMPONENT_ROOT / component_name).read_text(encoding="utf-8"))
         assert component["code"] == "../../../.."
+        if component_name == "preflight.yaml":
+            assert re.fullmatch(
+                r"mcr\.microsoft\.com/azureml/openmpi5\.0-ubuntu24\.04:latest@sha256:[0-9a-f]{64}",
+                component["environment"]["image"],
+            )
 
 
 def test_given_sweep_smoke_when_parsed_then_failure_is_isolated_and_success_is_selectable() -> None:
@@ -191,7 +197,8 @@ def test_given_sweep_smoke_when_parsed_then_failure_is_isolated_and_success_is_s
     assert sweep["resources"]["instance_type"] == "defaultinstancetype"
     assert sweep["trial"]["resources"]["instance_type"] == "defaultinstancetype"
     assert sweep["trial"]["code"] == "../../scripts"
-    assert sweep["trial"]["environment"] == {"image": "mcr.microsoft.com/azureml/openmpi5.0-ubuntu24.04:latest"}
+    preflight = yaml.safe_load((_COMPONENT_ROOT / "preflight.yaml").read_text(encoding="utf-8"))
+    assert sweep["trial"]["environment"] == preflight["environment"]
     assert set(sweep["outputs"]) == {"smoke_result"}
     assert "azureml-mlflow==1.62.0.post6" in sweep["trial"]["command"]
     assert "mlflow-skinny==3.13.0" in sweep["trial"]["command"]

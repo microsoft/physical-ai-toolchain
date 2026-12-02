@@ -21,8 +21,14 @@ from training.vla.scripts.vla_contracts import RecordKind, write_record
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import run_ur10e
-import ur10e_offload
-from ur10e_offload import CANDIDATE_MANIFEST_NAME, CheckpointVerificationError, PolicyRunner
+from ur10e_offload import (
+    CANDIDATE_MANIFEST_NAME,
+    CheckpointVerificationError,
+    PolicyRunner,
+    _candidate_files,
+    load_complete_policy,
+    verify_candidate_manifest,
+)
 
 _CREATED_AT = "2026-10-22T00:00:00Z"
 
@@ -79,7 +85,7 @@ def _edit_manifest(candidate: Path, change: Callable[[dict[str, Any]], object]) 
 def test_given_pipeline_candidate_when_verified_then_its_lineage_is_returned(tmp_path: Path) -> None:
     candidate, record = _stage_candidate(tmp_path)
 
-    lineage = ur10e_offload.verify_candidate_manifest(str(candidate))
+    lineage = verify_candidate_manifest(str(candidate))
 
     assert lineage == {
         "artifact_manifest_sha256": record["artifact_manifest_sha256"],
@@ -87,7 +93,7 @@ def test_given_pipeline_candidate_when_verified_then_its_lineage_is_returned(tmp
         "dataset_fingerprint": record["dataset_fingerprint"],
         "evidence_job": "ur10e-training-pipeline",
     }
-    assert ur10e_offload._candidate_files(candidate) == record["files"]
+    assert _candidate_files(candidate) == record["files"]
 
 
 @pytest.mark.parametrize(
@@ -157,7 +163,7 @@ def test_given_checkpoint_that_differs_from_its_candidate_when_verified_then_it_
     tamper(candidate)
 
     with pytest.raises(CheckpointVerificationError, match=message):
-        ur10e_offload.verify_candidate_manifest(str(candidate))
+        verify_candidate_manifest(str(candidate))
 
 
 class _Policy(torch.nn.Module):
@@ -191,7 +197,7 @@ def _pi05_loader(weights: dict[str, torch.Tensor] | None, strict: bool = True) -
 def test_given_complete_weights_when_policy_loaded_then_it_is_returned() -> None:
     original_load_state_dict = torch.nn.Module.load_state_dict
 
-    policy = ur10e_offload.load_complete_policy(_pi05_loader(_weights()), "/models/pi05", config=None)
+    policy = load_complete_policy(_pi05_loader(_weights()), "/models/pi05", config=None)
 
     assert torch.equal(policy.action_out_proj.weight, torch.ones(2, 2))
     assert torch.nn.Module.load_state_dict is original_load_state_dict
@@ -229,14 +235,14 @@ def test_given_policy_without_all_its_weights_when_loaded_then_it_is_refused(loa
     original_load_state_dict = torch.nn.Module.load_state_dict
 
     with pytest.raises(CheckpointVerificationError, match=message):
-        ur10e_offload.load_complete_policy(loader, "/models/pi05", config=None)
+        load_complete_policy(loader, "/models/pi05", config=None)
 
     assert torch.nn.Module.load_state_dict is original_load_state_dict
 
 
 def test_given_swallowed_load_error_when_refused_then_the_original_error_is_preserved() -> None:
     with pytest.raises(CheckpointVerificationError) as caught:
-        ur10e_offload.load_complete_policy(_pi05_loader(_weights(width=3)), "/models/pi05", config=None)
+        load_complete_policy(_pi05_loader(_weights(width=3)), "/models/pi05", config=None)
 
     assert isinstance(caught.value.__cause__, RuntimeError)
     assert "size mismatch" in str(caught.value.__cause__)

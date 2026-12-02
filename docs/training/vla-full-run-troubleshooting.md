@@ -314,3 +314,9 @@ Use this order to avoid repeating expensive downloads:
 - Record exact peak GPU memory from the container or MLflow system metrics instead of relying only on LeRobot's reported metric.
 - Confirm the D435 and D405 physical mounting roles before standardizing the camera map.
 - Backfill exact-step metrics for affected historical runs when chart continuity is required.
+
+---
+
+<!-- markdownlint-disable MD036 -->
+*🤖 Crafted with precision by ✨Copilot following brilliant human instruction, then carefully refined by our team of discerning human reviewers.*
+<!-- markdownlint-enable MD036 -->

@@ -26,7 +26,7 @@ outputs:
     description: Validated dataset identity and bounded metadata fingerprint.
 
 environment:
-  image: mcr.microsoft.com/azureml/openmpi5.0-ubuntu24.04:latest
+  image: mcr.microsoft.com/azureml/openmpi5.0-ubuntu24.04:latest@sha256:7f9492d594dade8566d440b2479f0e2111ea5d04e0a6df66ff9d52d94ca75c78
 
 command: >-
   python vla/scripts/preflight_dataset.py
