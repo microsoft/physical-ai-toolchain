@@ -1,0 +1,6 @@
+apiVersion: v2
+name: sim-fleet
+description: A fleet of simulated SO-101 arms in Isaac Sim, offloading their policy to a controller-managed server
+type: application
+version: 0.1.0
+appVersion: "0.6.1"
