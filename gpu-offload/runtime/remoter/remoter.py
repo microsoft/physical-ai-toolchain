@@ -7,6 +7,7 @@ from __future__ import annotations
 # pylint: disable=missing-module-docstring, W0604, W1203, W0719, broad-exception-raised, R0913, R0917
 import asyncio
 import atexit
+import contextlib
 import copy
 import ctypes
 import importlib
@@ -17,6 +18,7 @@ import multiprocessing
 import os
 import random
 import secrets
+import sys
 import threading
 import time
 import traceback
@@ -31,7 +33,19 @@ from threading import Thread
 from types import ModuleType
 from typing import Any
 
-from . import class2dict, msgqueue, msgsock, msgtcp, msgudp, msgunix, msgzenoh, rmtconfig, rmtconfigkube, simplelog
+from . import (
+    class2dict,
+    msgqueue,
+    msgsock,
+    msgtcp,
+    msgudp,
+    msgunix,
+    msgzenoh,
+    rmtconfig,
+    rmtconfigkube,
+    serverstats,
+    simplelog,
+)
 from .k8sutils_compat import utils
 from .safe_codec import (
     CONFIGURED_LIMITS,
@@ -195,6 +209,127 @@ class RemoteRedirect(Exception):
             return cls(payload["location"], **kwargs)
         except (ValueError, KeyError, TypeError) as error:
             raise RemoteExecutionError(descriptor) from error
+
+
+class SessionMoved(Exception):
+    """Sent by a server to a client whose sessions it hands to another server.
+
+    The placement orchestrator marks a client connection as moving; the next call
+    from that connection is not run and comes back with this error instead. The
+    client's runtime then repeats the calls that created its objects on the
+    server that answered (``source`` names it as the client did, for logs) at ``location``, points its
+    proxies at the new objects, releases the old ones, and retries the call
+    there. If repeating them fails, the proxies stay where they were and the
+    call is retried at ``source``, which serves it, since a mark is used once.
+    """
+
+    def __init__(self, location: str, source: str) -> None:
+        if not isinstance(location, str) or not location.startswith(("tcp://", msgzenoh.SCHEME)):
+            raise ValueError(f"move location must be tcp://host:port or zenoh://name, got {location!r}")
+        self.location = location
+        self.source = source
+        super().__init__(json.dumps({"location": location, "source": source}, sort_keys=True))
+
+    @classmethod
+    def from_descriptor(cls, descriptor: RemoteErrorDescriptor) -> SessionMoved | None:
+        if descriptor.type_name != cls.__name__:
+            return None
+        try:
+            payload = json.loads(descriptor.message)
+            return cls(payload["location"], str(payload["source"]))
+        except (ValueError, KeyError, TypeError) as error:
+            raise RemoteExecutionError(descriptor) from error
+
+
+# a call keeps following moves only this often: each move is ordered by the orchestrator
+MAX_MOVES_PER_CALL = 2
+MOVE_MARK_TTL_S = 120.0
+
+
+class _ProxyLock:
+    """Readers: calls reading a proxy's server and object; the writer: a move rewriting them.
+
+    A move changes a proxy's ``uuid_rmt0bf`` and ``rmtloc_rmt0bf`` in two steps; a call
+    reading them between the two would send the new object id to the old server, or the
+    reverse. Calls hold the read side while they pick the location and encode the
+    arguments, never while they wait for a result. A waiting writer stops new readers
+    (moves are rare, calls are not), and a thread already reading may read again (a
+    direct call can make remote calls of its own).
+    """
+
+    def __init__(self) -> None:
+        self._cond = threading.Condition()
+        self._readers = 0
+        self._writer = False
+        self._writers_waiting = 0
+        self._local = threading.local()
+
+    @contextlib.contextmanager
+    def reading(self):
+        depth = getattr(self._local, "depth", 0)
+        if depth == 0:
+            with self._cond:
+                while self._writer or self._writers_waiting:
+                    self._cond.wait()
+                self._readers += 1
+        self._local.depth = depth + 1
+        try:
+            yield
+        finally:
+            self._local.depth = depth
+            if depth == 0:
+                with self._cond:
+                    self._readers -= 1
+                    if self._readers == 0:
+                        self._cond.notify_all()
+
+    @contextlib.contextmanager
+    def writing(self):
+        if getattr(self._local, "depth", 0):
+            raise RuntimeError("a proxy cannot be rewritten while this thread is encoding a call")
+        with self._cond:
+            self._writers_waiting += 1
+            try:
+                while self._writer or self._readers:
+                    self._cond.wait()
+            finally:
+                self._writers_waiting -= 1
+            self._writer = True
+        try:
+            yield
+        finally:
+            with self._cond:
+                self._writer = False
+                self._cond.notify_all()
+
+
+@dataclass
+class CreationRecord:
+    """A call that created remote objects, kept so the objects can be recreated on another server."""
+
+    taskname: str
+    functype: str
+    nowait: bool
+    timeout: float | None
+    func: Callable
+    args: tuple  # proxies stay references, so a replay passes the moved objects
+    kwargs: dict
+    constructor: bool
+    objects: dict[tuple, Any]  # path in the result (() for a constructor's instance) -> proxy
+
+
+def _collect_proxies(value: Any, path: tuple = ()) -> dict[tuple, Any]:
+    """Remote-object proxies in a call result, by their path in it."""
+    if type(value) in remotedclasses and localhasattr(value, "uuid_rmt0bf"):
+        return {path: value}
+    found: dict[tuple, Any] = {}
+    if isinstance(value, (list, tuple)):
+        for index, item in enumerate(value):
+            found.update(_collect_proxies(item, (*path, index)))
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            found.update(_collect_proxies(item, (*path, key)))
+    return found
 
 
 @dataclass
@@ -387,6 +522,30 @@ allowed_print = False
 is_process = False
 mprunq = None
 mpresults = None
+# With a dispatch hook this server runs nothing itself: every call is handed to
+# hook(key, conn) on the thread pool, which must raise RemoteRedirect to send the caller
+# elsewhere (or another error, which the caller sees). The orchestrator's placement front
+# is such a server. The function is never imported and its arguments never decoded.
+dispatch_hook: Callable[[str, dict | None], None] | None = None
+DISPATCH_WORKERS_ENV = "REMOTER_DISPATCH_WORKERS"
+DEFAULT_DISPATCH_WORKERS = 64  # each waits on a placement, mostly asleep
+_DISPATCHED = object()  # decode_function_call's func_obj for a call the hook will place
+
+
+def set_dispatch_hook(hook: Callable[[str, dict | None], None] | None) -> None:
+    global dispatch_hook
+    dispatch_hook = hook
+
+
+def load_dispatch_hook(spec: str) -> Callable[[str, dict | None], None] | None:
+    """Resolve ``module:function`` from operator configuration (not from a caller)."""
+    spec = spec.strip()
+    if not spec:
+        return None
+    module_name, sep, func_name = spec.partition(":")
+    if not sep or not module_name or not func_name:
+        raise ValueError(f"dispatch hook must be module:function, got {spec!r}")
+    return getattr(importlib.import_module(module_name), func_name)
 
 
 class ModuleNotAllowedError(ImportError):
@@ -522,6 +681,14 @@ remotedclasskey = {}
 
 
 # represents a remoted class on the client side
+@dataclass
+class _ObjectRef:
+    """The two fields ``deallocateClassStub`` reads: an object that a proxy no longer points at."""
+
+    uuid_rmt0bf: uuid.UUID
+    rmtloc_rmt0bf: str
+
+
 class MetaRemotedUUID:
     def __init__(self, x):
         self.uuid_rmt0bf = x.uuid_rmt0bf  # x must be an instance of a class with uuid attribute
@@ -938,7 +1105,7 @@ def encode_function_call(
 
 def decode_function_call(
     payload, conn, remotedClasses, callbackOnCacheAdd
-) -> tuple[Callable | None, dict, tuple, dict, CodecError | None]:
+) -> tuple[Callable | object | None, dict, tuple, dict, CodecError | None]:
     funcargs = {"key": "unknown", "loc": "unknown"}
 
     def authorize(envelope: Any) -> None:
@@ -969,6 +1136,8 @@ def decode_function_call(
         return None, funcargs, (), {}, decode_error
     loc, key, module_name, func_name, class_name, args, kwargs = decoded
     logger.debug(f"=====Decoded function for key {key} to location {loc}=====")
+    if dispatch_hook is not None:
+        return _DISPATCHED, funcargs, (), {}, None
     # rehydrate args on server side
     if conn is not None:  # noqa: SIM108 vendored from microsoft/xavier, not refactored
         clientloc = conn.get("key", "")
@@ -1061,7 +1230,7 @@ def functionToMsg(
 
 def msgToFunction(
     msg, conn, remotedClasses, callbackOnCacheAdd
-) -> tuple[uuid.UUID, str, Callable | None, dict, tuple, dict, CodecError | None]:
+) -> tuple[uuid.UUID, str, Callable | object | None, dict, tuple, dict, CodecError | None]:
     msgtype = msg[0]
     assert msgtype == MessageType.FunctionCall, f"Invalid message type: {msgtype}"
     functype = FunctionType.fromint(msg[1])
@@ -1124,10 +1293,25 @@ class Remoter:
             )
         else:
             self.fnserverzenoh = None
+        # REMOTER_DISPATCH_HOOK=module:function sees every call before it is resolved; the
+        # orchestrator's placement front uses it to redirect callers to the server it chose
+        set_dispatch_hook(load_dispatch_hook(os.environ.get("REMOTER_DISPATCH_HOOK", "")))
+        # REMOTER_METRICS_PORT serves this server's sessions and GPU state as JSON
+        metrics_port = os.environ.get("REMOTER_METRICS_PORT", "").strip()
+        if metrics_port:
+            serverstats.set_server(self.connectionStats, self.markMove)
+            serverstats.start(int(metrics_port))
+        # REMOTER_IDLE_EXIT_S ends a server no Deployment restarts once nobody uses it
+        idle_exit_s = float(os.environ.get("REMOTER_IDLE_EXIT_S", "").strip() or 0)
+        if idle_exit_s > 0:
+            serverstats.watch_idle(idle_exit_s)
         self.port = port
         self.rmtport = rmtport
         # create the threadpool
         self.pool: ThreadPoolExecutor | None = None
+        # the dispatch hook's own workers: a placement may wait minutes for a new server,
+        # and must not take the workers every other call runs on
+        self.dispatchPool: ThreadPoolExecutor | None = None
         self.processPool: ProcessPoolExecutor | None = None
         self.poolLock = threading.Lock()
         # also host a queue processor
@@ -1168,6 +1352,14 @@ class Remoter:
         self.multiLocationCreations: dict[uuid.UUID, MultiLocationCreation] = {}
         self.multiLocationObjectsByUUID: dict[uuid.UUID, Any] = {}
         self.multiLocationLock = threading.RLock()
+        # client: calls that created remote objects, in order, for moving them (see moveSessions)
+        self.creations: list[CreationRecord] = []
+        self.creationsLock = threading.Lock()
+        self.moveLock = threading.Lock()
+        self.proxyLock = _ProxyLock()  # a move's proxy rewrite against calls reading proxies
+        # server: client connection -> (where its sessions go, mark expiry), set by the orchestrator
+        self.moveMarks: dict[str, tuple[str, float]] = {}
+        self.moveMarksLock = threading.Lock()
         if locconfig is not None:
             logger.info(f"Using locconfig: {locconfig}")
             self.locconfig = rmtconfig.Config(locconfig, self.updateRunLoc)
@@ -1293,6 +1485,16 @@ class Remoter:
                 if self.pool is None:
                     self.pool = ThreadPoolExecutor(max_workers=max_workers)
 
+    def createDispatchPool(self) -> ThreadPoolExecutor:
+        if self.dispatchPool is None:
+            with self.poolLock:
+                if self.dispatchPool is None:
+                    workers = int(os.environ.get(DISPATCH_WORKERS_ENV, DEFAULT_DISPATCH_WORKERS))
+                    if workers < 1:
+                        raise ValueError(f"{DISPATCH_WORKERS_ENV} must be at least 1")
+                    self.dispatchPool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="dispatch")
+        return self.dispatchPool
+
     def createProcessPool(self, max_workers=6):
         # create a process pool for running functions
         if self.processPool is None:
@@ -1311,6 +1513,7 @@ class Remoter:
                     "server": True,
                     "lock": threading.Lock(),
                     "alive": True,
+                    "created": time.time(),
                 }
 
     def stopfn(
@@ -1352,6 +1555,8 @@ class Remoter:
             else:
                 logger.error(f"Connection {sockkey} not found in recvconn")
                 return
+        with self.moveMarksLock:
+            self.moveMarks.pop(sockkey, None)
         # objects another live connection still uses must survive this close
         with self.connlock:
             still_referenced: set[uuid.UUID] = set()
@@ -1680,6 +1885,7 @@ class Remoter:
                     conn["conn"].senddata(msg)
 
     def deallocateClass(self, obj):
+        self.forgetCreation(obj)
         if self.isMultiLocationClass(obj):
             with self.multiLocationLock:
                 instances = object.__getattribute__(obj, "rmtinstances_rmt0bf")
@@ -1769,6 +1975,33 @@ class Remoter:
         _remote_callable_key=None,
         **kwargs,
     ) -> tuple[bool, uuid.UUID, asyncio.Event | threading.Event]:
+        # sends the call; waiting for its result happens after, outside the lock
+        with contextlib.ExitStack() as guard:
+            guard.enter_context(self.proxyLock.reading())
+            return self._runRemotedfunction(
+                taskname,
+                functype,
+                nowait,
+                fixedloc,
+                func,
+                *args,
+                _remote_callable_key=_remote_callable_key,
+                _proxy_guard=guard,
+                **kwargs,
+            )
+
+    def _runRemotedfunction(
+        self,
+        taskname,
+        functype,
+        nowait,
+        fixedloc,
+        func,
+        *args,
+        _remote_callable_key=None,
+        _proxy_guard: contextlib.ExitStack | None = None,
+        **kwargs,
+    ) -> tuple[bool, uuid.UUID, asyncio.Event | threading.Event]:
 
         self.initrmtclassonclient(*args)
         if _remote_callable_key is None:
@@ -1836,6 +2069,8 @@ class Remoter:
                 logger.debug(f"Running function {key} directly without threadpool")
                 functype = FunctionType.Direct
             logger.debug(f"Calling Direct Funcname = {func_name} key = {key}")
+            if _proxy_guard is not None:
+                _proxy_guard.close()  # a local function may run long: moves must not wait for it
             self.callfunction(functype, uid, func, funcargs, self.qcallback, loc, *argsn, **kwargsn)
             return True, uid, event
         else:
@@ -2303,12 +2538,13 @@ class Remoter:
         _remote_callable_key=None,
         **kwargs,
     ):
-        """An async remote call; follows redirects as a sync call does."""
-        hops = {"redirects": 0}
+        """An async remote call; follows redirects and session moves as a sync call does."""
+        _, _, func_name, _ = getfuncname(func)
+        hops = {"redirects": 0, "moves": 0}
         caller_kwargs = dict(kwargs)
         while True:
             try:
-                return await self._runAsyncFunctionOnce(
+                result = await self._runAsyncFunctionOnce(
                     taskname,
                     functype,
                     nowait,
@@ -2319,8 +2555,19 @@ class Remoter:
                     _remote_callable_key=_remote_callable_key,
                     **kwargs,
                 )
+                break
             except RemoteExecutionError as error:
-                _, loc, kwargs = self._nextHop(error, taskname, caller_kwargs, hops)
+                step = self._nextHop(error, taskname, caller_kwargs, hops)
+                if step[0] == "move":
+                    _, answered, destination = step
+                    # recreating the objects makes blocking calls: off the event loop
+                    await asyncio.to_thread(self.moveSessions, answered, destination)
+                    if loc == answered and self.movedAway(answered):
+                        loc = destination
+                else:
+                    _, loc, kwargs = step
+        self.recordCreation(taskname, functype, nowait, timeout, func, func_name, args, kwargs, result)
+        return result
 
     async def _runAsyncFunctionOnce(
         self,
@@ -2468,7 +2715,7 @@ class Remoter:
             self.createMultiLocationConstructor(taskname, functype, nowait, timeout, func, args, kwargs)
             return None
 
-        hops = {"redirects": 0}
+        hops = {"redirects": 0, "moves": 0}
         caller_kwargs = dict(kwargs)
         while True:
             try:
@@ -2485,8 +2732,15 @@ class Remoter:
                 )
                 break
             except RemoteExecutionError as error:
-                _, loc, kwargs = self._nextHop(error, taskname, caller_kwargs, hops)
-        return self.registerFactoryCreation(
+                step = self._nextHop(error, taskname, caller_kwargs, hops)
+                if step[0] == "move":
+                    _, answered, destination = step
+                    self.moveSessions(answered, destination)
+                    if loc == answered and self.movedAway(answered):
+                        loc = destination
+                else:
+                    _, loc, kwargs = step
+        result = self.registerFactoryCreation(
             result,
             result_loc,
             taskname,
@@ -2497,10 +2751,17 @@ class Remoter:
             args,
             kwargs,
         )
+        self.recordCreation(taskname, functype, nowait, timeout, func, func_name, args, kwargs, result)
+        return result
 
     def _nextHop(self, error: RemoteExecutionError, taskname: str, caller_kwargs: dict, hops: dict) -> tuple:
-        """Where a call goes after ``error``: ("redirect", location, kwargs); re-raises ``error``
-        when it is not a redirect, or the hop limit is reached."""
+        """Where a call goes after ``error``: ("move", answered, destination) or ("redirect", location,
+        kwargs); re-raises ``error`` when it is neither, or a hop limit is reached."""
+        moved = SessionMoved.from_descriptor(error.descriptor)
+        if moved is not None and hops["moves"] < MAX_MOVES_PER_CALL:
+            hops["moves"] += 1
+            # only objects on the server that sent the move go; a server cannot move what another holds
+            return ("move", error.location, moved.location)
         redirect = RemoteRedirect.from_descriptor(error.descriptor)
         if redirect is None:
             raise error
@@ -2513,6 +2774,137 @@ class Remoter:
         # hints from the previous hop are replaced; the caller's own arguments never are
         kwargs = {**caller_kwargs, **{k: v for k, v in redirect.kwargs.items() if k not in caller_kwargs}}
         return ("redirect", redirect.location, kwargs)
+
+    # --- moving a client's objects to another server (SessionMoved) ---------------------
+
+    def recordCreation(self, taskname, functype, nowait, timeout, func, func_name, args, kwargs, result) -> None:
+        """Remember a call that created remote objects, so they can be recreated elsewhere."""
+        if func_name == "__init__" and args and type(args[0]) in remotedclasses:
+            if self.isMultiLocationClass(args[0]):
+                return
+            record = CreationRecord(
+                taskname, functype, nowait, timeout, func, tuple(args[1:]), dict(kwargs), True, {(): args[0]}
+            )
+        else:
+            objects = {
+                path: obj for path, obj in _collect_proxies(result).items() if not self.isMultiLocationClass(obj)
+            }
+            if args and localhasattr(args[0], "uuid_rmt0bf"):
+                # a method made them on its object's server: replayed on the moved object, after
+                # it; objects the method only handed back (itself, or one recorded already) are not
+                with self.creationsLock:
+                    recorded = [item for record in self.creations for item in record.objects.values()]
+                recorded.append(args[0])
+                known = {id(item) for item in recorded} | {item.uuid_rmt0bf for item in recorded}
+                objects = {
+                    path: obj for path, obj in objects.items() if id(obj) not in known and obj.uuid_rmt0bf not in known
+                }
+            if not objects:
+                return
+            record = CreationRecord(
+                taskname, functype, nowait, timeout, func, tuple(args), dict(kwargs), False, objects
+            )
+        with self.creationsLock:
+            self.creations.append(record)
+
+    def forgetCreation(self, obj: Any) -> None:
+        with self.creationsLock:
+            for record in self.creations:
+                record.objects = {path: item for path, item in record.objects.items() if item is not obj}
+            self.creations = [record for record in self.creations if record.objects]
+
+    def movedAway(self, source: str) -> bool:
+        with self.creationsLock:
+            return not any(obj.rmtloc_rmt0bf == source for r in self.creations for obj in r.objects.values())
+
+    def moveSessions(self, source: str, destination: str) -> bool:
+        """Recreate every object this client holds at ``source`` on ``destination``, in creation order.
+
+        Each proxy keeps its identity and is pointed at its new object, so later
+        calls, and replays that take an earlier proxy as an argument (an engine
+        built around a policy), reach the new server. On success the old objects
+        are released; on any failure the new ones are, and every proxy points at
+        ``source`` again.
+        """
+        with self.moveLock:
+            with self.creationsLock:
+                records = [
+                    record
+                    for record in self.creations
+                    if any(obj.rmtloc_rmt0bf == source for obj in record.objects.values())
+                ]
+            if not records:
+                return False  # moved already, by another call of this client
+            started = time.monotonic()
+            previous: list[tuple[Any, uuid.UUID, str]] = []  # proxy, its old object, its old server
+            created: list[tuple[uuid.UUID, str]] = []
+            try:
+                for record in records:
+                    if record.constructor:
+                        canonical = record.objects[()]
+                        instance = object.__new__(type(canonical))
+                        initfields(instance)
+                        self.runSyncFunctionOnce(
+                            record.taskname,
+                            record.functype,
+                            record.nowait,
+                            record.timeout,
+                            destination,
+                            record.func,
+                            instance,
+                            *record.args,
+                            **record.kwargs,
+                        )
+                        replicas = {(): instance}
+                    else:
+                        parent = record.args[0] if record.args and localhasattr(record.args[0], "uuid_rmt0bf") else None
+                        if parent is not None and parent.rmtloc_rmt0bf != destination:
+                            # made by a method of an object that is not moving with it
+                            raise RuntimeError(f"{record.taskname}: its object stays on {parent.rmtloc_rmt0bf}")
+                        replica, _ = self.runSyncFunctionOnce(
+                            record.taskname,
+                            record.functype,
+                            record.nowait,
+                            record.timeout,
+                            destination,
+                            record.func,
+                            *record.args,
+                            return_location=True,
+                            **record.kwargs,
+                        )
+                        replicas = _collect_proxies(replica)
+                    created.extend((obj.uuid_rmt0bf, destination) for obj in replicas.values())
+                    if replicas.keys() != record.objects.keys():
+                        raise RuntimeError(f"{record.taskname} returned a different set of objects on {destination}")
+                    # no call may read a proxy halfway through (new id, old server)
+                    with self.proxyLock.writing():
+                        for path, obj in record.objects.items():
+                            new = replicas[path]
+                            previous.append((obj, obj.uuid_rmt0bf, obj.rmtloc_rmt0bf))
+                            obj.uuid_rmt0bf = new.uuid_rmt0bf
+                            obj.rmtloc_rmt0bf = destination
+                            obj.failed_rmt0bf = False
+                            with self.connlock:
+                                conninfo = self.conns.get(destination)
+                                if conninfo is not None:
+                                    conninfo["classes"][new.uuid_rmt0bf] = obj
+            except Exception as error:
+                with self.proxyLock.writing():
+                    for obj, old_uuid, old_loc in previous:
+                        obj.uuid_rmt0bf, obj.rmtloc_rmt0bf = old_uuid, old_loc
+                for new_uuid, loc in created:
+                    with contextlib.suppress(Exception):
+                        self.deallocateClassStub(_ObjectRef(new_uuid, loc))
+                logger.warning(f"Moving sessions from {source} to {destination} failed, staying: {error}")
+                return False
+            for _, old_uuid, old_loc in reversed(previous):
+                with contextlib.suppress(Exception):  # the old server may be gone already
+                    self.deallocateClassStub(_ObjectRef(old_uuid, old_loc))
+            logger.info(
+                f"Moved {len(previous)} object(s) from {source} to {destination} in {time.monotonic() - started:.1f} s",
+                color="cyan",
+            )
+            return True
 
     def runfunctionrmt(self, taskname, functype, nowait, timeout, fixedloc, func, *args, **kwargs):
         # run a function on a remote server
@@ -2695,9 +3087,93 @@ class Remoter:
             logger.error(f"Failed to decode function call with ID {fnid}: {decode_error}")
             callback(fnid, None, decode_error, funcargs)
             return fnid, None, {}
+        if func_obj is _DISPATCHED:
+            return fnid, None, self.dispatch(fnid, funcargs, callback, conn)
         assert func_obj is not None
+        moved_to = self.takeMoveMark(conn)
+        if moved_to is not None:
+            # not run here: the caller recreates its objects there and repeats the call
+            logger.info(f"Connection {conn['key']} moves to {moved_to}; {funcargs['key']} not run here")
+            callback(fnid, None, SessionMoved(moved_to, funcargs["loc"]), funcargs)
+            return fnid, None, {}
         ret, classuid = self.callfunction(functype, fnid, func_obj, funcargs, callback, None, *args, **kwargs)
         return fnid, classuid, ret
+
+    def markMove(self, connection: str, location: str, ttl_s: float = MOVE_MARK_TTL_S) -> bool:
+        """Send the next call from ``connection`` to ``location`` instead (see SessionMoved)."""
+        SessionMoved(location, "")  # validates the location
+        with self.connlock:
+            if connection not in self.recvconn:
+                return False
+        with self.moveMarksLock:
+            self.moveMarks[connection] = (location, time.monotonic() + ttl_s)
+        logger.info(f"Connection {connection} marked to move to {location}")
+        return True
+
+    def takeMoveMark(self, conn: dict | None) -> str | None:
+        """The location a call from ``conn`` must go to instead; a mark is used once."""
+        if conn is None or not conn.get("server") or not self.moveMarks:
+            return None
+        with self.moveMarksLock:
+            mark = self.moveMarks.pop(conn["key"], None)
+        if mark is None or time.monotonic() > mark[1]:
+            return None
+        return mark[0]
+
+    def connectionStats(self) -> list[dict[str, Any]]:
+        """Each client connection's batched sessions and age, for the orchestrator's choice of whom to move."""
+        registry = sys.modules.get("remoter.batching.registry")
+        now = time.time()
+        with self.connlock:
+            conns = [conn for conn in self.recvconn.values() if conn.get("alive")]
+        stats = []
+        for conn in conns:
+            with conn["lock"]:
+                classuids = list(conn["classes"])
+            with self.fnlock:
+                objects = [self.remotedClasses.get(classuid) for classuid in classuids]
+            sessions = 0
+            if registry is not None:
+                sessions = sum(1 for obj in objects if obj is not None and registry.is_session(obj))
+            with self.moveMarksLock:
+                moving = conn["key"] in self.moveMarks
+            stats.append(
+                {
+                    "connection": conn["key"],
+                    "sessions": sessions,
+                    "objects": len(classuids),
+                    "age_s": round(now - conn.get("created", now), 1),
+                    "moving": moving,
+                }
+            )
+        return stats
+
+    def dispatch(self, fnid: uuid.UUID, funcargs: dict, callback, conn) -> dict:
+        """Hand a call to the dispatch hook on its own thread pool.
+
+        Not on this connection's receive thread: placing a call can take minutes (a
+        new server starting), and that thread also takes the caller's heartbeats. Not
+        on the shared pool either, whose few workers a handful of waiting placements
+        would hold: the hook's pool has ``REMOTER_DISPATCH_WORKERS`` (default 64).
+        """
+        hook = dispatch_hook
+        key = funcargs["key"]
+
+        def run() -> None:
+            error: Exception
+            try:
+                assert hook is not None
+                hook(key, conn)
+                error = RuntimeError(f"the dispatch hook did not redirect {key}")
+            except RemoteRedirect as redirect:
+                logger.info(f"Dispatch hook redirects {key} to {redirect.location}")
+                error = redirect
+            except Exception as failure:  # the caller sees why its call could not be placed
+                logger.error(f"Dispatch hook failed for {key}: {failure}")
+                error = failure
+            callback(fnid, None, error, funcargs)
+
+        return {"threadpooltask": self.createDispatchPool().submit(run)}
 
     # qcallback is on result path
     def qcallback(self, fnid: uuid.UUID, result: Any, ex: Exception | None, funcargs: dict):

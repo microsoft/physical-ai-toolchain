@@ -24,6 +24,7 @@ def _runtime(connections: dict[str, dict]) -> tuple[remoter.Remoter, list[uuid.U
     runtime = remoter.Remoter.__new__(remoter.Remoter)
     runtime.connlock = threading.Lock()
     runtime.recvconn = connections
+    runtime.moveMarks, runtime.moveMarksLock = {}, threading.Lock()
     cleaned: list[uuid.UUID] = []
     runtime.addClassForCleanup = cleaned.append
     runtime.stopfn = lambda *args: None
