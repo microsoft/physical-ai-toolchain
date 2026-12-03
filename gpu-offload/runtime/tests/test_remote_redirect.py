@@ -47,7 +47,11 @@ def _fake_runtime(plan):
             raise step
         return (step, loc) if return_location else step
 
-    fake = SimpleNamespace(calls=calls, runSyncFunctionOnce=run_once)
+    fake = SimpleNamespace(
+        calls=calls,
+        runSyncFunctionOnce=run_once,
+        registerFactoryCreation=lambda result, result_loc, *rest: result,
+    )
     fake._nextHop = partial(remoter.Remoter._nextHop, fake)
 
     async def run_async_once(taskname, functype, nowait, timeout, loc, func, *args, _remote_callable_key=None, **kw):

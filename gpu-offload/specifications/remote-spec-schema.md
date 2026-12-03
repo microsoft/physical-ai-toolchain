@@ -213,10 +213,13 @@ stage pod.
 | Field                   | Type            | Required | Meaning                                                        |
 |-------------------------|-----------------|----------|----------------------------------------------------------------|
 | _(map key)_             | string          | Yes      | Class path in `module.path/ClassName` form                     |
-| `remoteloc`             | string          | Yes      | Target `serverstages` entry `name`                             |
+| `remoteloc`             | string          | Yes¹     | Target `serverstages` entry `name`                             |
+| `instantiateon`         | list of strings | No¹      | Stages (or `host:port` locations) to create each instance on   |
 | `servercallablemethods` | list of strings | No       | Exact names or glob patterns accepted as inbound server calls  |
 | `serverdeniedmethods`   | list of strings | No       | Exact names or glob patterns removed from the server allowlist |
 | `noremotefuncs`         | list of strings | No       | Method names that remain local in the calling process          |
+
+¹ Set exactly one of `remoteloc` and `instantiateon`.
 
 Method patterns use case-sensitive, full-name shell matching. The runtime
 expands patterns against concrete and inherited methods during startup, logs
@@ -245,6 +248,30 @@ remoteclasses:
 `servercallablemethods: ["*"]` accepts every discovered method, including
 inherited and private methods. Use this only when the complete class API is an
 intentional RPC surface.
+
+**Multi-location objects.** With `instantiateon`, constructing an instance runs
+the constructor on every listed location, and the client's object stands for
+all of them. Each method call goes to one of them, chosen by the stage's
+routing weights, so the servers share the calls. Objects returned by factory
+functions are replicated the same way; methods and async calls cannot create
+multi-location objects. When the routing table for the stage
+changes (servers added or removed), the runtime creates the instance on new
+servers by repeating the constructor and releases it on servers that left. If
+a server's connection is lost, calls continue on the remaining instances, and
+the object fails only when none is left.
+
+Each instance keeps its own state, and consecutive calls may land on different
+instances. Use `instantiateon` for stateless services or for state every
+replica can rebuild, not for objects whose calls depend on earlier calls (such
+as a policy with an action queue); for those, use batched shared policies
+(`stubs`) instead.
+
+```yaml
+remoteclasses:
+  - "mypackage.encoder/Encoder":
+      instantiateon: [gpu-a, gpu-b]
+      servercallablemethods: [__init__, encode]
+```
 
 ## remotefuncs
 
