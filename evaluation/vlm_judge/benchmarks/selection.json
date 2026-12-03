@@ -1,4 +1,4 @@
 {
- "description": "Coverage-oriented 30-episode sample of the 246-episode UR10 gear pick-and-place dataset (sparse indices 0 to 250): early anchors, shortest (188) and longest (201) episodes, final episode, and balanced order and duration terciles.",
+ "description": "Coverage-oriented 30-episode sample of the 246-episode UR10 gear pick-and-place dataset (sparse indices 0 to 250): early anchors, shortest (188) and longest (201) episodes, final episode, and balanced coverage of each third of the dataset by order and by duration.",
  "episodes": [0, 1, 2, 25, 46, 51, 63, 72, 76, 80, 85, 87, 99, 101, 115, 130, 138, 142, 147, 150, 170, 174, 185, 188, 192, 201, 204, 209, 240, 250]
 }
