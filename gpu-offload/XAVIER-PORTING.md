@@ -342,6 +342,67 @@ working directory). Workload images run many commands without offload
 (calibration, teleoperation, shells), and those now behave exactly like the
 unmodified tool.
 
+## Server Stats, Session Moves, and Dispatch Hooks
+
+These runtime pieces let a placement service outside the remoter decide where
+robots' sessions run. Each piece is off unless configured.
+
+**Server stats.** `REMOTER_METRICS_PORT` starts a small HTTP endpoint next to the
+remoter listener (`remoter.serverstats`, standard library only). `GET /`
+returns JSON. `GET /metrics` returns the same in the Prometheus text format
+(`remoter_*`). Both report:
+
+- live and reserved batched sessions;
+- each visible GPU's memory and utilization, from `nvidia-smi`;
+- the server time per action chunk (queue wait, batching window, and forward
+  pass) as histogram buckets, with p50 and p95 over the last minute;
+- the cascade's pressure metric, when one is configured.
+
+With `Authorization: Bearer <REMOTER_ADMIN_TOKEN>`, `GET /` also lists each
+client connection's address, sessions, and age. Without the token, connections
+are left out, because they name the clients. The endpoint is plain HTTP on
+`REMOTER_METRICS_HOST` (default `0.0.0.0`). Restrict it with a NetworkPolicy,
+or bind it to `127.0.0.1`.
+
+**Session moves.** `POST /move {"connection": ..., "location": ...}`, with the
+admin token, marks a client connection. Without `REMOTER_ADMIN_TOKEN` there is
+no `/move`. The next call from that connection does not run. Instead, it is
+answered with `remoter.SessionMoved`, and the client's runtime moves its
+objects:
+
+1. It repeats, in order, the calls that created its objects on that server, at
+   the new location.
+2. It points each proxy at its new object. A proxy keeps its identity, so an
+   engine built around a moved policy follows it.
+3. It releases the old objects and retries the call.
+
+If recreating fails, the new objects are released, the proxies stay put, and
+the call is retried on the old server. That server serves it, because a mark
+is used once. Other rules:
+
+- **Expiry.** A mark expires after 120 seconds (`MOVE_MARK_TTL_S`).
+- **Move limit.** A call follows at most 2 moves (`MAX_MOVES_PER_CALL`).
+- **Own objects only.** A server can move only the objects held on itself.
+- **Sync and async.** Synchronous and asynchronous calls follow moves alike.
+- **No torn reads.** A per-runtime reader/writer lock keeps a call from
+  reading a proxy halfway through a move (a new object id with the old server).
+
+**Idle exit.** With `REMOTER_IDLE_EXIT_S`, a server exits once it has had no
+live or reserved session for that long, counted from its start. This is for
+servers that no Deployment manages.
+
+**Dispatch hooks.** `REMOTER_DISPATCH_HOOK=module:function` turns a server into
+a front that runs nothing itself. The function is resolved from operator
+configuration, never from a caller. Every call is handed to `hook(key, conn)`
+before its function is resolved or its arguments decoded. The hook answers by
+raising `RemoteRedirect` (see Redirects), or another error that the caller
+sees. Hooks run on their own pool of `REMOTER_DISPATCH_WORKERS` threads
+(default 64), so a call waiting minutes for a placement does not hold the
+workers other calls run on. `remoter.placementfront:dispatch` is such a hook:
+it asks a placement orchestrator (`XAVIER_ORCHESTRATOR_URL`) which server the
+calling workload's session belongs on, and redirects the call there. Clients
+need no change.
+
 ## Connection Loss
 
 A client notices quickly when its server goes away, and the call fails instead of

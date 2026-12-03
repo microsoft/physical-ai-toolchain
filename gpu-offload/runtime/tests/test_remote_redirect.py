@@ -47,10 +47,14 @@ def _fake_runtime(plan):
             raise step
         return (step, loc) if return_location else step
 
+    moves: list[tuple[str, str]] = []
     fake = SimpleNamespace(
         calls=calls,
+        moves=moves,
         runSyncFunctionOnce=run_once,
         registerFactoryCreation=lambda result, result_loc, *rest: result,
+        moveSessions=lambda source, destination: moves.append((source, destination)) or True,
+        movedAway=lambda source: True,
     )
     fake._nextHop = partial(remoter.Remoter._nextHop, fake)
 
@@ -58,6 +62,8 @@ def _fake_runtime(plan):
         return run_once(taskname, functype, nowait, timeout, loc, func, *args, **kw)
 
     fake._runAsyncFunctionOnce = run_async_once
+    fake.recorded = []
+    fake.recordCreation = lambda *args: fake.recorded.append(args[-1])
     return fake
 
 
@@ -87,6 +93,40 @@ def test_plain_remote_errors_still_propagate():
     fake = _fake_runtime([remoter.RemoteExecutionError(_descriptor(ValueError("boom")))])
     with pytest.raises(remoter.RemoteExecutionError, match="boom"):
         remoter.Remoter.runSyncFunction(fake, "load", "threadpooltask", False, 5, None, load, "cfg")
+
+
+def test_a_moved_session_is_followed_and_the_call_repeated():
+    moved = remoter.SessionMoved("zenoh://xavier/xo-1", "tcp://10.0.0.1:30001")
+    fake = _fake_runtime([remoter.RemoteExecutionError(_descriptor(moved)), "chunk"])
+    # a call pinned to the old server follows its objects to the new one
+    result = remoter.Remoter.runSyncFunction(
+        fake, "step", "threadpooltask", False, 5, "tcp://10.0.0.1:30001", load, "cfg"
+    )
+    assert result == "chunk"
+    assert fake.moves == [("tcp://10.0.0.1:30001", "zenoh://xavier/xo-1")]
+    assert [loc for loc, _ in fake.calls] == ["tcp://10.0.0.1:30001", "zenoh://xavier/xo-1"]
+    assert fake.recorded == ["chunk"]  # objects it created can move later
+
+
+def test_moves_within_one_call_are_cut_off():
+    moved = remoter.SessionMoved("tcp://10.0.0.2:30001", "tcp://10.0.0.1:30001")
+    fake = _fake_runtime([remoter.RemoteExecutionError(_descriptor(moved))] * (remoter.MAX_MOVES_PER_CALL + 1))
+    with pytest.raises(remoter.RemoteExecutionError, match="SessionMoved"):
+        remoter.Remoter.runSyncFunction(fake, "step", "threadpooltask", False, 5, None, load, "cfg")
+    assert len(fake.moves) == remoter.MAX_MOVES_PER_CALL
+
+
+def test_a_move_names_a_reachable_location():
+    with pytest.raises(ValueError, match="move location"):
+        remoter.SessionMoved("http://elsewhere", "tcp://10.0.0.1:30001")
+
+
+def test_a_server_can_only_move_the_objects_it_holds():
+    # server tcp://10.0.0.9 answers, but names another server's objects as the ones to move
+    moved = remoter.SessionMoved("tcp://10.0.0.66:30001", "tcp://10.0.0.1:30001")
+    fake = _fake_runtime([remoter.RemoteExecutionError(_descriptor(moved)), "chunk"])
+    remoter.Remoter.runSyncFunction(fake, "step", "threadpooltask", False, 5, "tcp://10.0.0.9:30001", load, "cfg")
+    assert fake.moves == [("tcp://10.0.0.9:30001", "tcp://10.0.0.66:30001")]
 
 
 def test_redirect_hints_never_replace_the_callers_arguments():
@@ -121,6 +161,16 @@ def _run_async(fake, loc, *args, **kwargs):
     return asyncio.run(
         remoter.Remoter.runAsyncFunction(fake, "step", "threadpooltask", False, 5, loc, load, *args, **kwargs)
     )
+
+
+def test_an_async_call_follows_a_moved_session():
+    # the move mark is used up by whichever call comes next; an async one must follow it too
+    moved = remoter.SessionMoved("zenoh://xavier/xo-1", "tcp://10.0.0.1:30001")
+    fake = _fake_runtime([remoter.RemoteExecutionError(_descriptor(moved)), "chunk"])
+    assert _run_async(fake, "tcp://10.0.0.1:30001", "cfg") == "chunk"
+    assert fake.moves == [("tcp://10.0.0.1:30001", "zenoh://xavier/xo-1")]
+    assert [loc for loc, _ in fake.calls] == ["tcp://10.0.0.1:30001", "zenoh://xavier/xo-1"]
+    assert fake.recorded == ["chunk"]  # objects it created can move later
 
 
 def test_an_async_call_follows_redirects_with_the_same_limits():

@@ -14,6 +14,7 @@ from typing import Any
 
 import torch
 
+from remoter import serverstats
 from remoter.batching._env import get_logger
 
 logger = get_logger(__name__)
@@ -131,10 +132,14 @@ class BatchScheduler:
     def predict(self, observation: dict[str, Any]) -> torch.Tensor:
         rows, signature = _inspect_observation(observation)
         request = _Request(observation, rows, signature, Future())
+        started = time.monotonic()
         with self._condition:
             self._pending.append(request)
             self._condition.notify()
-        return request.future.result()
+        result = request.future.result()
+        # what a robot waits for on this server: queue, batching window, and forward pass
+        serverstats.observe_chunk(time.monotonic() - started)
+        return result
 
     def stats(self) -> dict[str, Any]:
         with self._stats_lock:
