@@ -1880,6 +1880,73 @@ def test_creator_reconcile_keeps_owners_other_clients_added():
     assert {owner["uid"] for owner in owners} == {"uid-a", "uid-b"}
 
 
+ORCHESTRATED_CM = (
+    "tls: true\nserverstages:\n  - name: gpu\n    placement: orchestrated\n"
+    "    resources:\n      limits:\n        nvidia.com/gpu: 1\n"
+    "    env:\n      - name: NVIDIA_VISIBLE_DEVICES\n        value: all\n      - name: KEEP\n        value: '1'\n"
+)
+
+
+def test_orchestrated_stage_gets_a_placement_front(monkeypatch):
+    mod = _load_mutate_module()
+    monkeypatch.setenv(mod.CONTROLLER_NAMESPACE_ENV, "xavier-platform")
+    deploy = _admit(mod, _shared_workload("robot-a", "uid-a", "a-cm"), ORCHESTRATED_CM)
+    config = mod.validate_xavier_config(
+        {"remoteablecm": "a-cm", **__import__("yaml").safe_load(ORCHESTRATED_CM)}, source="t", require_remoteablecm=True
+    )
+
+    front = mod.create_server_deployment_spec(
+        deploy["metadata"], deploy["spec"]["template"]["spec"], config, "gpu", deploy
+    )
+
+    container = front["spec"]["template"]["spec"]["containers"][0]
+    env = mod.env_vars_to_dict(container)
+    assert front["spec"]["replicas"] == 1
+    assert front["metadata"]["labels"][mod.XAVIER_PLACEMENT_FRONT_LABEL] == "true"
+    assert "resources" not in container, "a front needs no GPU"
+    assert "NVIDIA_VISIBLE_DEVICES" not in env and env["KEEP"] == "1"
+    assert env["REMOTER_DISPATCH_HOOK"] == "remoter.placementfront:dispatch"
+    assert env["XAVIER_ORCHESTRATOR_URL"] == "http://xavier-orchestrator.xavier-platform.svc:8080"
+    assert env["XAVIER_PLACEMENT_WORKLOAD"] == "default/Deployment/robot-a"
+    assert env["XAVIER_PLACEMENT_STAGE"] == "gpu"
+    # the front proves to the orchestrator which pod it is
+    volumes = {volume["name"]: volume for volume in front["spec"]["template"]["spec"]["volumes"]}
+    token = volumes[mod.ORCHESTRATOR_TOKEN_VOLUME]["projected"]["sources"][0]["serviceAccountToken"]
+    assert token == {"audience": "xavier-orchestrator", "expirationSeconds": 3600, "path": "token"}
+    mounts = {mount["name"]: mount for mount in container["volumeMounts"]}
+    assert mounts[mod.ORCHESTRATOR_TOKEN_VOLUME]["mountPath"] == "/var/run/secrets/xavier/orchestrator"
+    assert env["XAVIER_ORCHESTRATOR_TOKEN_FILE"] == "/var/run/secrets/xavier/orchestrator/token"
+    # clients reach it through the stage's routing label, as they would the server
+    labels = front["spec"]["template"]["metadata"]["labels"]
+    assert labels[mod.SERVER_SELECTOR_LABEL] == mod._server_selector_value(deploy["metadata"], "gpu")
+
+
+def test_orchestrated_placement_validation():
+    mod = _load_mutate_module()
+    with pytest.raises(mod.XavierConfigError, match="placement must be"):
+        mod.validate_xavier_config(
+            {"remoteablecm": "cm", "serverstages": [{"name": "gpu", "placement": "anywhere"}]},
+            source="t",
+            require_remoteablecm=True,
+        )
+    with pytest.raises(mod.XavierConfigError, match="cannot combine placement"):
+        mod.validate_xavier_config(
+            {"remoteablecm": "cm", "serverstages": [{"name": "gpu", "placement": "orchestrated", "shareable": True}]},
+            source="t",
+            require_remoteablecm=True,
+        )
+    deploy = _base_workload()
+    deploy["metadata"]["labels"] = {"xavier": "true"}
+    config = mod.validate_xavier_config(
+        {"remoteablecm": "cm", "serverstages": [{"name": "gpu", "placement": "orchestrated"}]},
+        source="t",
+        require_remoteablecm=True,
+    )
+    mod.DoMutate(deploy, strict=True, resolved_config=config)
+    with pytest.raises(mod.XavierConfigError, match="needs tls"):
+        mod.create_server_deployment_spec(deploy["metadata"], deploy["spec"]["template"]["spec"], config, "gpu", deploy)
+
+
 SPREAD_OWNER_CM = (
     "tls: true\nserverstages:\n  - name: gpu\n    shareable: true\n"
     "    nodeSelector:\n      - {zone: a}\n      - {zone: b}\n"
