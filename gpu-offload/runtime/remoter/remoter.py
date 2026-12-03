@@ -210,13 +210,23 @@ def setstubclasses(stub2class: dict[str, str]) -> None:
         module_name, separator, _ = class_path.partition("/")
         if separator:
             allow_module(module_name)
-    for cls in remotedclasses:
-        target_path = stub2class.get(classkey(cls))
-        if target_path is not None:
-            module_name, separator, class_name = target_path.partition("/")
-            if not separator or not module_name or not class_name or "/" in class_name:
-                raise ValueError(f"Stub class target {target_path!r} must use the format 'module/class'")
-            class2dict.register_type_alias(cls, name=f"{module_name}:{class_name}")
+    remoted_by_key = {classkey(cls): cls for cls in remotedclasses}
+    # in configuration order, so the first stub of a server class decodes its state
+    for stub_path, target_path in stub2class.items():
+        cls = remoted_by_key.get(stub_path)
+        if cls is None:
+            continue
+        module_name, separator, class_name = target_path.partition("/")
+        if not separator or not module_name or not class_name or "/" in class_name:
+            raise ValueError(f"Stub class target {target_path!r} must use the format 'module/class'")
+        wire_name = f"{module_name}:{class_name}"
+        owner = class2dict.registered_wire_type(wire_name)
+        if owner is not None and owner is not cls and owner in remotedclasses:
+            # several stubs may stand for one server class (a policy class and a
+            # stand-in for it); its state decodes as the stub registered first
+            logger.debug("Stub %s shares server class %s with %s", stub_path, target_path, classkey(owner))
+            continue
+        class2dict.register_type_alias(cls, name=wire_name)
     stub_to_class.update(stub2class)
     class_to_stub.update({v: k for k, v in stub2class.items()})
 
@@ -1231,8 +1241,11 @@ class Remoter:
         if self.fnserverzenoh is not None:
             self.serverThreadZenoh.join()
 
-    def createThreadPool(self, max_workers=6):
-        # create a thread pool for running functions
+    def createThreadPool(self, max_workers=None):
+        # create a thread pool for running functions; every in-flight remote call holds one worker,
+        # so callers that block inside remoted methods (for example batching schedulers) need more
+        if max_workers is None:
+            max_workers = int(remoterparams.get("threadpoolworkers", os.environ.get("REMOTER_THREADPOOL_WORKERS", 6)))
         if self.pool is None:  # initial check to avoid need for lock
             with self.poolLock:
                 if self.pool is None:

@@ -12,6 +12,7 @@ import pytest
 zenoh = pytest.importorskip("zenoh")
 
 from remoter import msgsock, msgzenoh, zenohauth  # noqa: E402 - after the optional-dependency skip
+from remoter.batching import cascade  # noqa: E402
 from tests.tls_fixtures import make_ca, write_identity  # noqa: E402
 
 
@@ -155,6 +156,21 @@ def test_session_config_with_a_tls_identity(monkeypatch):
     assert tls["connect_certificate"] == "/zenoh-tls/cert.pem"
     assert tls["connect_private_key"] == "/zenoh-tls/key.pem"
     assert tls["enable_mtls"] is True
+
+
+def test_cascade_keeps_zenoh_locations(monkeypatch):
+    monkeypatch.setenv(cascade.CASCADE_LOCATIONS_ENV, "10.0.0.2:30001")
+    monkeypatch.setenv(cascade.OVERFLOW_SERVERS_ENV, "zenoh://xavier/overflow, 10.0.0.9:30002")
+    monkeypatch.setattr(cascade, "is_self", lambda location: False)
+    siblings = cascade.sibling_locations(visited=("10.0.0.1:30001",))
+    assert siblings == ["10.0.0.2:30001", "zenoh://xavier/overflow", "10.0.0.9:30002"]
+    assert [cascade._with_scheme(s) for s in siblings] == [
+        "tcp://10.0.0.2:30001",
+        "zenoh://xavier/overflow",
+        "tcp://10.0.0.9:30002",
+    ]
+    # a server already visited is not offered again, whichever transport names it
+    assert "zenoh://xavier/overflow" not in cascade.sibling_locations(visited=("zenoh://xavier/overflow",))
 
 
 def _identity(tmp_path, name, ca) -> zenohauth.Identity:

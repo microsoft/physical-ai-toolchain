@@ -39,6 +39,7 @@ unnamed stage.
 | `serverstages`   | list of objects  | No       | Define named GPU worker pods                                                        |
 | `remoteclasses`  | list of mappings | No       | Classes whose methods execute in stages                                             |
 | `remotefuncs`    | list of mappings | No       | Functions that execute in stages                                                    |
+| `stubs`          | mapping          | No       | Server implementations behind client-facing paths; see [stubs](#stubs)              |
 | `allowedmodules` | list of strings  | No       | Permit additional runtime module imports                                            |
 | `encryption`     | boolean          | No       | Encrypt and authenticate RPC payloads; default `true`, or `false` when `tls` is set |
 | `tls`            | boolean or map   | No       | Mutual TLS on TCP connections, and keys for Zenoh connections; see [tls](#tls)      |
@@ -276,6 +277,59 @@ remotefuncs:
   - "mypackage.checkpoint/Checkpoint/get_action":
       remoteloc: gpu
 ```
+
+## stubs
+
+`stubs` maps a client-facing class or function path to the path the server
+executes instead. Client code and the `remoteclasses`/`remotefuncs` entries stay
+unchanged; the server decorates the mapped implementation and rewrites incoming
+method calls to it. Returned server objects rehydrate on the client as proxies
+of the client-facing class.
+
+| Key           | Value                                    |
+|---------------|------------------------------------------|
+| _(map key)_   | Path the client imports and calls        |
+| _(map value)_ | Path the server executes for that target |
+
+Both sides of an entry must use the same path form: class to class, or function
+to function. Parameters configured on the client-facing entry, including
+`remoteloc`, `singleinstance`, and `servercallablemethods`, apply to the server
+implementation, so list the implementation's method names. The server imports
+the client-facing module as well as the implementation module, because clients
+send arguments typed by the client-facing API and `class2dict` only
+reconstructs types whose defining module is loaded. Methods the client-facing
+class inherits, such as `torch.nn.Module.to`, are rewritten to the
+implementation class as well.
+
+**Example:**
+
+```yaml
+remoteclasses:
+  - "lerobot.policies.act.modeling_act/ACTPolicy":
+      remoteloc: gpu
+      servercallablemethods:
+        - select_action
+        - reset
+        - to
+        - eval
+remotefuncs:
+  - "lerobot.rollout.context//_load_pretrained_policy":
+      remoteloc: gpu
+stubs:
+  "lerobot.policies.act.modeling_act/ACTPolicy": "remoter.adapters.lerobot/BatchedPolicy"
+  "lerobot.rollout.context//_load_pretrained_policy": "remoter.adapters.lerobot//load_batched_policy"
+```
+
+The runtime ships the implementations this example points to. `remoter.batching`
+holds the framework-neutral parts: one shared model per checkpoint, a scheduler
+that merges concurrent requests into one forward pass, a per-process session cap,
+and a cascade that redirects loads to sibling or overflow servers when the cap,
+the GPU, or an external metric says the server is full. `remoter.adapters`
+holds the client-facing surfaces per framework; `remoter.adapters.lerobot`
+mirrors the LeRobot `PreTrainedPolicy` inference API. Both need the `batching`
+extra of the runtime package (torch), which a workload image already satisfies.
+Their settings are listed under Batched Shared Policies in
+[XAVIER-PORTING.md](../XAVIER-PORTING.md).
 
 ## Minimal Valid Example
 

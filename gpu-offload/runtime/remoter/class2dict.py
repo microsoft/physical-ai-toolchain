@@ -84,6 +84,11 @@ def register_type_alias(cls: type[Any], *, name: str) -> None:
     _register_wire_name(cls, name)
 
 
+def registered_wire_type(wire_name: str) -> type[Any] | None:
+    """The class a wire name decodes to, or None if it has none."""
+    return _NAME_TO_TYPE.get(wire_name)
+
+
 def _resolve(path: str) -> type[Any]:
     if not isinstance(path, str):
         raise TypeError("class2dict type name must be a string")
