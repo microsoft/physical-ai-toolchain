@@ -487,18 +487,19 @@ self-hosted vLLM.
 
 ### In-process inference optimizations
 
-The `qwen3-vl` backend applies two eager-mode PyTorch optimizations by default.
-Both are on for the viewer, `run.py`, the curation judge CLI and the OpenAI shim, and
-each has a switch to turn it off.
+The `qwen3-vl` backend has two eager-mode PyTorch optimizations. Vote batching is on by
+default. Decode-only fused RMSNorm is off by default and opt-in. Both switches work the
+same way in the viewer, `run.py`, the curation judge CLI and the OpenAI shim.
 
-| Optimization              | What it does                                                                                                                   | Switch (viewer / CLI / shim)                                                                       |
-|---------------------------|--------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------|
-| Vote batching             | Prepares the outcome prompt once, runs vision and prefill once, then decodes all outcome votes as one batch                    | `VLM_JUDGE_VOTE_BATCHING` / `--[no-]vote-batching` / not applicable                                |
-| Decode-only fused RMSNorm | Uses PyTorch's fused CUDA `rms_norm` for every Qwen text norm during single-token decode steps; prefill and vision stay native | `VLM_JUDGE_FUSED_DECODE_RMSNORM` / `--[no-]fused-decode-rmsnorm` / `VLM_SHIM_FUSED_DECODE_RMSNORM` |
+| Optimization              | Default | What it does                                                                                                              | Switch (viewer / CLI / shim)                                                                       |
+|---------------------------|---------|---------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------|
+| Vote batching             | On      | Prepares the outcome prompt once, runs vision and prefill once, then decodes all outcome votes as one batch               | `VLM_JUDGE_VOTE_BATCHING` / `--[no-]vote-batching` / not applicable                                |
+| Decode-only fused RMSNorm | Off     | Uses PyTorch's fused `rms_norm` for every Qwen text norm during single-token decode steps; prefill and vision stay native | `VLM_JUDGE_FUSED_DECODE_RMSNORM` / `--[no-]fused-decode-rmsnorm` / `VLM_SHIM_FUSED_DECODE_RMSNORM` |
 
 On an RTX 5090 with Qwen3-VL-4B in bfloat16, the 30-episode UR10 benchmark measured
-a mean episode latency of 6.48 s with both off, 3.59 s with vote batching and 3.00 to
-3.04 s with both. See the [benchmarking report](benchmarks/README.md) for method, gates
+a mean episode latency of 6.48 s with both off and 3.59 s with the default vote batching.
+Opting in to fused RMSNorm as well gave 3.00 to 3.04 s, about 15% faster than vote
+batching alone. See the [benchmarking report](benchmarks/README.md) for method, gates
 and limits.
 
 - **Memory.** Vote batching keeps one KV-cache row per vote, adding about 0.8 GiB of
@@ -506,20 +507,21 @@ and limits.
 - **Outputs.** Vote batching left every structured judgment unchanged in the
   benchmark. Raw vote explanations differ from sequential sampling because the rows
   draw a different random stream. Fused RMSNorm rounds differently from the native
-  float32 path: binary outcomes and vote tallies were unchanged, but GVL progress
-  arrays changed on 2 of the 9 episodes whose arrays were informative.
-- **Hardware.** Fused RMSNorm takes effect only with `dtype=bfloat16`, and then
-  requires every text norm on CUDA in BF16. If layers are offloaded to CPU, the
-  backend refuses to start and names the switches above.
+  float32 path: binary outcomes and vote splits were unchanged, but GVL progress
+  arrays changed slightly on 2 of the 9 episodes whose arrays were informative.
+- **Hardware.** Opted-in fused RMSNorm takes effect only with `dtype=bfloat16` on a
+  host with CUDA, and not with `device_map=cpu`. Otherwise the backend logs a warning
+  and runs native RMSNorm, so CPU runs keep working. With `device_map=auto`, layers
+  offloaded to CPU use the same fused function on CPU.
 - **Concurrency.** Model calls are serialized per backend, because Qwen keeps
   multimodal position state on the model between prefill and decode. Concurrent
   judgments on one service overlap only frame extraction and input preparation.
-- **Cache identity.** Active fused RMSNorm is part of the execution identity (see
-  [Cache](#-cache)). After enabling it, existing cached judgments recompute once, at
-  roughly the per-episode latency above, and durable viewer jobs saved before the
-  change fail on resume with "Saved judge runtime configuration is unavailable".
-  Let queued jobs finish or resubmit them, or disable the switch to keep the cache
-  identity used without this option.
+- **Cost of opting in.** Active fused RMSNorm is part of the execution identity (see
+  [Cache](#-cache)). Turning it on makes existing cached judgments recompute once, at
+  roughly the per-episode latency above. Durable viewer jobs saved before the switch
+  fail on resume with "Saved judge runtime configuration is unavailable"; let queued
+  jobs finish before opting in, or resubmit them. When it falls back to native
+  RMSNorm, the identity is unchanged.
 
 ### Native model migration and offline use
 

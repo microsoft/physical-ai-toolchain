@@ -56,8 +56,8 @@ class BackendConfig:
     dtype: str = "bfloat16"
     vote_batching: bool = True
     """qwen3-vl: decode all outcome votes as one batch after a single prefill."""
-    fused_decode_rmsnorm: bool = True
-    """qwen3-vl with bfloat16: fused RMSNorm for decode steps; part of the cache identity when active."""
+    fused_decode_rmsnorm: bool = False
+    """qwen3-vl opt-in: fused RMSNorm for decode steps with bfloat16 on CUDA; part of the cache identity when active."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,7 +107,7 @@ class JudgeService:
             "frames": asdict(self._config.frames),
         }
         if backend.kind == "qwen3-vl" and fused_decode_rmsnorm_active(
-            enabled=backend.fused_decode_rmsnorm, dtype=backend.dtype
+            enabled=backend.fused_decode_rmsnorm, dtype=backend.dtype, device_map=backend.device_map
         ):
             identity["fused_decode_rmsnorm"] = True
         return identity

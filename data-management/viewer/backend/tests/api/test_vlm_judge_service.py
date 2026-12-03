@@ -539,11 +539,15 @@ def test_warns_when_process_method_env_value_is_invalid(
     assert "Invalid VLM_JUDGE_PROCESS_METHOD='backwards'; falling back to 'gvl'" in caplog.text
 
 
-@pytest.mark.parametrize(("raw", "expected"), [(None, True), ("false", False), ("TRUE", True), ("0", False)])
+@pytest.mark.parametrize(
+    ("votes_raw", "fused_raw", "expected"),
+    [(None, None, (True, False)), ("false", "TRUE", (False, True)), ("1", "0", (True, False))],
+    ids=["defaults", "votes-off-fused-on", "explicit-defaults"],
+)
 def test_given_inference_flag_env_when_building_then_backend_config_receives_it(
-    monkeypatch: pytest.MonkeyPatch, raw: str | None, expected: bool
+    monkeypatch: pytest.MonkeyPatch, votes_raw: str | None, fused_raw: str | None, expected: tuple[bool, bool]
 ) -> None:
-    for name in ("VLM_JUDGE_VOTE_BATCHING", "VLM_JUDGE_FUSED_DECODE_RMSNORM"):
+    for name, raw in (("VLM_JUDGE_VOTE_BATCHING", votes_raw), ("VLM_JUDGE_FUSED_DECODE_RMSNORM", fused_raw)):
         if raw is None:
             monkeypatch.delenv(name, raising=False)
         else:
@@ -552,8 +556,7 @@ def test_given_inference_flag_env_when_building_then_backend_config_receives_it(
     service = vjs.get_vlm_judge_service(_config(monkeypatch, enabled=True))
 
     assert service is not None
-    assert service.config.backend.vote_batching is expected
-    assert service.config.backend.fused_decode_rmsnorm is expected
+    assert (service.config.backend.vote_batching, service.config.backend.fused_decode_rmsnorm) == expected
 
 
 def test_given_invalid_inference_flag_when_loading_config_then_fails_clearly(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -563,8 +566,14 @@ def test_given_invalid_inference_flag_when_loading_config_then_fails_clearly(mon
         load_config()
 
 
-def test_given_configuration_saved_before_fused_rmsnorm_when_resumed_then_rejected() -> None:
+def test_given_configuration_saved_before_fused_rmsnorm_when_resumed_then_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import asyncio
+
+    import torch
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
 
     from evaluation.vlm_judge.service import BackendConfig, JudgeService, ServiceConfig
     from physical_ai_curation.adapters.evaluator import ServiceExecutor
@@ -665,9 +674,11 @@ def test_given_changed_execution_config_when_judged_then_cache_miss(
     from evaluation.vlm_judge.service import BackendConfig, FrameConfig, JudgeService, ServiceConfig
 
     kind = "qwen3-vl" if changed == "fused_decode_rmsnorm" else "echo"
-    original = ServiceConfig(
-        backend=BackendConfig(kind=kind, fused_decode_rmsnorm=False), frames=FrameConfig(n_frames=2), cache_dir=tmp_path
-    )
+    if changed == "fused_decode_rmsnorm":
+        import torch
+
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    original = ServiceConfig(backend=BackendConfig(kind=kind), frames=FrameConfig(n_frames=2), cache_dir=tmp_path)
     if changed in {"n_frames", "target_size"}:
         frames = replace(original.frames, **{changed: 4 if changed == "n_frames" else (224, 224)})
         modified = replace(original, frames=frames)

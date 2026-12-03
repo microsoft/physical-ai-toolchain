@@ -5,10 +5,10 @@ ms.date: 2026-12-03
 ---
 
 This folder holds the GPU benchmark for the two in-process inference optimizations
-of the `qwen3-vl` judge backend, and the report of its first run. Both
-optimizations are on by default; see
+of the `qwen3-vl` judge backend, and the report of its first run. Vote batching
+is on by default and decode-only fused RMSNorm is opt-in; see
 [in-process inference optimizations](../README.md#in-process-inference-optimizations)
-for what they do and how to turn them off.
+for what they do and how to switch them.
 
 ## Results at a glance
 
@@ -18,8 +18,8 @@ run in opposite order:
 | Configuration                        | Mean episode latency | Median          | p95 (nearest rank) | Peak allocated |
 |--------------------------------------|----------------------|-----------------|--------------------|----------------|
 | `baseline` (both off)                | 6.484 / 6.489 s      | 6.358 / 6.460 s | 7.170 / 6.980 s    | 9.70 GiB       |
-| `votes` (vote batching)              | 3.595 / 3.590 s      | 3.484 / 3.512 s | 4.083 / 4.035 s    | 10.52 GiB      |
-| `votes+fused` (both on, the default) | 3.004 / 3.040 s      | 2.901 / 2.967 s | 3.787 / 4.327 s    | 10.52 GiB      |
+| `votes` (vote batching, the default) | 3.595 / 3.590 s      | 3.484 / 3.512 s | 4.083 / 4.035 s    | 10.52 GiB      |
+| `votes+fused` (fused opted in)       | 3.004 / 3.040 s      | 2.901 / 2.967 s | 3.787 / 4.327 s    | 10.52 GiB      |
 
 Values are round 1 / round 2.
 
@@ -31,7 +31,8 @@ Values are round 1 / round 2.
   29 of 30 episodes faster in each round. Binary outcomes and vote tallies were
   unchanged. GVL progress arrays changed on episodes 130 and 188, two of the nine
   episodes whose arrays were not all zeros. Memory was unchanged.
-* **Together**, the defaults run an episode in about 3.0 s against 6.5 s.
+* **Together**, both optimizations run an episode in about 3.0 s against 6.5 s; the
+  default, vote batching alone, runs it in about 3.6 s.
 
 These percentages come from this campaign only. Do not combine them with figures
 from other campaigns.
@@ -200,7 +201,7 @@ left-padded batches:
 | 4          | 0.551               | 12 of 12                   |
 
 Batching four GVL requests saves about 0.32 s per episode, about 11% of the
-default 3.0 s. Prefill is compute-bound and does not batch, so the gain comes from
+3.0 s with both optimizations. Prefill is compute-bound and does not batch, so the gain comes from
 decode. One output at batch size 2 differed from batch one, which padding and
 numerics can cause.
 
@@ -231,6 +232,10 @@ left-padded multimodal batching and a drift check, so it is left as a follow-up.
 
 ## Recommended defaults
 
-Keep both optimizations on by default for the `qwen3-vl` backend. Turn fused
-RMSNorm off where GVL progress must match earlier runs exactly or where the model
-is not fully on CUDA in bfloat16.
+Keep vote batching on by default for the `qwen3-vl` backend: it nearly halves episode
+latency without changing any structured judgment. Keep decode-only fused RMSNorm
+opt-in. It is about 15% faster on top of vote batching, but it shifts some GVL
+progress arrays slightly, and opting in recomputes cached judgments once and requires
+resubmitting saved jobs. Opt in on CUDA hosts with bfloat16 where that drift is
+acceptable; on CPU-only hosts or with `device_map=cpu`, an opt-in falls back to
+native RMSNorm with a warning.

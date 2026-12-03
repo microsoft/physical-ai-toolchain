@@ -62,8 +62,8 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--fused-decode-rmsnorm",
         action=argparse.BooleanOptionalAction,
-        default=True,
-        help="qwen3-vl with bfloat16: fused RMSNorm for decode steps (requires CUDA)",
+        default=False,
+        help="qwen3-vl opt-in: fused RMSNorm for decode steps; needs bfloat16 on CUDA, else falls back with a warning",
     )
     parser.add_argument("--n-frames", type=int, default=12)
     parser.add_argument("--n-outcome-samples", type=int, default=3)

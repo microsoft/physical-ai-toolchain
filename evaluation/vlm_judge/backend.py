@@ -84,8 +84,9 @@ class Qwen3VLBackend(JudgeBackend):
     Python code is never enabled.
 
     ``vote_batching`` makes ``generate_samples`` run vision and prefill once
-    and decode every sample as one batch. ``fused_decode_rmsnorm`` installs
-    the decode-only fused RMSNorm when ``dtype`` is ``bfloat16``. Model calls
+    and decode every sample as one batch. ``fused_decode_rmsnorm`` opts in to
+    the decode-only fused RMSNorm, which takes effect only with ``bfloat16`` on
+    a CUDA host and otherwise logs a warning. Model calls
     are serialized per backend because Qwen keeps multimodal position state
     on the model between prefill and decode.
     """
@@ -146,12 +147,17 @@ class Qwen3VLBackend(JudgeBackend):
         self._vote_batching = vote_batching
         self._model_lock = threading.Lock()
         self.fused_rmsnorm: Any = None
-        if fused_decode_rmsnorm_active(enabled=fused_decode_rmsnorm, dtype=dtype):
+        if fused_decode_rmsnorm_active(enabled=fused_decode_rmsnorm, dtype=dtype, device_map=device_map):
             from .fused_rmsnorm import FusedDecodeRMSNorm
 
             self.fused_rmsnorm = FusedDecodeRMSNorm(self._model)
         elif fused_decode_rmsnorm:
-            _LOGGER.info("Decode-only fused RMSNorm inactive for dtype=%s; it requires bfloat16", dtype)
+            _LOGGER.warning(
+                "Decode-only fused RMSNorm requested but inactive (dtype=%s, device_map=%s); it needs bfloat16 on "
+                "a CUDA host, so native RMSNorm is used",
+                dtype,
+                device_map,
+            )
 
     def _prepare_inputs(self, *, system_prompt: str, user_prompt: str, images: Sequence[Image]) -> dict[str, Any]:
         image_list = list(images)
@@ -233,9 +239,18 @@ _PREFILL_TOKEN_KEYS = ("input_ids", "attention_mask", "mm_token_type_ids")
 _VISION_KEYS = ("pixel_values", "image_grid_thw", "pixel_values_videos", "video_grid_thw", "mm_token_type_ids")
 
 
-def fused_decode_rmsnorm_active(*, enabled: bool, dtype: str) -> bool:
-    """Whether decode-only fused RMSNorm takes effect for a declared configuration."""
-    return enabled and dtype == "bfloat16"
+def fused_decode_rmsnorm_active(*, enabled: bool, dtype: str, device_map: str) -> bool:
+    """Whether opted-in decode-only fused RMSNorm takes effect, decided before the model loads.
+
+    It needs bfloat16 and a CUDA host without an all-CPU device map. Layers that
+    ``device_map="auto"`` offloads to CPU still use it, because PyTorch's fused
+    ``rms_norm`` also runs on CPU tensors. The result keys the cache identity.
+    """
+    if not enabled or dtype != "bfloat16" or device_map == "cpu":
+        return False
+    import torch
+
+    return torch.cuda.is_available()
 
 
 def _batched_sample_generate(model: Any, inputs: dict[str, Any], gen_kwargs: dict[str, Any], n: int) -> Any:

@@ -212,8 +212,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--fused-decode-rmsnorm",
         action=argparse.BooleanOptionalAction,
-        default=_env_flag("VLM_SHIM_FUSED_DECODE_RMSNORM", default=True),
-        help="With bfloat16: fused RMSNorm for decode steps (requires CUDA)",
+        default=_env_flag("VLM_SHIM_FUSED_DECODE_RMSNORM", default=False),
+        help="Opt-in: fused RMSNorm for decode steps; needs bfloat16 on CUDA, else falls back with a warning",
     )
     args = parser.parse_args(argv)
 

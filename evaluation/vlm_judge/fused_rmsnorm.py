@@ -2,7 +2,8 @@
 
 Single-token text forwards (generation decode steps) dispatch every
 ``Qwen3VLTextRMSNorm`` to PyTorch's fused ``torch.nn.functional.rms_norm``,
-which replaces several small eager kernels with one. Prefill, vision,
+which replaces several small eager kernels with one. Norms that ``device_map``
+offloads to CPU use the same function on CPU. Prefill, vision,
 weights, epsilon and dtype stay native. The fused kernel rounds differently
 from the native float32 path, so outputs are close but not bitwise equal.
 
@@ -17,15 +18,15 @@ from types import MethodType
 from typing import Any
 
 DISABLE_HINT = (
-    "disable decode-only fused RMSNorm with VLM_JUDGE_FUSED_DECODE_RMSNORM=false (viewer), "
-    "--no-fused-decode-rmsnorm (CLI) or VLM_SHIM_FUSED_DECODE_RMSNORM=false (shim)"
+    "it is opt-in; leave VLM_JUDGE_FUSED_DECODE_RMSNORM unset (viewer), drop --fused-decode-rmsnorm (CLI) "
+    "or unset VLM_SHIM_FUSED_DECODE_RMSNORM (shim)"
 )
 
 
 class FusedDecodeRMSNorm:
     """Install decode-only fused RMSNorm on a loaded Qwen3-VL model."""
 
-    def __init__(self, model: Any, *, require_cuda: bool = True) -> None:
+    def __init__(self, model: Any) -> None:
         import torch
         import torch.nn.functional as functional
         from transformers.models.qwen3_vl.modeling_qwen3_vl import Qwen3VLTextRMSNorm
@@ -36,11 +37,9 @@ class FusedDecodeRMSNorm:
         if not targets:
             raise RuntimeError(f"Model exposes no Qwen3-VL text RMSNorm modules; {DISABLE_HINT}")
         for module in targets:
-            weight = module.weight
-            if weight.dtype != torch.bfloat16 or (require_cuda and weight.device.type != "cuda"):
+            if module.weight.dtype != torch.bfloat16:
                 raise RuntimeError(
-                    f"Fused decode RMSNorm requires CUDA BF16 text norm weights, found {weight.dtype} on "
-                    f"{weight.device.type}; {DISABLE_HINT}"
+                    f"Fused decode RMSNorm requires BF16 text norm weights, found {module.weight.dtype}; {DISABLE_HINT}"
                 )
         self._originals: list[tuple[Any, Any]] = []
         for module in targets:

@@ -109,8 +109,8 @@ class AppConfig:
     vlm_judge_vote_batching: bool = True
     """qwen3-vl: decode the outcome votes as one batch after a single prefill."""
 
-    vlm_judge_fused_decode_rmsnorm: bool = True
-    """qwen3-vl with bfloat16: fused RMSNorm for decode steps; requires CUDA and changes the cache identity."""
+    vlm_judge_fused_decode_rmsnorm: bool = False
+    """qwen3-vl opt-in: fused RMSNorm for decode steps with bfloat16 on CUDA; changes the cache identity when active."""
 
     vlm_judge_cache_dir: str | None = None
     """Directory for the SHA256-keyed result cache; None disables disk cache."""
@@ -222,7 +222,7 @@ def load_config(env_path: Path | None = None) -> AppConfig:
         vlm_judge_n_frames=vlm_judge_n_frames,
         vlm_judge_process_method=vlm_judge_process_method,
         vlm_judge_vote_batching=_bool_env("VLM_JUDGE_VOTE_BATCHING", True),
-        vlm_judge_fused_decode_rmsnorm=_bool_env("VLM_JUDGE_FUSED_DECODE_RMSNORM", True),
+        vlm_judge_fused_decode_rmsnorm=_bool_env("VLM_JUDGE_FUSED_DECODE_RMSNORM", False),
         vlm_judge_cache_dir=vlm_judge_cache_dir,
         vlm_judge_job_dir=os.environ.get("VLM_JUDGE_JOB_DIR") or None,
         vlm_judge_capacity=_positive_int_env("VLM_JUDGE_CAPACITY", 1),

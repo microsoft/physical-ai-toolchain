@@ -239,7 +239,7 @@ class TinyText(torch.nn.Module):
 class TestFusedDecodeRMSNorm:
     def test_given_single_token_forward_when_normalizing_then_only_decode_uses_fused_kernel(self, mocker: Any) -> None:
         model = TinyText()
-        FusedDecodeRMSNorm(model, require_cuda=False)
+        FusedDecodeRMSNorm(model)
         fused = mocker.spy(torch.nn.functional, "rms_norm")
 
         model(input_ids=torch.ones(1, 5, dtype=torch.long))
@@ -251,7 +251,7 @@ class TestFusedDecodeRMSNorm:
         model = TinyText()
         hidden = torch.randn(4, 1, 8, dtype=torch.bfloat16)
         native = model.norms[0](hidden).float()
-        adapter = FusedDecodeRMSNorm(model, require_cuda=False)
+        adapter = FusedDecodeRMSNorm(model)
         fused_kernel = mocker.spy(torch.nn.functional, "rms_norm")
         adapter._state.single_token = True
         fused = model.norms[0](hidden).float()
@@ -261,7 +261,7 @@ class TestFusedDecodeRMSNorm:
 
     def test_given_concurrent_prefill_when_other_thread_decodes_then_prefill_stays_native(self, mocker: Any) -> None:
         model = TinyText()
-        FusedDecodeRMSNorm(model, require_cuda=False)
+        FusedDecodeRMSNorm(model)
         fused = mocker.spy(torch.nn.functional, "rms_norm")
         prefill = threading.Thread(target=model, kwargs={"input_ids": torch.ones(1, 5, dtype=torch.long), "hold": True})
         prefill.start()
@@ -272,17 +272,17 @@ class TestFusedDecodeRMSNorm:
 
         assert fused.call_count == 2
 
-    def test_given_cpu_weights_when_cuda_required_then_names_disable_switches(self) -> None:
-        with pytest.raises(RuntimeError, match="VLM_JUDGE_FUSED_DECODE_RMSNORM=false"):
-            FusedDecodeRMSNorm(TinyText())
+    def test_given_non_bf16_weights_when_installing_then_names_opt_in_switches(self) -> None:
+        with pytest.raises(RuntimeError, match="VLM_JUDGE_FUSED_DECODE_RMSNORM unset"):
+            FusedDecodeRMSNorm(TinyText().float())
 
     def test_given_model_without_text_norms_when_installing_then_rejects(self) -> None:
         with pytest.raises(RuntimeError, match="no Qwen3-VL text RMSNorm"):
-            FusedDecodeRMSNorm(torch.nn.Linear(2, 2), require_cuda=False)
+            FusedDecodeRMSNorm(torch.nn.Linear(2, 2))
 
     def test_given_installed_adapter_when_removed_then_native_forward_returns(self, mocker: Any) -> None:
         model = TinyText()
-        adapter = FusedDecodeRMSNorm(model, require_cuda=False)
+        adapter = FusedDecodeRMSNorm(model)
         adapter.remove()
         fused = mocker.spy(torch.nn.functional, "rms_norm")
 
@@ -290,40 +290,84 @@ class TestFusedDecodeRMSNorm:
         assert "forward" not in model.norms[0].__dict__
         assert fused.call_count == 0
 
-    @pytest.mark.parametrize(("enabled", "dtype", "installed"), [(True, "bfloat16", True), (True, "float32", False)])
-    def test_given_backend_option_when_loading_then_installs_only_for_bfloat16(
-        self, monkeypatch: pytest.MonkeyPatch, mocker: Any, enabled: bool, dtype: str, installed: bool
+    @pytest.mark.parametrize(
+        ("dtype", "device_map", "cuda", "installed"),
+        [
+            ("bfloat16", "auto", True, True),
+            ("float32", "auto", True, False),
+            ("bfloat16", "cpu", True, False),
+            ("bfloat16", "auto", False, False),
+        ],
+        ids=["cuda-bf16", "float32", "cpu-device-map", "no-cuda"],
+    )
+    def test_given_opt_in_when_loading_then_installs_on_cuda_bf16_and_otherwise_warns(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mocker: Any,
+        caplog: pytest.LogCaptureFixture,
+        dtype: str,
+        device_map: str,
+        cuda: bool,
+        installed: bool,
     ) -> None:
         _fake_qwen(monkeypatch, {})
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: cuda)
         adapter = mocker.patch("evaluation.vlm_judge.fused_rmsnorm.FusedDecodeRMSNorm")
 
         backend = Qwen3VLBackend(
-            model_id="synthetic", revision="a" * 40, device_map="cpu", dtype=dtype, fused_decode_rmsnorm=enabled
+            model_id="synthetic", revision="a" * 40, device_map=device_map, dtype=dtype, fused_decode_rmsnorm=True
         )
 
         assert adapter.called is installed
         assert (backend.fused_rmsnorm is not None) is installed
+        assert ("native RMSNorm is used" in caplog.text) is not installed
+
+    def test_given_offloaded_norm_when_decoding_then_cpu_norm_uses_fused_kernel(self, mocker: Any) -> None:
+        model = TinyText()
+        FusedDecodeRMSNorm(model)
+        fused = mocker.spy(torch.nn.functional, "rms_norm")
+
+        model(input_ids=torch.ones(1, 1, dtype=torch.long))
+
+        assert fused.call_count == 2
+        assert all(call.args[0].device.type == "cpu" for call in fused.call_args_list)
 
 
 class TestServiceConfiguration:
     @pytest.mark.parametrize(
-        ("kind", "fused", "dtype", "recorded"),
+        ("kind", "fused", "dtype", "device_map", "cuda", "recorded"),
         [
-            ("qwen3-vl", True, "bfloat16", True),
-            ("qwen3-vl", False, "bfloat16", False),
-            ("qwen3-vl", True, "float32", False),
-            ("openai-compat", True, "bfloat16", False),
+            ("qwen3-vl", True, "bfloat16", "auto", True, True),
+            ("qwen3-vl", False, "bfloat16", "auto", True, False),
+            ("qwen3-vl", True, "float32", "auto", True, False),
+            ("qwen3-vl", True, "bfloat16", "cpu", True, False),
+            ("qwen3-vl", True, "bfloat16", "auto", False, False),
+            ("openai-compat", True, "bfloat16", "auto", True, False),
         ],
     )
     def test_given_fused_option_when_identifying_then_records_only_active_setting(
-        self, kind: str, fused: bool, dtype: str, recorded: bool
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        kind: str,
+        fused: bool,
+        dtype: str,
+        device_map: str,
+        cuda: bool,
+        recorded: bool,
     ) -> None:
-        backend = BackendConfig(kind=kind, fused_decode_rmsnorm=fused, dtype=dtype)
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: cuda)
+        backend = BackendConfig(kind=kind, fused_decode_rmsnorm=fused, dtype=dtype, device_map=device_map)
 
         identity = JudgeService(ServiceConfig(backend=backend)).execution_config
 
         assert ("fused_decode_rmsnorm" in identity) is recorded
         assert "vote_batching" not in identity
+
+    def test_given_defaults_when_configuring_then_vote_batching_on_and_fused_off(self) -> None:
+        backend = BackendConfig()
+
+        assert (backend.vote_batching, backend.fused_decode_rmsnorm) == (True, False)
+        assert "fused_decode_rmsnorm" not in JudgeService(ServiceConfig(backend=backend)).execution_config
 
     def test_given_options_when_building_qwen_backend_then_forwards_them(self, mocker: Any) -> None:
         backend = mocker.patch("evaluation.vlm_judge.service.Qwen3VLBackend")
