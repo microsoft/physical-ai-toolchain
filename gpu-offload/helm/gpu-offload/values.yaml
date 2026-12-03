@@ -47,6 +47,11 @@ mutate:
   tls:
     # Optional: reference an existing Secret that contains `tls.crt`, `tls.key`, and `ca.crt`.
     secretName: ""
+  # Namespace of the offload CA Secret (xavier-offload-ca) that signs workload identities
+  # for `tls: true`; empty: the release namespace. Whoever can read Secrets there can
+  # issue certificates every workload trusts, so prefer a namespace only the controller
+  # and cluster administrators can read (the controller's ClusterRole covers any).
+  offloadCaNamespace: ""
 
 # Pod scheduling and security defaults for the mutate controller. These are
 # conservative, non-privileged defaults suitable for most clusters and can be

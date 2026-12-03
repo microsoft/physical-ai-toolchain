@@ -39,20 +39,21 @@ helm template gpu-offload gpu-offload/helm/gpu-offload \
 
 ## ⚙️ Configuration
 
-| Value                                              | Default         | Description                                                                                                                  |
-|----------------------------------------------------|-----------------|------------------------------------------------------------------------------------------------------------------------------|
-| `image.registry`                                   | `""`            | Neutral registry. Leave empty to use fully-qualified image names in values, or set to your registry (e.g. `ghcr.io/my-org`). |
-| `image.pullPolicy`                                 | `IfNotPresent`  | Pull policy applied to every container.                                                                                      |
-| `imagePullSecrets`                                 | `[]`            | Pull secret references. Prefer workload identity; leave empty when using it.                                                 |
-| `mutate.image.repository`                          | `xavier-mutate` | Mutate controller image name within `image.registry`.                                                                        |
-| `mutate.image.tag`                                 | `""`            | Mutable tag. Leave empty and prefer a digest.                                                                                |
-| `mutate.image.digest`                              | `""`            | `sha256:` digest pin. Wins over `tag` when set.                                                                              |
-| `mutate.webhookPort`                               | `6443`          | TLS port for the webhook Service and endpoint.                                                                               |
-| `mutate.logLevel`                                  | `warning`       | Mutate controller log verbosity.                                                                                             |
-| `mutate.certManager.enabled`                       | `false`         | Use cert-manager to provision TLS and CA injection when `true` (production).                                                 |
-| `mutate.certManager.duration`                      | `4320h`         | Serving certificate validity window (when using cert-manager).                                                               |
-| `mutate.tls.secretName`                            | `""`            | Use an existing `kubernetes.io/tls` Secret in this namespace (preferred).                                                    |
-| `mutateScheduling.nodeSelector.kubernetes.io/arch` | `amd64`         | Default architecture selector for the controller pod. Change this for non-amd64 clusters.                                    |
+| Value                                              | Default         | Description                                                                                                                                                                       |
+|----------------------------------------------------|-----------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `image.registry`                                   | `""`            | Neutral registry. Leave empty to use fully-qualified image names in values, or set to your registry (e.g. `ghcr.io/my-org`).                                                      |
+| `image.pullPolicy`                                 | `IfNotPresent`  | Pull policy applied to every container.                                                                                                                                           |
+| `imagePullSecrets`                                 | `[]`            | Pull secret references. Prefer workload identity; leave empty when using it.                                                                                                      |
+| `mutate.image.repository`                          | `xavier-mutate` | Mutate controller image name within `image.registry`.                                                                                                                             |
+| `mutate.image.tag`                                 | `""`            | Mutable tag. Leave empty and prefer a digest.                                                                                                                                     |
+| `mutate.image.digest`                              | `""`            | `sha256:` digest pin. Wins over `tag` when set.                                                                                                                                   |
+| `mutate.webhookPort`                               | `6443`          | TLS port for the webhook Service and endpoint.                                                                                                                                    |
+| `mutate.logLevel`                                  | `warning`       | Mutate controller log verbosity.                                                                                                                                                  |
+| `mutate.certManager.enabled`                       | `false`         | Use cert-manager to provision TLS and CA injection when `true` (production).                                                                                                      |
+| `mutate.certManager.duration`                      | `4320h`         | Serving certificate validity window (when using cert-manager).                                                                                                                    |
+| `mutate.tls.secretName`                            | `""`            | Use an existing `kubernetes.io/tls` Secret in this namespace (preferred).                                                                                                         |
+| `mutate.offloadCaNamespace`                        | `""`            | Namespace of the CA Secret that signs workload certificates for `tls: true`; empty means the release namespace. Anyone who can read Secrets there can issue trusted certificates. |
+| `mutateScheduling.nodeSelector.kubernetes.io/arch` | `amd64`         | Default architecture selector for the controller pod. Change this for non-amd64 clusters.                                                                                         |
 
 Node-agent staging and privileged hostPath mounts have been removed from this
 chart. Mutated workloads should bundle or provide their client libraries via

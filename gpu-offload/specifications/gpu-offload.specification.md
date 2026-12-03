@@ -1,7 +1,7 @@
 ---
 title: GPU Offload Specification
 description: Opt-in contract and behavior specification
-ms.date: 2026-09-22
+ms.date: 2026-12-03
 ms.topic: specification
 ---
 
@@ -70,6 +70,28 @@ The controller does not:
 - Modify the application container entrypoint or command
 - Add a readiness probe to application containers
 
+**Workload certificates:**
+
+With `tls: true`, the controller issues each workload an EC P-256 certificate
+from its CA (`xavier-offload-ca`, in the controller namespace or
+`XAVIER_TLS_CA_NAMESPACE`, the chart's `mutate.offloadCaNamespace`), valid for
+`XAVIER_TLS_CERT_DAYS` days (default 365), and creates the CA on first use. The
+client and its server Deployments mount the same certificate Secret, which
+holds `ca.crt`, `tls.crt`, and `tls.key`; the CA key never leaves the CA
+Secret. Certificates carry subject and authority key identifiers, which Python
+3.13 and later require, and a URI SAN naming the workload's namespace,
+`spiffe://xavier.offload/ns/<namespace>/workload/<name>`. One CA signs for the
+whole cluster, so the runtime accepts a peer only from its own namespace (see
+`tls` in remote-spec-schema.md). Reconciliation issues a workload a new
+certificate once less than a third of its lifetime, at most 30 days, is left,
+when the CA certificate changes, or when an older certificate lacks the
+identifiers or the namespace. The Secret is updated in place; a workload
+loads its certificate when it starts, so a restart within that window picks up
+the new one. A CA created without a subject key identifier is signed again with
+the same key, so certificates it issued stay valid. Anyone who can read the CA
+Secret can issue certificates every workload in the cluster trusts: keep it in
+a namespace only the controller and cluster administrators can read.
+
 **Container filtering:**
 
 If `xavierconfig` includes `remoteableconts` list, only those named containers
@@ -118,6 +140,7 @@ The `remote.yaml` ConfigMap in `data.remote.yaml` may include these fields:
 | `env`                | list of name/value    | Implemented | Environment merged into server container                  |
 | `remoteableenv`      | list of strings       | Implemented | Client env var names allowed onto the server              |
 | `encryption`         | boolean               | Implemented | AES-GCM with a controller-managed key; defaults to `true` |
+| `tls`                | boolean               | Implemented | Mutual TLS with a controller-issued certificate           |
 | `networkPolicy`      | boolean               | Implemented | Same-namespace RPC ingress; defaults to `true`            |
 | `noserverdeployment` | boolean               | Implemented | Skips server Deployment creation                          |
 | `serverstages`       | list of stage objects | Implemented | Shared and per-client server stages                       |

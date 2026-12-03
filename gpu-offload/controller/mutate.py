@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import base64
 import copy
+import datetime as dt
 import hashlib
 import json
 import logging
@@ -18,6 +19,11 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import yaml
+from cryptography import x509
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from kubernetes import client, config, watch
 
 logger = logging.getLogger(__name__)
@@ -39,6 +45,31 @@ REMOTER_KEY_MOUNT_PATH = "/var/run/xavier-remoter"
 REMOTER_KEY_PATH = f"{REMOTER_KEY_MOUNT_PATH}/key"
 REMOTER_KEY_DATA_NAME = "key"
 XAVIER_ENCRYPTION_SECRET_LABEL = "xavier-encryption-secret"
+# mutual TLS: one CA per controller, one certificate Secret per workload signed by it
+REMOTER_TLS_VOLUME_NAME = "xavier-remoter-tls"
+REMOTER_TLS_MOUNT_PATH = "/var/run/xavier-remoter-tls"
+REMOTER_TLS_CA_DATA_NAME = "ca.crt"
+REMOTER_TLS_CERT_DATA_NAME = "tls.crt"
+REMOTER_TLS_KEY_DATA_NAME = "tls.key"
+REMOTER_TLS_ENV = {
+    "REMOTER_TLS_CA": f"{REMOTER_TLS_MOUNT_PATH}/{REMOTER_TLS_CA_DATA_NAME}",
+    "REMOTER_TLS_CERT": f"{REMOTER_TLS_MOUNT_PATH}/{REMOTER_TLS_CERT_DATA_NAME}",
+    "REMOTER_TLS_KEY": f"{REMOTER_TLS_MOUNT_PATH}/{REMOTER_TLS_KEY_DATA_NAME}",
+}
+XAVIER_TLS_SECRET_LABEL = "xavier-tls-secret"
+XAVIER_TLS_CA_SECRET_LABEL = "xavier-tls-ca"
+TLS_CA_SECRET_NAME_ENV = "XAVIER_TLS_CA_SECRET"
+DEFAULT_TLS_CA_SECRET_NAME = "xavier-offload-ca"
+TLS_CA_NAMESPACE_ENV = "XAVIER_TLS_CA_NAMESPACE"
+# a URI SAN naming the workload's namespace; the runtime accepts peers from its own
+# namespace only (remoter.tlsconfig.PeerPolicy), though one CA signs for the cluster
+WORKLOAD_IDENTITY_URI_PREFIX = "spiffe://xavier.offload/ns/"
+CONTROLLER_NAMESPACE_ENV = "CONTROLLER_NAMESPACE"
+SERVICE_ACCOUNT_NAMESPACE_FILE = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
+TLS_CERT_DAYS_ENV = "XAVIER_TLS_CERT_DAYS"
+DEFAULT_TLS_CERT_DAYS = 365
+TLS_CA_DAYS = 3650
+TLS_RENEW_BEFORE_MAX_DAYS = 30
 DEFAULT_TLS_CERT_PATH = "/tls/tls.crt"
 DEFAULT_TLS_KEY_PATH = "/tls/tls.key"
 DEFAULT_PORT = 8443
@@ -171,6 +202,8 @@ def _validate_stage(stage: Any, *, index: int) -> dict[str, Any]:
     normalized["name"] = str(stage.get("name", ""))
     if "encryption" in normalized:
         raise XavierConfigError("encryption is a top-level setting and cannot be configured per server stage")
+    if "tls" in normalized:
+        raise XavierConfigError("tls is a top-level setting and cannot be configured per server stage")
     if "networkPolicy" in normalized:
         raise XavierConfigError("networkPolicy is a top-level setting and cannot be configured per server stage")
     if "perclient" in normalized:
@@ -266,10 +299,15 @@ def validate_xavier_config(
             normalized["noserverdeployment"],
             field=f"{source}.noserverdeployment",
         )
+    if "tls" in normalized:
+        normalized["tls"] = _normalize_bool(normalized["tls"], field=f"{source}.tls")
+    elif materialize_default_stage:
+        normalized["tls"] = False
     if "encryption" in normalized:
         normalized["encryption"] = _normalize_bool(normalized["encryption"], field=f"{source}.encryption")
     elif materialize_default_stage:
-        normalized["encryption"] = True
+        # TLS already authenticates and encrypts the stream; the message layer is redundant on top of it
+        normalized["encryption"] = not normalized["tls"]
     if "networkPolicy" in normalized:
         normalized["networkPolicy"] = _normalize_bool(
             normalized["networkPolicy"],
@@ -442,6 +480,67 @@ def add_encryption_secret_mount(container: dict[str, Any]) -> bool:
     return True
 
 
+def add_tls_secret_volume(spec: dict[str, Any], secret_name: str) -> bool:
+    desired = {
+        "name": REMOTER_TLS_VOLUME_NAME,
+        "secret": {
+            "secretName": secret_name,
+            "items": [
+                {"key": name, "path": name}
+                for name in (REMOTER_TLS_CA_DATA_NAME, REMOTER_TLS_CERT_DATA_NAME, REMOTER_TLS_KEY_DATA_NAME)
+            ],
+        },
+    }
+    volumes = spec.setdefault("volumes", [])
+    for volume in volumes:
+        if volume.get("name") == REMOTER_TLS_VOLUME_NAME:
+            if volume == desired:
+                return False
+            raise XavierConfigError(f"Volume {REMOTER_TLS_VOLUME_NAME!r} is managed by the GPU offload controller")
+    volumes.append(desired)
+    return True
+
+
+def add_tls_secret_mount(container: dict[str, Any]) -> bool:
+    desired = {"name": REMOTER_TLS_VOLUME_NAME, "mountPath": REMOTER_TLS_MOUNT_PATH, "readOnly": True}
+    mounts = container.setdefault("volumeMounts", [])
+    for mount in mounts:
+        if mount.get("name") == REMOTER_TLS_VOLUME_NAME:
+            if mount == desired:
+                return False
+            raise XavierConfigError(
+                f"Volume mount {REMOTER_TLS_VOLUME_NAME!r} is managed by the GPU offload controller"
+            )
+    mounts.append(desired)
+    return True
+
+
+def add_tls_env(container: dict[str, Any]) -> bool:
+    changed = False
+    for name, value in REMOTER_TLS_ENV.items():
+        changed |= ensure_env_var(container, name, value)
+    return changed
+
+
+def has_tls_secret_mount(spec: dict[str, Any], container: dict[str, Any], secret_name: str) -> bool:
+    volume = next(
+        (item for item in spec.get("volumes", []) or [] if item.get("name") == REMOTER_TLS_VOLUME_NAME),
+        None,
+    )
+    mount = next(
+        (item for item in container.get("volumeMounts", []) or [] if item.get("name") == REMOTER_TLS_VOLUME_NAME),
+        None,
+    )
+    secret = volume.get("secret", {}) if isinstance(volume, dict) else {}
+    return (
+        secret.get("secretName") == secret_name
+        and isinstance(mount, dict)
+        and mount.get("mountPath") == REMOTER_TLS_MOUNT_PATH
+        and mount.get("readOnly") is True
+        and all(get_env_var(container, name) == value for name, value in REMOTER_TLS_ENV.items())
+    )
+
+
 def has_encryption_secret_mount(
     spec: dict[str, Any],
     container: dict[str, Any],
@@ -538,6 +637,7 @@ def _add_client_env(
     *,
     perclient_label: str | None,
     encryption_enabled: bool,
+    tls_enabled: bool = False,
 ) -> bool:
     changed = False
     changed |= set_env_var_if_not_exists(container, "REMOTER_CONFIG", REMOTE_CONFIG_PATH)
@@ -549,6 +649,8 @@ def _add_client_env(
         changed |= set_env_var_if_not_exists(container, "PERCLIENTSERVERLABEL", perclient_label)
     if encryption_enabled:
         changed |= ensure_env_var(container, "REMOTER_KEY_FILE", REMOTER_KEY_PATH)
+    if tls_enabled:
+        changed |= add_tls_env(container)
     return changed
 
 
@@ -580,7 +682,8 @@ def DoMutate(
         return False
 
     effective_config = resolved_config if resolved_config is not None else xaviercfg
-    encryption_enabled = effective_config.get("encryption", True) is True
+    tls_enabled = effective_config.get("tls", False) is True
+    encryption_enabled = effective_config.get("encryption", not tls_enabled) is True
     changed = False
     template_metadata = get_template_metadata(obj)
     if template_metadata is not None:
@@ -599,6 +702,8 @@ def DoMutate(
     changed |= add_configmap_volume(spec, xaviercfg["remoteablecm"])
     if encryption_enabled:
         changed |= add_encryption_secret_volume(spec, encryption_secret_name(obj))
+    if tls_enabled:
+        changed |= add_tls_secret_volume(spec, tls_secret_name(obj))
 
     remoteable_containers = set(xaviercfg.get("remoteableconts", []) or [])
     workload_name = metadata.get("name", "unknown")
@@ -610,11 +715,14 @@ def DoMutate(
         changed |= add_volume_mounts_to_container(container)
         if encryption_enabled:
             changed |= add_encryption_secret_mount(container)
+        if tls_enabled:
+            changed |= add_tls_secret_mount(container)
         changed |= _add_client_env(
             container,
             server_label,
             perclient_label=perclient_label,
             encryption_enabled=encryption_enabled,
+            tls_enabled=tls_enabled,
         )
     return changed
 
@@ -661,6 +769,14 @@ def encryption_secret_name(obj: dict[str, Any]) -> str:
     owner_name = labels.get(XAVIER_PARENT_NAME_LABEL) or metadata["name"]
     owner_kind = labels.get(XAVIER_PARENT_KIND_LABEL) or obj.get("kind", "workload")
     return _bounded_kubernetes_name(f"{owner_name}-{str(owner_kind).lower()}-remoter-key")
+
+
+def tls_secret_name(obj: dict[str, Any]) -> str:
+    metadata = obj.get("metadata", {}) or {}
+    labels = (metadata.get("labels") or {}) if isinstance(metadata.get("labels"), dict) else {}
+    owner_name = labels.get(XAVIER_PARENT_NAME_LABEL) or metadata["name"]
+    owner_kind = labels.get(XAVIER_PARENT_KIND_LABEL) or obj.get("kind", "workload")
+    return _bounded_kubernetes_name(f"{owner_name}-{str(owner_kind).lower()}-remoter-tls")
 
 
 def _api_version_for_owner(owner_obj: dict[str, Any]) -> str:
@@ -841,7 +957,7 @@ def create_server_deployment_spec(
     copy_allowed_volumes_and_mounts(deployment["spec"]["template"]["spec"], spec, xavier_container)
 
     container = deployment["spec"]["template"]["spec"]["containers"][0]
-    encryption_enabled = xavierconfig.get("encryption", True) is True
+    encryption_enabled = xavierconfig.get("encryption", xavierconfig.get("tls", False) is not True) is True
     secret_name = encryption_secret_name(obj)
     client_encryption_enabled = has_encryption_secret_mount(spec, xavier_container, secret_name)
     if encryption_enabled != client_encryption_enabled:
@@ -852,6 +968,16 @@ def create_server_deployment_spec(
     if encryption_enabled:
         add_encryption_secret_volume(deployment["spec"]["template"]["spec"], secret_name)
         add_encryption_secret_mount(container)
+    tls_enabled = xavierconfig.get("tls", False) is True
+    tls_name = tls_secret_name(obj)
+    if tls_enabled != has_tls_secret_mount(spec, xavier_container, tls_name):
+        raise XavierConfigError(
+            "the tls setting does not match the admitted client workload; recreate the workload after changing tls"
+        )
+    if tls_enabled:
+        # the server presents the same workload identity its client holds; both chain to the controller CA
+        add_tls_secret_volume(deployment["spec"]["template"]["spec"], tls_name)
+        add_tls_secret_mount(container)
     if "imagePullPolicy" in xavier_container:
         container["imagePullPolicy"] = xavier_container["imagePullPolicy"]
     # the client's env is not trusted by default -- forwarding everything (including
@@ -872,6 +998,8 @@ def create_server_deployment_spec(
     )
     if encryption_enabled:
         env_dict["REMOTER_KEY_FILE"] = REMOTER_KEY_PATH
+    if tls_enabled:
+        env_dict.update(REMOTER_TLS_ENV)
     if env_dict.get("PERCLIENTSERVERLABEL") == "unknown":
         # recompute rather than strip "-{stage}" off deployment_name: once
         # _deployment_name truncates+hashes for length, that suffix isn't there
@@ -1150,6 +1278,372 @@ def _create_encryption_secret_spec(secret_name: str, namespace: str, owner_obj: 
     return secret
 
 
+def controller_namespace() -> str:
+    """Namespace the controller runs in: where the offload CA Secret lives."""
+    configured = os.environ.get(CONTROLLER_NAMESPACE_ENV)
+    if configured:
+        return configured
+    try:
+        with open(SERVICE_ACCOUNT_NAMESPACE_FILE, encoding="utf-8") as file:
+            found = file.read().strip()
+            if found:
+                return found
+    except OSError:
+        pass
+    return "default"
+
+
+def _pem(cert: x509.Certificate) -> bytes:
+    return cert.public_bytes(serialization.Encoding.PEM)
+
+
+def _key_pem(key: ec.EllipticCurvePrivateKey) -> bytes:
+    return key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    )
+
+
+def _cert_builder(subject: x509.Name, issuer: x509.Name, public_key: Any, days: int) -> x509.CertificateBuilder:
+    now = dt.datetime.now(dt.UTC)
+    return (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(issuer)
+        .public_key(public_key)
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - dt.timedelta(minutes=5))
+        .not_valid_after(now + dt.timedelta(days=days))
+    )
+
+
+def generate_ca(common_name: str = "xavier-offload-ca") -> tuple[bytes, bytes]:
+    """New EC P-256 certificate authority; returns (cert PEM, key PEM)."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
+    cert = (
+        _cert_builder(name, name, key.public_key(), TLS_CA_DAYS)
+        .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+        # Python 3.13+ verifies strictly (VERIFY_X509_STRICT): a CA needs its key identifier
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
+        .add_extension(
+            x509.KeyUsage(
+                digital_signature=True,
+                key_cert_sign=True,
+                crl_sign=True,
+                content_commitment=False,
+                key_encipherment=False,
+                data_encipherment=False,
+                key_agreement=False,
+                encipher_only=False,
+                decipher_only=False,
+            ),
+            critical=True,
+        )
+        .sign(key, hashes.SHA256())
+    )
+    return _pem(cert), _key_pem(key)
+
+
+def workload_certificate_days() -> int:
+    raw = os.environ.get(TLS_CERT_DAYS_ENV, str(DEFAULT_TLS_CERT_DAYS))
+    try:
+        days = int(raw)
+    except ValueError:
+        days = 0
+    if days < 2:
+        raise XavierConfigError(f"{TLS_CERT_DAYS_ENV} must be a whole number of days, at least 2; got {raw!r}")
+    return days
+
+
+def workload_identity_uri(namespace: str, name: str) -> str:
+    return f"{WORKLOAD_IDENTITY_URI_PREFIX}{namespace}/workload/{name}"
+
+
+def _certificate_uris(cert: x509.Certificate) -> list[str]:
+    try:
+        names = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    except x509.ExtensionNotFound:
+        return []
+    return list(names.get_values_for_type(x509.UniformResourceIdentifier))
+
+
+def certificate_needs_reissue(
+    cert_pem: bytes, ca_cert_pem: bytes, bundled_ca_pem: bytes, namespace: str | None = None
+) -> str | None:
+    """Why a workload certificate should be issued again, or None while it is good.
+
+    It is renewed once less than a third of its lifetime (at most 30 days) is left, so
+    a workload restarted in that window picks up a fresh one; when it comes from
+    another CA or carries an older copy of the CA; when it lacks the key identifiers
+    strict verifiers (Python 3.13+) require; and when it does not name ``namespace``,
+    which the runtime checks peers against.
+    """
+    cert = x509.load_pem_x509_certificate(cert_pem)
+    ca_cert = x509.load_pem_x509_certificate(ca_cert_pem)
+    if bundled_ca_pem.strip() != ca_cert_pem.strip():
+        return "the CA certificate changed"
+    try:
+        cert.verify_directly_issued_by(ca_cert)
+    except (ValueError, TypeError, InvalidSignature):
+        return "it was not issued by the current CA"
+    try:
+        cert.extensions.get_extension_for_class(x509.AuthorityKeyIdentifier)
+    except x509.ExtensionNotFound:
+        return "it has no authority key identifier"
+    if namespace is not None and not any(
+        uri.startswith(f"{WORKLOAD_IDENTITY_URI_PREFIX}{namespace}/") for uri in _certificate_uris(cert)
+    ):
+        return f"it does not name namespace {namespace}"
+    lifetime = cert.not_valid_after_utc - cert.not_valid_before_utc
+    renew_before = min(lifetime / 3, dt.timedelta(days=TLS_RENEW_BEFORE_MAX_DAYS))
+    if cert.not_valid_after_utc - dt.datetime.now(dt.UTC) < renew_before:
+        return f"it expires {cert.not_valid_after_utc:%Y-%m-%d}"
+    return None
+
+
+def issue_workload_certificate(
+    ca_cert_pem: bytes, ca_key_pem: bytes, common_name: str, namespace: str
+) -> tuple[bytes, bytes]:
+    """Certificate for one workload, valid as server and as client; returns (cert PEM, key PEM).
+
+    Its URI SAN names the namespace: peers in other namespaces refuse it, as it refuses them.
+    """
+    ca_cert = x509.load_pem_x509_certificate(ca_cert_pem)
+    ca_key = serialization.load_pem_private_key(ca_key_pem, password=None)
+    key = ec.generate_private_key(ec.SECP256R1())
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
+    cert = (
+        _cert_builder(subject, ca_cert.subject, key.public_key(), workload_certificate_days())
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        # Python 3.13+ verifies strictly (VERIFY_X509_STRICT) and wants both key identifiers
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
+        .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_cert.public_key()), critical=False)
+        .add_extension(
+            x509.KeyUsage(
+                digital_signature=True,
+                key_agreement=True,
+                key_cert_sign=False,
+                crl_sign=False,
+                content_commitment=False,
+                key_encipherment=False,
+                data_encipherment=False,
+                encipher_only=False,
+                decipher_only=False,
+            ),
+            critical=True,
+        )
+        .add_extension(
+            x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH, ExtendedKeyUsageOID.CLIENT_AUTH]), critical=False
+        )
+        .add_extension(
+            x509.SubjectAlternativeName(
+                [
+                    x509.DNSName(common_name),
+                    x509.UniformResourceIdentifier(workload_identity_uri(namespace, common_name)),
+                ]
+            ),
+            critical=False,
+        )
+        .sign(ca_key, hashes.SHA256())
+    )
+    return _pem(cert), _key_pem(key)
+
+
+def _secret_data(secret_obj: Any) -> dict[str, bytes]:
+    secret = kubernetes_object_to_dict(secret_obj)
+    decoded: dict[str, bytes] = {}
+    for name, value in (secret.get("data") or {}).items():
+        if not isinstance(value, str):
+            raise XavierConfigError(f"Secret data {name!r} is not a string")
+        try:
+            decoded[name] = base64.b64decode(value, validate=True)
+        except ValueError as exc:
+            raise XavierConfigError(f"Secret data {name!r} is not valid base64") from exc
+    return decoded
+
+
+def tls_ca_namespace() -> str:
+    """Where the offload CA Secret lives: ``XAVIER_TLS_CA_NAMESPACE``, else the controller's namespace.
+
+    Whoever can read Secrets there can issue certificates every workload trusts, so a
+    namespace only the controller and cluster administrators can read is best.
+    """
+    return os.environ.get(TLS_CA_NAMESPACE_ENV, "").strip() or controller_namespace()
+
+
+def ensure_offload_ca(core_api: client.CoreV1Api) -> tuple[bytes, bytes]:
+    """Return (cert PEM, key PEM) of the controller's CA, creating the Secret on first use.
+
+    The CA key stays in its Secret (``tls_ca_namespace``); workloads receive only
+    ``ca.crt`` next to their own certificate.
+    """
+    namespace = tls_ca_namespace()
+    name = os.environ.get(TLS_CA_SECRET_NAME_ENV, DEFAULT_TLS_CA_SECRET_NAME)
+    try:
+        existing = core_api.read_namespaced_secret(name=name, namespace=namespace)
+    except client.exceptions.ApiException as exc:
+        if exc.status != 404:
+            raise
+        cert_pem, key_pem = generate_ca()
+        try:
+            core_api.create_namespaced_secret(
+                namespace=namespace,
+                body={
+                    "apiVersion": "v1",
+                    "kind": "Secret",
+                    "metadata": {
+                        "name": name,
+                        "namespace": namespace,
+                        "labels": {XAVIER_TLS_CA_SECRET_LABEL: "true"},
+                    },
+                    "type": "Opaque",
+                    "data": {
+                        REMOTER_TLS_CA_DATA_NAME: base64.b64encode(cert_pem).decode("ascii"),
+                        REMOTER_TLS_KEY_DATA_NAME: base64.b64encode(key_pem).decode("ascii"),
+                    },
+                },
+            )
+        except client.exceptions.ApiException as create_exc:
+            if create_exc.status != 409:
+                raise
+            # another controller replica created it first: use theirs
+            existing = core_api.read_namespaced_secret(name=name, namespace=namespace)
+        else:
+            logger.info("Created offload CA Secret %s/%s", namespace, name)
+            return cert_pem, key_pem
+    data = _secret_data(existing)
+    cert_pem, key_pem = data.get(REMOTER_TLS_CA_DATA_NAME), data.get(REMOTER_TLS_KEY_DATA_NAME)
+    if not cert_pem or not key_pem:
+        raise XavierConfigError(
+            f"CA Secret {namespace}/{name} must contain {REMOTER_TLS_CA_DATA_NAME} and {REMOTER_TLS_KEY_DATA_NAME}"
+        )
+    upgraded = upgrade_ca_certificate(cert_pem, key_pem)
+    if upgraded is not None:
+        # same key and subject, so certificates it issued still verify; workloads get the
+        # new copy as their certificates are renewed (certificate_needs_reissue)
+        core_api.patch_namespaced_secret(
+            name=name,
+            namespace=namespace,
+            body={"data": {REMOTER_TLS_CA_DATA_NAME: base64.b64encode(upgraded).decode("ascii")}},
+        )
+        logger.info("Added a subject key identifier to the offload CA certificate in %s/%s", namespace, name)
+        cert_pem = upgraded
+    return cert_pem, key_pem
+
+
+def upgrade_ca_certificate(cert_pem: bytes, key_pem: bytes) -> bytes | None:
+    """The CA certificate signed again with a subject key identifier, if it lacks one; else None.
+
+    Earlier controllers made CAs without it, and strict verifiers (Python 3.13+) reject them.
+    """
+    cert = x509.load_pem_x509_certificate(cert_pem)
+    try:
+        cert.extensions.get_extension_for_class(x509.SubjectKeyIdentifier)
+        return None
+    except x509.ExtensionNotFound:
+        pass
+    key = serialization.load_pem_private_key(key_pem, password=None)
+    builder = (
+        x509.CertificateBuilder()
+        .subject_name(cert.subject)
+        .issuer_name(cert.issuer)
+        .public_key(cert.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(cert.not_valid_before_utc)
+        .not_valid_after(cert.not_valid_after_utc)
+    )
+    for extension in cert.extensions:
+        builder = builder.add_extension(extension.value, extension.critical)
+    builder = builder.add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
+    return _pem(builder.sign(key, hashes.SHA256()))
+
+
+def _create_tls_secret_spec(
+    secret_name: str, namespace: str, owner_obj: dict[str, Any], ca_cert_pem: bytes, cert_pem: bytes, key_pem: bytes
+) -> dict[str, Any]:
+    secret = {
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {
+            "name": secret_name,
+            "namespace": namespace,
+            "labels": {XAVIER_TLS_SECRET_LABEL: "true"},
+        },
+        "type": "kubernetes.io/tls",
+        "data": {
+            REMOTER_TLS_CA_DATA_NAME: base64.b64encode(ca_cert_pem).decode("ascii"),
+            REMOTER_TLS_CERT_DATA_NAME: base64.b64encode(cert_pem).decode("ascii"),
+            REMOTER_TLS_KEY_DATA_NAME: base64.b64encode(key_pem).decode("ascii"),
+        },
+    }
+    add_owner_reference(secret, owner_obj)
+    return secret
+
+
+def _validate_managed_tls_secret(secret_obj: Any, secret_name: str, owner_obj: dict[str, Any]) -> None:
+    secret = kubernetes_object_to_dict(secret_obj)
+    _validate_managed_encryption_secret_owner(secret, secret_name, owner_obj, label=XAVIER_TLS_SECRET_LABEL)
+    data = _secret_data(secret)
+    for name in (REMOTER_TLS_CA_DATA_NAME, REMOTER_TLS_CERT_DATA_NAME, REMOTER_TLS_KEY_DATA_NAME):
+        if not data.get(name):
+            raise XavierConfigError(f"Managed Secret {secret_name!r} does not contain {name}")
+    try:
+        x509.load_pem_x509_certificate(data[REMOTER_TLS_CERT_DATA_NAME])
+    except ValueError as exc:
+        raise XavierConfigError(f"Managed Secret {secret_name!r} contains an invalid certificate") from exc
+
+
+def reconcile_tls_secret(
+    core_api: client.CoreV1Api,
+    *,
+    namespace: str,
+    secret_name: str,
+    owner_obj: dict[str, Any],
+    enabled: bool,
+) -> str:
+    try:
+        existing = core_api.read_namespaced_secret(name=secret_name, namespace=namespace)
+    except client.exceptions.ApiException as exc:
+        if exc.status != 404:
+            raise
+        if not enabled:
+            return "absent"
+        ca_cert_pem, ca_key_pem = ensure_offload_ca(core_api)
+        cert_pem, key_pem = issue_workload_certificate(
+            ca_cert_pem, ca_key_pem, owner_obj["metadata"]["name"], namespace
+        )
+        core_api.create_namespaced_secret(
+            namespace=namespace,
+            body=_create_tls_secret_spec(secret_name, namespace, owner_obj, ca_cert_pem, cert_pem, key_pem),
+        )
+        return "created"
+
+    if enabled:
+        _validate_managed_tls_secret(existing, secret_name, owner_obj)
+        data = _secret_data(existing)
+        ca_cert_pem, ca_key_pem = ensure_offload_ca(core_api)
+        reason = certificate_needs_reissue(
+            data[REMOTER_TLS_CERT_DATA_NAME], ca_cert_pem, data[REMOTER_TLS_CA_DATA_NAME], namespace
+        )
+        if reason is None:
+            return "unchanged"
+        cert_pem, key_pem = issue_workload_certificate(
+            ca_cert_pem, ca_key_pem, owner_obj["metadata"]["name"], namespace
+        )
+        renewed = _create_tls_secret_spec(secret_name, namespace, owner_obj, ca_cert_pem, cert_pem, key_pem)
+        core_api.patch_namespaced_secret(name=secret_name, namespace=namespace, body={"data": renewed["data"]})
+        # mounted Secrets update in place; the runtime reads its certificate when it starts
+        logger.info("Renewed the TLS identity in %s/%s: %s", namespace, secret_name, reason)
+        return "renewed"
+    secret = kubernetes_object_to_dict(existing)
+    labels = (secret.get("metadata", {}) or {}).get("labels", {}) or {}
+    if labels.get(XAVIER_TLS_SECRET_LABEL) != "true":
+        return "absent"
+    _validate_managed_encryption_secret_owner(secret, secret_name, owner_obj, label=XAVIER_TLS_SECRET_LABEL)
+    core_api.delete_namespaced_secret(name=secret_name, namespace=namespace)
+    return "deleted"
+
+
 def _expected_owner_reference(owner_obj: dict[str, Any]) -> dict[str, str]:
     metadata = owner_obj.get("metadata", {}) or {}
     owner_reference = {
@@ -1167,10 +1661,12 @@ def _validate_managed_encryption_secret_owner(
     secret: dict[str, Any],
     secret_name: str,
     owner_obj: dict[str, Any],
+    *,
+    label: str = XAVIER_ENCRYPTION_SECRET_LABEL,
 ) -> None:
     metadata = secret.get("metadata", {}) or {}
     labels = metadata.get("labels", {}) or {}
-    if labels.get(XAVIER_ENCRYPTION_SECRET_LABEL) != "true":
+    if labels.get(label) != "true":
         raise XavierConfigError(
             f"Secret {secret_name!r} already exists and is not managed by the GPU offload controller"
         )
@@ -1295,8 +1791,19 @@ def reconcile_object(
     if is_opted_root:
         namespace = metadata.get("namespace", "default")
         xavierconfig = merge_configmap_config(core_api, xaviercfg, namespace)
-        encryption_enabled = xavierconfig.get("encryption", True) is True
+        tls_enabled = xavierconfig.get("tls", False) is True
+        encryption_enabled = xavierconfig.get("encryption", not tls_enabled) is True
         xavier_container = get_xavier_container(spec)
+        tls_name = tls_secret_name(obj)
+        if tls_enabled != (xavier_container is not None and has_tls_secret_mount(spec, xavier_container, tls_name)):
+            raise XavierConfigError(
+                "the tls setting does not match the admitted client workload; recreate the workload after changing tls"
+            )
+        tls_outcome = reconcile_tls_secret(
+            core_api, namespace=namespace, secret_name=tls_name, owner_obj=obj, enabled=tls_enabled
+        )
+        if tls_outcome != "absent":
+            outcomes[tls_name] = tls_outcome
         secret_name = encryption_secret_name(obj)
         client_encryption_enabled = xavier_container is not None and has_encryption_secret_mount(
             spec, xavier_container, secret_name
