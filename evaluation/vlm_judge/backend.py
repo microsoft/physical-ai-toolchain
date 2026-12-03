@@ -217,9 +217,7 @@ class Qwen3VLBackend(JudgeBackend):
         config: GenerationConfig,
         n: int,
     ) -> list[str]:
-        if n < 1:
-            raise ValueError("Sample count must be at least 1")
-        if not self._vote_batching or n == 1:
+        if not self._vote_batching or n <= 1:
             return super().generate_samples(
                 system_prompt=system_prompt, user_prompt=user_prompt, images=images, config=config, n=n
             )
@@ -228,14 +226,10 @@ class Qwen3VLBackend(JudgeBackend):
         with self._model_lock, torch.inference_mode():
             output_ids = _batched_sample_generate(self._model, inputs, self._generation_kwargs(config), n)
         prompt_len = inputs["input_ids"].shape[1]
-        decoded = self._processor.batch_decode(output_ids[:, prompt_len:], skip_special_tokens=True)
-        if len(decoded) != n:
-            raise RuntimeError("Batched sample decoding returned an unexpected row count")
-        return list(decoded)
+        return list(self._processor.batch_decode(output_ids[:, prompt_len:], skip_special_tokens=True))
 
 
 _PREFILL_TOKEN_KEYS = ("input_ids", "attention_mask", "mm_token_type_ids")
-_PREFILL_VISION_KEYS = ("pixel_values", "image_grid_thw")
 _VISION_KEYS = ("pixel_values", "image_grid_thw", "pixel_values_videos", "video_grid_thw", "mm_token_type_ids")
 
 
@@ -261,7 +255,7 @@ def _batched_sample_generate(model: Any, inputs: dict[str, Any], gen_kwargs: dic
     if length < 2:
         raise ValueError("Batched sampling requires at least two prompt tokens")
     prefill = {name: inputs[name][:, :-1] for name in _PREFILL_TOKEN_KEYS if isinstance(inputs.get(name), torch.Tensor)}
-    prefill.update({name: inputs[name] for name in _PREFILL_VISION_KEYS if name in inputs})
+    prefill.update({name: inputs[name] for name in _VISION_KEYS if name in inputs and name not in prefill})
     output = model(**prefill, use_cache=True, logits_to_keep=1, return_dict=True)
     cache = output.past_key_values
     if not isinstance(cache, DynamicCache) or cache.get_seq_length() != length - 1:

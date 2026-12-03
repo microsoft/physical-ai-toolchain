@@ -518,8 +518,8 @@ and limits.
   [Cache](#-cache)). After enabling it, existing cached judgments recompute once, at
   roughly the per-episode latency above, and durable viewer jobs saved before the
   change fail on resume with "Saved judge runtime configuration is unavailable".
-  Let queued jobs finish or resubmit them, or disable the switch to keep the previous
-  identity.
+  Let queued jobs finish or resubmit them, or disable the switch to keep the cache
+  identity used without this option.
 
 ### Native model migration and offline use
 

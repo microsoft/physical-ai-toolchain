@@ -237,30 +237,32 @@ class TinyText(torch.nn.Module):
 
 
 class TestFusedDecodeRMSNorm:
-    def test_given_single_token_forward_when_normalizing_then_only_decode_uses_fused_kernel(self) -> None:
+    def test_given_single_token_forward_when_normalizing_then_only_decode_uses_fused_kernel(self, mocker: Any) -> None:
         model = TinyText()
-        adapter = FusedDecodeRMSNorm(model, require_cuda=False)
+        FusedDecodeRMSNorm(model, require_cuda=False)
+        fused = mocker.spy(torch.nn.functional, "rms_norm")
 
         model(input_ids=torch.ones(1, 5, dtype=torch.long))
-        assert adapter.counts["fused"] == 0
+        assert fused.call_count == 0
         model(input_ids=torch.ones(3, 1, dtype=torch.long))
-        assert adapter.counts["fused"] == 2
-        assert adapter.counts["single_token_forwards"] == 1 and adapter.counts["other_forwards"] == 1
+        assert fused.call_count == 2
 
-    def test_given_bf16_inputs_when_fused_then_matches_native_within_tolerance(self) -> None:
+    def test_given_bf16_inputs_when_fused_then_matches_native_within_tolerance(self, mocker: Any) -> None:
         model = TinyText()
         hidden = torch.randn(4, 1, 8, dtype=torch.bfloat16)
         native = model.norms[0](hidden).float()
         adapter = FusedDecodeRMSNorm(model, require_cuda=False)
+        fused_kernel = mocker.spy(torch.nn.functional, "rms_norm")
         adapter._state.single_token = True
         fused = model.norms[0](hidden).float()
 
-        assert adapter.counts["fused"] == 1
+        assert fused_kernel.call_count == 1
         assert torch.linalg.vector_norm(fused - native) / torch.linalg.vector_norm(native) <= 0.005
 
-    def test_given_concurrent_prefill_when_other_thread_decodes_then_prefill_stays_native(self) -> None:
+    def test_given_concurrent_prefill_when_other_thread_decodes_then_prefill_stays_native(self, mocker: Any) -> None:
         model = TinyText()
-        adapter = FusedDecodeRMSNorm(model, require_cuda=False)
+        FusedDecodeRMSNorm(model, require_cuda=False)
+        fused = mocker.spy(torch.nn.functional, "rms_norm")
         prefill = threading.Thread(target=model, kwargs={"input_ids": torch.ones(1, 5, dtype=torch.long), "hold": True})
         prefill.start()
         assert model.entered.wait(5)
@@ -268,7 +270,7 @@ class TestFusedDecodeRMSNorm:
         model.release.set()
         prefill.join()
 
-        assert adapter.counts["fused"] == 2
+        assert fused.call_count == 2
 
     def test_given_cpu_weights_when_cuda_required_then_names_disable_switches(self) -> None:
         with pytest.raises(RuntimeError, match="VLM_JUDGE_FUSED_DECODE_RMSNORM=false"):
@@ -278,14 +280,15 @@ class TestFusedDecodeRMSNorm:
         with pytest.raises(RuntimeError, match="no Qwen3-VL text RMSNorm"):
             FusedDecodeRMSNorm(torch.nn.Linear(2, 2), require_cuda=False)
 
-    def test_given_installed_adapter_when_removed_then_native_forward_returns(self) -> None:
+    def test_given_installed_adapter_when_removed_then_native_forward_returns(self, mocker: Any) -> None:
         model = TinyText()
         adapter = FusedDecodeRMSNorm(model, require_cuda=False)
         adapter.remove()
+        fused = mocker.spy(torch.nn.functional, "rms_norm")
 
         model(input_ids=torch.ones(1, 1, dtype=torch.long))
         assert "forward" not in model.norms[0].__dict__
-        assert adapter.counts["fused"] == 0
+        assert fused.call_count == 0
 
     @pytest.mark.parametrize(("enabled", "dtype", "installed"), [(True, "bfloat16", True), (True, "float32", False)])
     def test_given_backend_option_when_loading_then_installs_only_for_bfloat16(

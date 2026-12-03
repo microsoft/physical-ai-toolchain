@@ -72,23 +72,9 @@ def arm_stats(run: dict[str, Any]) -> dict[str, Any]:
 
 
 def spearman(left: Sequence[int], right: Sequence[int]) -> float | None:
-    def ranks(values: Sequence[int]) -> list[float]:
-        order = sorted(range(len(values)), key=lambda index: values[index])
-        result = [0.0] * len(values)
-        position = 0
-        while position < len(order):
-            end = position
-            while end + 1 < len(order) and values[order[end + 1]] == values[order[position]]:
-                end += 1
-            for index in order[position : end + 1]:
-                result[index] = (position + end) / 2
-            position = end + 1
-        return result
-
-    a, b = ranks(left), ranks(right)
-    if len(set(a)) < 2 or len(set(b)) < 2:
+    if len(set(left)) < 2 or len(set(right)) < 2:
         return None
-    return statistics.correlation(a, b)
+    return statistics.correlation(left, right, method="ranked")
 
 
 def structured(entry: dict[str, Any]) -> Any:
@@ -97,7 +83,10 @@ def structured(entry: dict[str, Any]) -> Any:
     return {key: entry["result"].get(key) for key in STRUCTURED}
 
 
-def compare(candidate: dict[str, Any], control: dict[str, Any], kind: str) -> dict[str, Any]:
+def compare(
+    candidate: dict[str, Any], control: dict[str, Any], kind: str, noise_tolerance: int | None = None
+) -> dict[str, Any]:
+    """Pair a candidate with its control; ``noise_tolerance`` relaxes failure-variant equivalence."""
     if candidate["variant"] != control["variant"]:
         raise SystemExit("Paired runs must use the same variant")
     controls = {entry["episode_index"]: entry for entry in control["episodes"]}
@@ -116,7 +105,7 @@ def compare(candidate: dict[str, Any], control: dict[str, Any], kind: str) -> di
         "memory_delta_gib": candidate_stats["peak_allocated_gib"] - control_stats["peak_allocated_gib"],
     }
     gates: dict[str, bool] = {}
-    if candidate["variant"] == "none":
+    if kind != "noise" and candidate["variant"] == "none":
         gates["latency"] = candidate_stats["mean_s"] < control_stats["mean_s"] and faster >= math.ceil(
             FASTER_SHARE * len(pairs)
         )
@@ -125,7 +114,11 @@ def compare(candidate: dict[str, Any], control: dict[str, Any], kind: str) -> di
     if kind == "votes":
         if candidate["variant"] == "none":
             gates["memory"] = report["memory_delta_gib"] <= MEMORY_LIMIT_GIB
-        gates["equivalence"] = not mismatches
+        tolerance = 0
+        if candidate["variant"] != "none" and noise_tolerance is not None:
+            # Batched rows draw different samples, so split votes can differ like a reseeded baseline does.
+            tolerance = report["noise_mismatches"] = noise_tolerance
+        gates["equivalence"] = len(mismatches) <= tolerance
     if kind == "fused":
         binary = [
             left["episode_index"]
@@ -171,26 +164,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
-    comparisons = []
+    loaded = []
     for kind, candidate, control in args.pair:
         name = kind.split(":")[0]
         if name not in {"votes", "fused", "noise"}:
             raise SystemExit(f"Unknown comparison kind: {kind}")
-        report = compare(json.loads(Path(candidate).read_text()), json.loads(Path(control).read_text()), name)
-        report["files"] = [Path(candidate).name, Path(control).name]
-        comparisons.append(report)
+        loaded.append((name, Path(candidate), Path(control)))
     noise: dict[str, int] = {}
-    for item in comparisons:
-        if item["kind"] == "noise":
-            noise[item["variant"]] = max(noise.get(item["variant"], 0), len(item["structured_mismatches"]))
-    for item in comparisons:
-        if item["kind"] == "noise":
-            item["gates"], item["passed"] = {}, True
-        elif item["kind"] == "votes" and item["variant"] != "none" and item["variant"] in noise:
-            # Batched rows draw different samples, so split votes can differ like a reseeded baseline does.
-            item["noise_mismatches"] = noise[item["variant"]]
-            item["gates"]["equivalence"] = len(item["structured_mismatches"]) <= noise[item["variant"]]
-            item["passed"] = all(item["gates"].values())
+    comparisons = []
+    for name, candidate, control in sorted(loaded, key=lambda item: item[0] != "noise"):
+        run = json.loads(candidate.read_text())
+        tolerance = noise.get(run["variant"]) if name == "votes" else None
+        report = compare(run, json.loads(control.read_text()), name, tolerance)
+        if name == "noise":
+            noise[report["variant"]] = max(noise.get(report["variant"], 0), len(report["structured_mismatches"]))
+        report["files"] = [candidate.name, control.name]
+        comparisons.append(report)
     summary = {"comparisons": comparisons, "passed": all(item["passed"] for item in comparisons)}
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(summary, indent=1) + "\n")

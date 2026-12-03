@@ -143,13 +143,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     load_seconds = time.perf_counter() - started
     backend = service._backend
     recorder = Recorder(backend)
-    fused = getattr(backend, "fused_rmsnorm", None)
 
     def run(index: int) -> dict[str, Any]:
         torch.manual_seed(args.seed)
         recorder.reset()
-        if fused is not None:
-            fused.counts.clear()
         torch.cuda.synchronize()
         begin = time.perf_counter()
         entry: dict[str, Any] = {"episode_index": index}
@@ -163,8 +160,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         entry["latency_s"] = time.perf_counter() - begin
         entry["counts"] = dict(recorder.counts)
         entry["outcome_texts"] = list(recorder.outcome_texts)
-        if fused is not None:
-            entry["fused_counts"] = dict(fused.counts)
         return entry
 
     for _ in range(args.warmups):
@@ -189,7 +184,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "model_load_s": load_seconds,
         "peak_allocated_gib": torch.cuda.max_memory_allocated() / 2**30,
         "peak_reserved_gib": torch.cuda.max_memory_reserved() / 2**30,
-        "fused_targets": getattr(fused, "target_count", 0),
+        "fused_rmsnorm_active": backend.fused_rmsnorm is not None,
         "episodes": episodes,
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)

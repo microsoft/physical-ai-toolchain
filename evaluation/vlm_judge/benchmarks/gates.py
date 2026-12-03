@@ -98,19 +98,36 @@ def main(argv: Sequence[str] | None = None) -> int:
     }
 
     model = backend._model
+    targets = [module for module in model.modules() if type(module).__name__ == "Qwen3VLTextRMSNorm"]
     adapter = FusedDecodeRMSNorm(model)
     captured: list[tuple[Any, Any]] = []
-    first = next(module for module in model.modules() if type(module).__name__ == "Qwen3VLTextRMSNorm")
-    handle = first.register_forward_pre_hook(lambda module, inputs: captured.append((module, inputs[0].detach())))
-    decode = GenerationConfig(max_new_tokens=16, temperature=0.0)
-    backend.generate_samples(**prompt, config=decode, n=3)
-    handle.remove()
-    counts = dict(adapter.counts)
-    expected = adapter.target_count * counts.get("single_token_forwards", 0)
+    counts = {"fused": 0, "single_token_forwards": 0, "other_forwards": 0}
+    native_rms_norm = torch.nn.functional.rms_norm
+
+    def counting_rms_norm(*args: Any, **kwargs: Any) -> Any:
+        counts["fused"] += 1
+        return native_rms_norm(*args, **kwargs)
+
+    def count_forward(module: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> None:
+        tokens = kwargs.get("input_ids")
+        single = tokens is not None and tokens.shape[1] == 1
+        counts["single_token_forwards" if single else "other_forwards"] += 1
+
+    handles = [
+        targets[0].register_forward_pre_hook(lambda module, inputs: captured.append((module, inputs[0].detach()))),
+        model.register_forward_pre_hook(count_forward, with_kwargs=True),
+    ]
+    torch.nn.functional.rms_norm = counting_rms_norm
+    try:
+        backend.generate_samples(**prompt, config=GenerationConfig(max_new_tokens=16, temperature=0.0), n=3)
+    finally:
+        torch.nn.functional.rms_norm = native_rms_norm
+        for handle in handles:
+            handle.remove()
     gates["fused_dispatch"] = {
-        "passed": counts.get("fused", 0) == expected and counts.get("other_forwards", 0) >= 1,
+        "passed": counts["fused"] == len(targets) * counts["single_token_forwards"] and counts["other_forwards"] >= 1,
         "counts": counts,
-        "targets": adapter.target_count,
+        "targets": len(targets),
     }
     worst = 0.0
     adapter.remove()
