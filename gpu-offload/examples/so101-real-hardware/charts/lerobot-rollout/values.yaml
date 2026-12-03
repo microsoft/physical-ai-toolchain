@@ -45,9 +45,18 @@ validation:
 
 benchmark:
   enabled: false
+  # synthetic: one session, latency per call (synthetic_inference_benchmark.py)
+  # batched: a baseline session then `sessions` concurrent sessions for
+  #   `durationSeconds`, reporting server batch histograms (batched_inference_benchmark.py)
+  script: synthetic
   calls: 100
   warmupCalls: 10
   seed: 0
+  sessions: 2
+  durationSeconds: 30
+  baselineCalls: 30
+  # 1 forces a model forward pass on every call; 0 keeps the checkpoint value
+  nActionSteps: 1
 
 hostPaths:
   policy: /opt/lerobot/policies/act_so101
@@ -76,7 +85,23 @@ podAnnotations: {}
 
 offload:
   enabled: false
+  # AES-GCM message encryption with a per-workload key the controller issues. Ignored
+  # when tls is on, because TLS already encrypts and authenticates the stream.
   encryption: true
+  # Clients outside the cluster, such as simulated robots on another host. Enabling this
+  # exposes the server stage on a NodePort, admits the listed CIDRs through the server
+  # NetworkPolicy, and registers the LeRobot-free client surface (remoter.adapters.lerobot_stubs)
+  # so a process without LeRobot can load a checkpoint by path and drive the raw
+  # observation engine. Use with offload.tls=true so those clients authenticate.
+  externalClients:
+    enabled: false
+    cidrs: []
+    nodePort: 30011
+  # Mutual TLS on every RPC connection with per-workload certificates the controller
+  # issues from its CA. Any workload holding a certificate from that CA may connect, so
+  # this is what lets a shared server accept other releases and a redirect reach an
+  # overflow server outside the cluster with its identity verified.
+  tls: false
   configMapName: ""
   serviceAccountName: ""
   port: "30001"
@@ -85,15 +110,63 @@ offload:
   stageName: gpu
   rawObservation:
     enabled: false
-    remoteClass: raw_observation_inference/RawObservationSyncInferenceEngine
+    remoteClass: remoter.adapters.lerobot_raw_observation/RawObservationSyncInferenceEngine
   server:
+    perClient: true
     replicas: 1
     nodeSelector: {}
-    # A GPU-offloaded policy server needs an explicit nvidia.com/gpu request; without
-    # one the generated server Deployment can schedule onto a CPU-only node.
-    resources:
-      limits:
-        nvidia.com/gpu: 1
+    resources: {}
+    # Reuse the server Deployment owned by another release's Job instead of
+    # creating one. Set to that Job's name (for example so101a-lerobot-rollout).
+    # With tls on, this release also becomes one of the server's owners.
+    sharedWorkload: ""
+    # Let other releases join this release's server and keep it running after this
+    # release is removed (needs offload.tls). The server then holds its own config,
+    # certificate, and service account instead of borrowing this release's.
+    shareable: false
+  batched:
+    enabled: false
+    # Module the stubs point the policy class and its load function to. The runtime's
+    # LeRobot adapter serves BatchedPolicy sessions over remoter.batching.
+    module: remoter.adapters.lerobot
+    maxBatch: 8
+    maxWaitMs: "2"
+    # Seconds between server log lines with the cumulative batch-size histogram; "0" disables.
+    logEveryS: "30"
+    # Live sessions one server pod hosts before it cascades new loads to a sibling
+    # replica (offload.server.replicas > 1); 0 disables the cap.
+    maxSessions: 0
+    # host:port servers outside the cluster (for example a cloud GPU running
+    # scripts/run_overflow_server.sh) that a full stage cascades to after its replicas.
+    overflowServers: []
+    # Optional pressure triggers checked on every session load next to maxSessions;
+    # 0 or empty disables each. Loads cascade while this server's GPU is above a
+    # percentage or while the JSON metric at pressureUrl (field pressureKey) exceeds
+    # pressureMax. remoter.batching.metrics_server serves a mutable metric for tests.
+    gpuMemoryMaxPercent: 0
+    gpuUtilizationMaxPercent: 0
+    pressureUrl: ""
+    pressureKey: pressure
+    pressureMax: "1.0"
+    serverThreads: 16
   remoteClass: lerobot.policies.act.modeling_act/ACTPolicy
+  # Checkpoint config fields the server sets before loading (LEROBOT_POLICY_CONFIG_OVERRIDES), e.g.
+  # --set offload.policyConfigOverrides.model_params_fp32=false to hold GR00T in bf16 on a 12 GB GPU
+  # and --set offload.policyConfigOverrides.n_action_steps=16 to execute half of each chunk.
+  policyConfigOverrides: {}
+  # Processor step fields keyed by registry name (LEROBOT_PREPROCESSOR_OVERRIDES), e.g.
+  # --set offload.preprocessorOverrides.groot_n1_7_vlm_encode_v1.model_name=/policy/base/processor
+  # to read GR00T's tokenizer and image processor from files bundled with the checkpoint.
+  preprocessorOverrides: {}
+  # Cast the loaded policy's parameters (LEROBOT_POLICY_DTYPE): bfloat16 fits GR00T N1.7-3B on a 12 GB GPU.
+  policyDtype: ""
+  # Methods the client may call on the policy proxy; the server rejects anything else.
+  # Batched mode appends get_batching_stats for the BatchedPolicy session.
+  policyCallableMethods:
+    - select_action
+    - predict_action_chunk
+    - reset
+    - to
+    - eval
   loadFunction: lerobot.rollout.context//_load_pretrained_policy
-  benchmarkLoadFunction: raw_observation_inference//load_pretrained_policy
+  benchmarkLoadFunction: remoter.adapters.lerobot_raw_observation//load_pretrained_policy
