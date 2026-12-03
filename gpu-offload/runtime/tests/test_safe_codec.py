@@ -446,6 +446,33 @@ def test_configured_stub_wire_alias_rejects_conflicting_registration(
     assert remoter.stub_to_class == {}
 
 
+def test_several_stubs_may_stand_for_one_server_class(monkeypatch: pytest.MonkeyPatch, class_registry: None) -> None:
+    class PolicyClass:
+        pass
+
+    class PolicyStandIn:
+        pass
+
+    monkeypatch.setattr(remoter, "remotedclasses", set())
+    monkeypatch.setattr(remoter, "allowed_modules", set())
+    monkeypatch.setattr(remoter, "stub_to_class", {})
+    monkeypatch.setattr(remoter, "class_to_stub", {})
+    remoter.addremotedclass(PolicyStandIn)
+    remoter.addremotedclass(PolicyClass)
+    stubs = {
+        remoter.classkey(PolicyClass): "server.policy/BatchedPolicy",
+        remoter.classkey(PolicyStandIn): "server.policy/BatchedPolicy",
+    }
+
+    remoter.setstubclasses(stubs)
+
+    # the first configured stub decodes the server class's state, whatever the set order
+    assert type(class2dict.from_dict({"__type__": "server.policy:BatchedPolicy"})) is PolicyClass
+    assert remoter.stub_to_class == stubs
+    # configuring the same stubs again is harmless
+    remoter.setstubclasses(stubs)
+
+
 def test_registered_slotted_state_round_trip(class_registry: None) -> None:
     @dataclass(slots=True)
     class State:

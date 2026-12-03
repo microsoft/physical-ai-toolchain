@@ -298,6 +298,50 @@ when they are full.
 - **Sync and async.** Synchronous and asynchronous calls follow redirects the
   same way.
 
+## Batched Shared Policies
+
+`remoter.batching` lets one server process serve many robots from one copy of
+a model. Each client that loads a policy gets its own session (its own action
+queue and state), and the scheduler merges concurrent `predict` requests from
+all sessions into one forward pass. `remoter.adapters.lerobot` exposes this
+behind LeRobot's `PreTrainedPolicy` API through `stubs` (see
+[remote-spec-schema.md](./specifications/remote-spec-schema.md)), so robot
+code does not change.
+
+When a server is full, a new session's load redirects (see Redirects) to a
+sibling replica of the same stage, then to an overflow server. Only when every
+reachable server is full does the load fail, with `SessionCapacityError`.
+Sessions already open stay where they are.
+
+| Variable                                     | Default           | Meaning                                                                    |
+|----------------------------------------------|-------------------|----------------------------------------------------------------------------|
+| `BATCHED_POLICY_MAX_BATCH`                   | 8                 | Most requests merged into one forward pass                                 |
+| `BATCHED_POLICY_MAX_WAIT_MS`                 | 2                 | How long the scheduler waits for more requests before running a batch      |
+| `BATCHED_POLICY_LOG_EVERY_S`                 | 30                | Interval of the batching statistics log line; 0 turns it off               |
+| `BATCHED_POLICY_MAX_SESSIONS`                | 0 (no cap)        | Sessions this process accepts before new loads cascade                     |
+| `BATCHED_POLICY_CASCADE_LOCATIONS`           | the routing table | Sibling servers (`host:port`, comma-separated) tried first                 |
+| `BATCHED_POLICY_OVERFLOW_SERVERS`            | none              | Servers outside the stage (`host:port` or `zenoh://name`) tried after them |
+| `BATCHED_POLICY_GPU_MEMORY_MAX_PERCENT`      | 0 (off)           | Cascade new loads while GPU memory use is above this                       |
+| `BATCHED_POLICY_GPU_UTILIZATION_MAX_PERCENT` | 0 (off)           | Cascade new loads while GPU utilization is above this                      |
+| `BATCHED_POLICY_PRESSURE_URL`                | none              | JSON endpoint with an external pressure metric                             |
+| `BATCHED_POLICY_PRESSURE_KEY`                | `pressure`        | Field of that JSON document to read                                        |
+| `BATCHED_POLICY_PRESSURE_MAX`                | 1.0               | Cascade new loads while the metric is above this                           |
+| `BATCHED_POLICY_PRESSURE_TIMEOUT_S`          | 2                 | Timeout for fetching the metric                                            |
+| `REMOTER_THREADPOOL_WORKERS`                 | 6                 | Server worker threads; each in-flight call holds one                       |
+
+Every in-flight call holds a worker while it waits for its batch, so a server
+shared by many robots needs more workers than the default
+(`REMOTER_THREADPOOL_WORKERS`, or `threadpoolworkers` in the remoter
+parameters). `remoter.batching.metrics_server` serves a settable pressure
+document for tests and demonstrations. The `batching` extra of the runtime
+package (torch, numpy) is needed only where policies are served.
+
+On the client, the `sitecustomize` hook starts the runtime only when an
+offload configuration is present (`REMOTER_CONFIG`, or `remote.yaml` in the
+working directory). Workload images run many commands without offload
+(calibration, teleoperation, shells), and those now behave exactly like the
+unmodified tool.
+
 ## Connection Loss
 
 A client notices quickly when its server goes away, and the call fails instead of
