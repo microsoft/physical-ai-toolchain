@@ -4,6 +4,7 @@ import enum
 import logging
 import secrets
 import socket
+import ssl
 import threading
 import time
 from collections.abc import Callable
@@ -85,6 +86,11 @@ else:
 
 def sendallmsg(sock: socket.socket, buffers: list[bytes | memoryview]) -> int:
     views = [memoryview(buffer) for buffer in buffers if len(buffer) > 0]
+    if isinstance(sock, ssl.SSLSocket):
+        # TLS sockets carry no sendmsg; one sendall keeps the frame in order under the send lock
+        data = b"".join(views)
+        sock.sendall(data)
+        return len(data)
     senttotal = 0
 
     while views:
