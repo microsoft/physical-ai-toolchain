@@ -280,6 +280,24 @@ unless `REMOTER_ZENOH_ALLOW_PLAINTEXT=1` is set for a trusted local setup. A
 connection id that is already connected is refused, so no one else can attach
 to a live connection.
 
+## Redirects
+
+A remote function can send its caller to another server instead of running:
+it raises `remoter.RemoteRedirect("tcp://host:port")` (or a `zenoh://` name).
+The caller's runtime repeats the same call there, so whatever the call creates
+belongs to the caller's own connection to that server, not to a server relaying
+on its behalf. Shared servers use this to pass a new session to another replica
+when they are full.
+
+- **Routing hints.** Keyword arguments on the redirect must start with `_`
+  (for example `_visited`). They are added to the repeated call and never
+  replace an argument the caller passed, so a server cannot change what the
+  caller asked for. Hints from an earlier hop are replaced by the next hop's.
+- **Hop limit.** A call follows at most 8 redirects (`MAX_REDIRECTS`), then
+  fails, so two servers cannot bounce a call between them forever.
+- **Sync and async.** Synchronous and asynchronous calls follow redirects the
+  same way.
+
 ## Connection Loss
 
 A client notices quickly when its server goes away, and the call fails instead of

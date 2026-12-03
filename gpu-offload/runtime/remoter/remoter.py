@@ -11,6 +11,7 @@ import copy
 import ctypes
 import importlib
 import inspect
+import json
 import logging
 import multiprocessing
 import os
@@ -127,11 +128,11 @@ def normalize_location(loc: str) -> str:
     return loc
 
 
+# new exception for stopped by user
 class ServerLostError(RuntimeError):
     """The server that held this call or object went away; the caller must not retry blindly."""
 
 
-# new exception for stopped by user
 class FunctionStoppedException(Exception):
     pass
 
@@ -150,7 +151,49 @@ class RemoteExecutionError(Exception):
 
     def __init__(self, descriptor: RemoteErrorDescriptor) -> None:
         self.descriptor = descriptor
+        self.location: str | None = None  # the server that raised it, once the caller knows
         super().__init__(f"{descriptor.type_name}: {descriptor.message}\n{descriptor.traceback}")
+
+
+MAX_REDIRECTS = 8
+
+
+class RemoteRedirect(Exception):
+    """Raised by a remote function to have the caller repeat the call at another server.
+
+    The server that raises it does not run the function. The caller's runtime
+    re-issues the same call at ``location`` (``tcp://host:port``) with ``kwargs``
+    added to the original keyword arguments, so whatever the call creates is
+    owned by the caller's own connection to that server rather than by a server
+    relaying on its behalf. ``kwargs`` are routing hints for the next server
+    (names starting with ``_``, such as ``_visited``); they never replace an
+    argument the caller passed. ``kwargs`` must be JSON serializable. Synchronous
+    and asynchronous calls follow redirects, at most ``MAX_REDIRECTS`` hops each.
+    """
+
+    def __init__(self, location: str, **kwargs: Any) -> None:
+        if not isinstance(location, str) or not location.startswith(("tcp://", msgzenoh.SCHEME)):
+            raise ValueError(f"redirect location must be tcp://host:port or zenoh://name, got {location!r}")
+        hints = [name for name in kwargs if not name.startswith("_")]
+        if hints:
+            raise ValueError(f"redirect kwargs must be routing hints starting with '_', got {sorted(hints)}")
+        self.location = location
+        self.kwargs = dict(kwargs)
+        super().__init__(json.dumps({"location": location, "kwargs": self.kwargs}, sort_keys=True))
+
+    @classmethod
+    def from_descriptor(cls, descriptor: RemoteErrorDescriptor) -> RemoteRedirect | None:
+        """Rebuild the redirect a server sent, or None if the descriptor is another error."""
+        if descriptor.type_name != cls.__name__:
+            return None
+        try:
+            payload = json.loads(descriptor.message)
+            kwargs = payload.get("kwargs") or {}
+            if not isinstance(kwargs, dict):
+                raise ValueError("redirect kwargs must be an object")
+            return cls(payload["location"], **kwargs)
+        except (ValueError, KeyError, TypeError) as error:
+            raise RemoteExecutionError(descriptor) from error
 
 
 stub_to_class = {}  # stub class to actual class
@@ -760,9 +803,9 @@ def rehydrate(
         ret = getRemotedClassFromCache(objremoted, remotedclasscache)
         if ret is not None:
             logger.debug(f"Found object with ID {objremoted.uuid_rmt0bf} of type {type(ret)} in cache")
-            # an object created over one connection may be driven over another; register it
-            # with the caller so closing the creating connection does not tear it down
-            # underneath the caller
+            # a session created over one connection (for example a cascaded load forwarded
+            # by a sibling server) may be driven over another; register it with the caller
+            # so closing the creating connection does not tear it down underneath the caller
             if callbackOnCacheAdd is not None and localhasattr(ret, "uuid_rmt0bf"):
                 callbackOnCacheAdd(ret)
             return ret
@@ -1404,6 +1447,11 @@ class Remoter:
                     assert result is None, "__init__ should not return a value"
                     result = args[0].uuid_rmt0bf
             ex = None
+        except RemoteRedirect as e:
+            # not a failure: the function asks the caller to repeat the call at another server
+            logger.info(f"Function {fnid} redirects the caller to {e.location}")
+            result = None
+            ex = e
         except Exception as e:
             # if len(args) > 0:
             #     logger.error(f"Args0: {args[0].__dict__}", color="red")
@@ -1779,6 +1827,37 @@ class Remoter:
         _remote_callable_key=None,
         **kwargs,
     ):
+        """An async remote call; follows redirects as a sync call does."""
+        hops = {"redirects": 0}
+        caller_kwargs = dict(kwargs)
+        while True:
+            try:
+                return await self._runAsyncFunctionOnce(
+                    taskname,
+                    functype,
+                    nowait,
+                    timeout,
+                    loc,
+                    func,
+                    *args,
+                    _remote_callable_key=_remote_callable_key,
+                    **kwargs,
+                )
+            except RemoteExecutionError as error:
+                _, loc, kwargs = self._nextHop(error, taskname, caller_kwargs, hops)
+
+    async def _runAsyncFunctionOnce(
+        self,
+        taskname,
+        functype,
+        nowait,
+        timeout,
+        loc,
+        func,
+        *args,
+        _remote_callable_key=None,
+        **kwargs,
+    ):
         global is_process
         if is_process:
             raise Exception("Cannot run async function from within a process pool")
@@ -1807,7 +1886,11 @@ class Remoter:
         else:
             await event.wait()
         logger.debug(f"Event with hash {hash(event)} set")
+        with self.fnlock:
+            result_loc = self.tasks[uid]["loc"]
         result, ex = self.getResult(taskname, uid)
+        if isinstance(ex, RemoteExecutionError):
+            ex.location = result_loc  # the server that answered, which redirects and moves are checked against
         if ex is None:
             return result
         else:
@@ -1825,7 +1908,7 @@ class Remoter:
         else:
             raise ex
 
-    def runSyncFunction(
+    def runSyncFunctionOnce(
         self,
         taskname,
         functype,
@@ -1834,11 +1917,12 @@ class Remoter:
         loc,
         func,
         *args,
+        return_location=False,
         _remote_callable_key=None,
         **kwargs,
     ):
         if is_process:
-            return self.runSyncFunctionProc(
+            result = self.runSyncFunctionProc(
                 taskname,
                 functype,
                 nowait,
@@ -1848,6 +1932,7 @@ class Remoter:
                 _remote_callable_key=_remote_callable_key,
                 **kwargs,
             )
+            return (result, loc) if return_location else result
         success, uid, event = self.runRemotedfunction(
             taskname,
             functype,
@@ -1871,16 +1956,58 @@ class Remoter:
                 raise Exception(f"Function {taskname} with uid {uid} timed out after {timeout} seconds")
         else:
             event.wait()
+        with self.fnlock:
+            result_loc = self.tasks[uid]["loc"]
         result, ex = self.getResult(taskname, uid)
+        if isinstance(ex, RemoteExecutionError):
+            ex.location = result_loc  # the server that answered, which redirects and moves are checked against
         # try:
         #     print("Result type:", type(result))
         #     print("ResultDict:", result.__dict__)
         # except Exception:
         #     pass
         if ex is None:
+            if return_location:
+                return result, result_loc
             return result
         else:
             raise ex
+
+    def runSyncFunction(self, taskname, functype, nowait, timeout, loc, func, *args, **kwargs):
+        hops = {"redirects": 0}
+        caller_kwargs = dict(kwargs)
+        while True:
+            try:
+                result, _ = self.runSyncFunctionOnce(
+                    taskname,
+                    functype,
+                    nowait,
+                    timeout,
+                    loc,
+                    func,
+                    *args,
+                    return_location=True,
+                    **kwargs,
+                )
+                return result
+            except RemoteExecutionError as error:
+                _, loc, kwargs = self._nextHop(error, taskname, caller_kwargs, hops)
+
+    def _nextHop(self, error: RemoteExecutionError, taskname: str, caller_kwargs: dict, hops: dict) -> tuple:
+        """Where a call goes after ``error``: ("redirect", location, kwargs); re-raises ``error``
+        when it is not a redirect, or the hop limit is reached."""
+        redirect = RemoteRedirect.from_descriptor(error.descriptor)
+        if redirect is None:
+            raise error
+        hops["redirects"] += 1
+        if hops["redirects"] > MAX_REDIRECTS:
+            raise RuntimeError(
+                f"Function {taskname} was redirected more than {MAX_REDIRECTS} times; last target {redirect.location}"
+            ) from error
+        logger.info(f"Function {taskname} redirected to {redirect.location} (hop {hops['redirects']})", color="cyan")
+        # hints from the previous hop are replaced; the caller's own arguments never are
+        kwargs = {**caller_kwargs, **{k: v for k, v in redirect.kwargs.items() if k not in caller_kwargs}}
+        return ("redirect", redirect.location, kwargs)
 
     def runfunctionrmt(self, taskname, functype, nowait, timeout, fixedloc, func, *args, **kwargs):
         # run a function on a remote server
