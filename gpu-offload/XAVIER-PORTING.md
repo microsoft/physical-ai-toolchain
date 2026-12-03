@@ -248,6 +248,38 @@ server contexts. hostPath and host namespace propagation are unsupported.
 
 **Status**: Implemented
 
+## Zenoh Locations
+
+A server can be reached by name through a Zenoh router instead of a host and
+port: `zenoh://xavier/overflow`. Server and client each open an outbound Zenoh
+session to the router, so neither needs a route to the other, only to the router.
+This suits a server behind NAT or a firewall with no inbound port, such as a
+workstation or a cloud VM that lends GPU capacity to a cluster.
+
+- **Server:** `REMOTER_ZENOH_NAME=xavier/overflow` serves the remoter under that
+  name as well as on TCP. With `USE_TCP=false` it is reachable only through Zenoh.
+- **Client:** a location such as `remoteloc: zenoh://xavier/overflow` in a
+  standalone `remote.yaml` sends calls there.
+- **Session:** `REMOTER_ZENOH_CONNECT` lists router endpoints (for example
+  `tcp/zenoh-router:7447`), and `REMOTER_ZENOH_TLS_DIR` holds `ca.pem`,
+  `cert.pem`, and `key.pem` for `tls/` endpoints. `REMOTER_ZENOH_CONFIG` names a
+  full Zenoh JSON5 configuration instead.
+- **Dependency:** the runtime's `zenoh` extra (`eclipse-zenoh`). Nothing imports
+  it unless a `zenoh://` location is used.
+
+A Zenoh connection behaves like a TCP one. The client's connect query either
+gets an answer within `REMOTER_ZENOH_CONNECT_TIMEOUT_S` (default 10) or fails.
+Liveliness tokens close the connection at once when either side vanishes.
+
+Zenoh's own TLS protects each link to the router only, and the router sees what
+crosses it, so frames are always encrypted end to end. With `tls` configured,
+each connection agrees on its own AES-GCM key, signed with both sides'
+certificates and subject to the same namespace check as TCP. Without `tls`, the
+`REMOTER_KEY_FILE` key encrypts frames. With neither, connections are refused
+unless `REMOTER_ZENOH_ALLOW_PLAINTEXT=1` is set for a trusted local setup. A
+connection id that is already connected is refused, so no one else can attach
+to a live connection.
+
 ## Connection Loss
 
 A client notices quickly when its server goes away, and the call fails instead of

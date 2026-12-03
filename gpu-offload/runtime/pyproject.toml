@@ -20,7 +20,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# zenoh:// locations (remoter.msgzenoh): connections through a Zenoh router, for servers
+# that are not reachable from their clients; keep in step with the router image tag
+zenoh = [
+    "eclipse-zenoh==1.10.1",
+]
 test = [
+    "eclipse-zenoh==1.10.1",
     "pytest==9.2.0",
 ]
 

@@ -30,7 +30,7 @@ from threading import Thread
 from types import ModuleType
 from typing import Any
 
-from . import class2dict, msgqueue, msgsock, msgtcp, msgudp, msgunix, rmtconfig, rmtconfigkube, simplelog
+from . import class2dict, msgqueue, msgsock, msgtcp, msgudp, msgunix, msgzenoh, rmtconfig, rmtconfigkube, simplelog
 from .k8sutils_compat import utils
 from .safe_codec import (
     CONFIGURED_LIMITS,
@@ -1026,6 +1026,16 @@ class Remoter:
             )
         else:
             self.fnservertcp = None
+        # REMOTER_ZENOH_NAME serves this remoter under a Zenoh name too (zenoh://<name>), reached
+        # through a Zenoh router; with USE_TCP=false it is reachable only that way
+        zenoh_name = os.environ.get("REMOTER_ZENOH_NAME", "").strip()
+        if zenoh_name:
+            logger.info(f"Starting Zenoh server for remoter communication as {zenoh_name}")
+            self.fnserverzenoh = msgzenoh.MessageServerZenoh(
+                zenoh_name, self.initconn, partial(self.msgHandler, True, False, None), self.closeconn
+            )
+        else:
+            self.fnserverzenoh = None
         self.port = port
         self.rmtport = rmtport
         # create the threadpool
@@ -1099,6 +1109,12 @@ class Remoter:
             t.start()
             logger.info(f"Start UDP function server started on port {port}")
             self.serverThreadUDP = t
+        if self.fnserverzenoh is not None:
+            self.fnserverzenoh.start()
+            t = Thread(target=self.fnserverzenoh.serve_forever)
+            t.daemon = True
+            t.start()
+            self.serverThreadZenoh = t
         if Remoter.writeToReadyFile is not None:
             filename, message = Remoter.writeToReadyFile
             if not os.path.exists(filename):
@@ -1169,6 +1185,8 @@ class Remoter:
             self.serverThreadTCP.join()
         if self.fnserverudp is not None:
             self.serverThreadUDP.join()
+        if self.fnserverzenoh is not None:
+            self.serverThreadZenoh.join()
 
     def createThreadPool(self, max_workers=6):
         # create a thread pool for running functions
@@ -1489,6 +1507,8 @@ class Remoter:
                     conn = msgudp.MessengerUDP(None, loc, False, None, handlefn, closefn)
                 elif protocol == "tcp":
                     conn = msgtcp.MessengerTCP(None, loc, None, handlefn, closefn)
+                elif protocol == "zenoh":
+                    conn = msgzenoh.MessengerZenoh(loc, None, handlefn, closefn)
                 else:
                     raise Exception(f"Invalid protocol: {protocol}")
                 self.conns[loc] = {
@@ -1567,6 +1587,8 @@ class Remoter:
         if self.fnservertcp and self.fnservertcp.isself(loc):
             return True
         if self.fnserverudp and self.fnserverudp.isself(loc):
+            return True
+        if getattr(self, "fnserverzenoh", None) and self.fnserverzenoh.isself(loc):
             return True
         if hasattr(self, "sockserver") and self.sockserver.isself(loc):  # noqa: SIM103 vendored from microsoft/xavier, not refactored
             return True
