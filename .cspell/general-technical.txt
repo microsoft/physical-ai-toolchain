@@ -1174,6 +1174,7 @@ risc
 riskcode
 rlhf
 rmem
+rmsnorm
 roadmap
 roadmaps
 roadrunner

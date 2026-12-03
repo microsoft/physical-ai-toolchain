@@ -69,6 +69,8 @@ the CLI and the HTTP API import the service — no parallel paths.
 | `frames.py`                           | PyAV frame extraction with multi-view tiling              |
 | `prompts.py`                          | Outcome MCQ + GVL + milestone + failure-mode templates    |
 | `backend.py`                          | Qwen3-VL HF backend, OpenAI-compatible HTTP backend, echo |
+| `fused_rmsnorm.py`                    | Decode-only fused RMSNorm for the Qwen3-VL backend        |
+| `benchmarks/`                         | GPU benchmark harness, gates and performance report       |
 | `judge.py`                            | `score_episode` + `JudgeResult` + Spearman VOC            |
 | `agent.py`                            | `JudgeAgent` multi-step controller                        |
 | `cache.py`                            | SHA256-keyed JSON disk cache                              |
@@ -483,6 +485,42 @@ variants (`Qwen3-VL-8B-Instruct`, `Qwen3-VL-30B-A3B-Instruct`) by passing
 Open License), point the OpenAI-compatible backend at a Cosmos NIM or
 self-hosted vLLM.
 
+### In-process inference optimizations
+
+The `qwen3-vl` backend applies two eager-mode PyTorch optimizations by default.
+Both are on for the viewer, `run.py`, the curation judge CLI and the OpenAI shim, and
+each has a switch to turn it off.
+
+| Optimization              | What it does                                                                                                                   | Switch (viewer / CLI / shim)                                                                       |
+|---------------------------|--------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------|
+| Vote batching             | Prepares the outcome prompt once, runs vision and prefill once, then decodes all outcome votes as one batch                    | `VLM_JUDGE_VOTE_BATCHING` / `--[no-]vote-batching` / not applicable                                |
+| Decode-only fused RMSNorm | Uses PyTorch's fused CUDA `rms_norm` for every Qwen text norm during single-token decode steps; prefill and vision stay native | `VLM_JUDGE_FUSED_DECODE_RMSNORM` / `--[no-]fused-decode-rmsnorm` / `VLM_SHIM_FUSED_DECODE_RMSNORM` |
+
+On an RTX 5090 with Qwen3-VL-4B in bfloat16, the 30-episode UR10 benchmark measured
+a mean episode latency of 6.48 s with both off, 3.59 s with vote batching and 3.00 to
+3.04 s with both. See the [benchmarking report](benchmarks/README.md) for method, gates
+and limits.
+
+- **Memory.** Vote batching keeps one KV-cache row per vote, adding about 0.8 GiB of
+  peak allocated memory for three votes. Account for it per concurrent judgment.
+- **Outputs.** Vote batching left every structured judgment unchanged in the
+  benchmark. Raw vote explanations differ from sequential sampling because the rows
+  draw a different random stream. Fused RMSNorm rounds differently from the native
+  float32 path: binary outcomes and vote tallies were unchanged, but GVL progress
+  arrays changed on 2 of the 9 episodes whose arrays were informative.
+- **Hardware.** Fused RMSNorm takes effect only with `dtype=bfloat16`, and then
+  requires every text norm on CUDA in BF16. If layers are offloaded to CPU, the
+  backend refuses to start and names the switches above.
+- **Concurrency.** Model calls are serialized per backend, because Qwen keeps
+  multimodal position state on the model between prefill and decode. Concurrent
+  judgments on one service overlap only frame extraction and input preparation.
+- **Cache identity.** Active fused RMSNorm is part of the execution identity (see
+  [Cache](#-cache)). After enabling it, existing cached judgments recompute once, at
+  roughly the per-episode latency above, and durable viewer jobs saved before the
+  change fail on resume with "Saved judge runtime configuration is unavailable".
+  Let queued jobs finish or resubmit them, or disable the switch to keep the previous
+  identity.
+
 ### Native model migration and offline use
 
 Previously unpinned Hub loads now require a full 40-hex commit SHA, supplied through
@@ -518,6 +556,7 @@ OpenAI-compatible clients, including Azure hosted deployments, need no Hub revis
 - instruction text
 - `judge_model` (backend `name`)
 - backend kind and normalized model revision, in a versioned payload
+- active decode-only fused RMSNorm (`qwen3-vl` with bfloat16 only)
 - `prompt_version`
 - serialised `AgentConfig`
 

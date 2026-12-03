@@ -9,9 +9,9 @@ candidate with its control for one round; the gate contract is:
   increase at most 1.5 GiB;
 * vote batching (``votes`` against ``baseline``): every structured judgment
   equal on unmodified episodes; on failure variants, the same structured
-  judgment or the same error class per episode, or, when a ``noise`` pair
-  (baseline at another seed against baseline) is supplied for the variant, no
-  more mismatches than that reseeded baseline shows;
+  judgment or the same error class per episode, or, when ``noise`` pairs
+  (baseline at other seeds against baseline) are supplied for the variant, no
+  more mismatches than the largest reseeded baseline shows;
 * fused RMSNorm (``votes+fused`` against ``votes``): binary outcome and vote
   tally equal on every episode; every changed informative progress array is
   reported, and a mean absolute deviation above 15 points flags the arm for a
@@ -103,21 +103,23 @@ def compare(candidate: dict[str, Any], control: dict[str, Any], kind: str) -> di
     controls = {entry["episode_index"]: entry for entry in control["episodes"]}
     pairs = [(entry, controls[entry["episode_index"]]) for entry in candidate["episodes"]]
     savings = [right["latency_s"] - left["latency_s"] for left, right in pairs]
-    cand, ctrl = arm_stats(candidate), arm_stats(control)
+    candidate_stats, control_stats = arm_stats(candidate), arm_stats(control)
     faster = sum(saving > 0 for saving in savings)
     report: dict[str, Any] = {
         "kind": kind,
         "variant": candidate["variant"],
-        "candidate": cand,
-        "control": ctrl,
-        "mean_change_pct": 100 * (cand["mean_s"] - ctrl["mean_s"]) / ctrl["mean_s"],
+        "candidate": candidate_stats,
+        "control": control_stats,
+        "mean_change_pct": 100 * (candidate_stats["mean_s"] - control_stats["mean_s"]) / control_stats["mean_s"],
         "median_paired_saving_s": statistics.median(savings),
         "faster": faster,
-        "memory_delta_gib": cand["peak_allocated_gib"] - ctrl["peak_allocated_gib"],
+        "memory_delta_gib": candidate_stats["peak_allocated_gib"] - control_stats["peak_allocated_gib"],
     }
     gates: dict[str, bool] = {}
     if candidate["variant"] == "none":
-        gates["latency"] = cand["mean_s"] < ctrl["mean_s"] and faster >= math.ceil(FASTER_SHARE * len(pairs))
+        gates["latency"] = candidate_stats["mean_s"] < control_stats["mean_s"] and faster >= math.ceil(
+            FASTER_SHARE * len(pairs)
+        )
     mismatches = [left["episode_index"] for left, right in pairs if structured(left) != structured(right)]
     report["structured_mismatches"] = mismatches
     if kind == "votes":
@@ -177,7 +179,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         report = compare(json.loads(Path(candidate).read_text()), json.loads(Path(control).read_text()), name)
         report["files"] = [Path(candidate).name, Path(control).name]
         comparisons.append(report)
-    noise = {item["variant"]: len(item["structured_mismatches"]) for item in comparisons if item["kind"] == "noise"}
+    noise: dict[str, int] = {}
+    for item in comparisons:
+        if item["kind"] == "noise":
+            noise[item["variant"]] = max(noise.get(item["variant"], 0), len(item["structured_mismatches"]))
     for item in comparisons:
         if item["kind"] == "noise":
             item["gates"], item["passed"] = {}, True
@@ -190,10 +195,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(summary, indent=1) + "\n")
     for item in comparisons:
-        cand, ctrl = item["candidate"], item["control"]
+        candidate_stats, control_stats = item["candidate"], item["control"]
         print(
-            f"{item['kind']:6} {item['variant']:10} {cand['mean_s']:.3f} vs {ctrl['mean_s']:.3f} s "
-            f"({item['mean_change_pct']:+.1f}%), faster {item['faster']}/{cand['episodes']}, "
+            f"{item['kind']:6} {item['variant']:10} {candidate_stats['mean_s']:.3f} vs {control_stats['mean_s']:.3f} s "
+            f"({item['mean_change_pct']:+.1f}%), faster {item['faster']}/{candidate_stats['episodes']}, "
             f"mem {item['memory_delta_gib']:+.2f} GiB, gates {item['gates']}"
         )
     return 0 if summary["passed"] else 1
