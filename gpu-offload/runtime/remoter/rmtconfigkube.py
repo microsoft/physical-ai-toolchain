@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import os
 import threading
 import traceback
@@ -10,6 +11,18 @@ from kubernetes import client, config, watch
 
 from . import rmtconfig
 from .k8sutils_compat import utils
+
+_MAX_K8S_LABEL_LENGTH = 63
+
+
+def _bounded_server_label(label: str) -> str:
+    key, separator, value = label.partition("=")
+    if not separator or len(value) <= _MAX_K8S_LABEL_LENGTH:
+        return label
+    digest = hashlib.sha256(value.encode()).hexdigest()[:8]
+    prefix_len = _MAX_K8S_LABEL_LENGTH - len(digest) - 1
+    bounded_value = f"{value[:prefix_len].rstrip('-')}-{digest}"
+    return f"{key}={bounded_value}"
 
 
 def create_client(config_file) -> client.CoreV1Api:
@@ -147,14 +160,11 @@ def watch_pods(
 
 
 def createconfig(keys: dict, locations: dict) -> dict:
-    config = {}
+    keylocations = {}
     for serverlabel, keyset in keys.items():
         for key in keyset:
-            config[key] = {"locations": {}}
-            if locations.get(serverlabel):
-                for loc in locations[serverlabel]:
-                    config[key]["locations"][loc] = 1.0 / len(locations[serverlabel])
-    return config
+            keylocations.setdefault(key, set()).update(locations.get(serverlabel, set()))
+    return {key: {"locations": {loc: 1.0 / len(keylocs) for loc in keylocs}} for key, keylocs in keylocations.items()}
 
 
 def getparam(key, config, localconfig, default):
@@ -187,7 +197,7 @@ def getserverlabel(config, loc) -> str:
     if ret:
         if loc == "client" and ret.endswith("-remote-server-client"):
             ret = ret[: -len("-remote-server-client")]
-        return ret
+        return _bounded_server_label(ret)
     raise ValueError(f"Location {loc} not found in serverstages")
 
 
@@ -216,6 +226,8 @@ def rewrite_taskconfig(taskconfig: str):
                     f"remote class {target_path} uses unsupported server remoteability fields; "
                     "use servercallablemethods"
                 )
+            if "instantiateon" in params:
+                params["serverlabels"] = [getserverlabel(cfg, loc) for loc in params["instantiateon"]]
             if "remoteloc" in params:
                 serverlabel = getserverlabel(cfg, params["remoteloc"])
                 params["serverlabel"] = serverlabel
@@ -250,13 +262,14 @@ def get_keys(cfg):
     for cls in cfg.get("remoteclasses", []):
         for target_path, params in cls.items():
             key = params.get("classkey")
-            serverlabel = params.get("serverlabel", defserverlabel)
-            if serverlabel not in keys:
-                keys[serverlabel] = set()
-            if key:
-                keys[serverlabel].add(key)
-            else:
-                keys[serverlabel].add(target_path)
+            serverlabels = params.get("serverlabels", [params.get("serverlabel", defserverlabel)])
+            for serverlabel in serverlabels:
+                if serverlabel not in keys:
+                    keys[serverlabel] = set()
+                if key:
+                    keys[serverlabel].add(key)
+                else:
+                    keys[serverlabel].add(target_path)
     return keys
 
 

@@ -21,6 +21,7 @@ def _runtime_with_task(
     runtime.tasksByName = {"task": {uid}}
     cancelled: list[uuid.UUID] = []
     runtime.cancelRemotedFunction = cancelled.append
+    runtime.reconcileMultiLocationClasses = lambda keys: None
     return runtime, uid, cancelled
 
 
