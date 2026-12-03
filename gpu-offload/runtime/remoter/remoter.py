@@ -126,6 +126,10 @@ def normalize_location(loc: str) -> str:
     return loc
 
 
+class ServerLostError(RuntimeError):
+    """The server that held this call or object went away; the caller must not retry blindly."""
+
+
 # new exception for stopped by user
 class FunctionStoppedException(Exception):
     pass
@@ -755,6 +759,11 @@ def rehydrate(
         ret = getRemotedClassFromCache(objremoted, remotedclasscache)
         if ret is not None:
             logger.debug(f"Found object with ID {objremoted.uuid_rmt0bf} of type {type(ret)} in cache")
+            # an object created over one connection may be driven over another; register it
+            # with the caller so closing the creating connection does not tear it down
+            # underneath the caller
+            if callbackOnCacheAdd is not None and localhasattr(ret, "uuid_rmt0bf"):
+                callbackOnCacheAdd(ret)
             return ret
         # if not in cache, create new instance
         rehydrated = objremoted.getinstance(loc)
@@ -1145,6 +1154,8 @@ class Remoter:
                     with self.fnlock:
                         tasks = self.tasksByName.get(k, set())
                         for uid in tasks:
+                            if self.tasks[uid].get("pinned"):
+                                continue
                             loc = self.tasks[uid]["loc"]
                             if normalize_location(loc) not in configured_locations:
                                 logger.debug(f"Cancelling function {uid} at location {loc} due to runloc change")
@@ -1224,12 +1235,22 @@ class Remoter:
             else:
                 logger.error(f"Connection {sockkey} not found in recvconn")
                 return
+        # objects another live connection still uses must survive this close
+        with self.connlock:
+            still_referenced: set[uuid.UUID] = set()
+            for other in self.recvconn.values():
+                if other["alive"]:
+                    with other["lock"]:
+                        still_referenced.update(other["classes"])
         with conn["lock"]:
             conn["alive"] = False
             for fnid, fn in conn["fns"].items():
                 logger.debug(f"Stopping function {fnid} -- {fn} since connection closed")
                 self.stopfn(fnid, fn, None)
             for classuid in conn["classes"]:
+                if classuid in still_referenced:
+                    logger.debug(f"Keeping class with ID {classuid}: another live connection uses it")
+                    continue
                 logger.debug(f"Deallocating class with ID {classuid} since connection closed")
                 self.addClassForCleanup(classuid)
 
@@ -1277,25 +1298,27 @@ class Remoter:
 
     def cleanupFunctions(self):
         while True:
-            cleanup, args = self.cleanupQueue.get()
-            if cleanup == "fn":
-                fnid, callback, result, ex, funcargs = args  # unpack the tuple
-                logger.debug(f"Cleaning up function with ID {fnid}")
-                # remove from the running tasks
-                with self.fnlock:
-                    self.runningTasks.pop(fnid, None)
-                if callback is not None:
-                    callback(fnid, result, ex, funcargs)
-            elif cleanup == "class":
-                (classuid,) = args  # unpack the tuple
-                logger.debug(f"Cleaning up class with ID {classuid}")
-                with self.fnlock:
-                    if classuid in self.remotedClasses:
-                        logger.info(f"Removing class with ID {classuid}")
-                        # remove the class from the remoted classes
-                        obj = self.remotedClasses[classuid]
-                        remotedclassmetadata.pop(obj, None)
-                        del self.remotedClasses[classuid]
+            self._cleanupOne(*self.cleanupQueue.get())
+
+    def _cleanupOne(self, cleanup: str, args: tuple):
+        # one job per call so no local keeps a released object or result alive while the
+        # loop blocks on the queue; the last object removed used to survive until the next job
+        if cleanup == "fn":
+            fnid, callback, result, ex, funcargs = args  # unpack the tuple
+            logger.debug(f"Cleaning up function with ID {fnid}")
+            # remove from the running tasks
+            with self.fnlock:
+                self.runningTasks.pop(fnid, None)
+            if callback is not None:
+                callback(fnid, result, ex, funcargs)
+        elif cleanup == "class":
+            (classuid,) = args  # unpack the tuple
+            logger.debug(f"Cleaning up class with ID {classuid}")
+            with self.fnlock:
+                obj = self.remotedClasses.pop(classuid, None)
+                if obj is not None:
+                    logger.info(f"Removing class with ID {classuid}")
+                    remotedclassmetadata.pop(obj, None)
 
     def removeFromCleanup(self, fnid: uuid.UUID):
         with self.fnlock:
@@ -1390,12 +1413,16 @@ class Remoter:
         mpresults = _mpresults
         self.funcWrap(*args, **kwargs)
 
-    def getrunloc(self, taskname, actclasskey, key, *args) -> tuple[str, uuid.UUID | None]:
+    def getrunloc(
+        self, taskname, actclasskey, key, *args, located_kwargs: dict | None = None
+    ) -> tuple[str, uuid.UUID | None]:
         isremotedclass, classuid = self.isremotedclass(args)
         if isremotedclass and args[0].failed_rmt0bf:
-            raise Exception("Class is in a failed state -- cannot run function")
+            raise ServerLostError("Class is in a failed state -- its server connection was lost")
 
-        for arg in args:
+        # keyword arguments carry located proxies too (for example an inference engine
+        # built with policy=<proxy>), so they must pin the call to the same server
+        for arg in (*args, *((located_kwargs or {}).values())):
             # if a location set, use that location & set the location for the first argument if it is a remoted class
             if localhasattr(arg, "rmtloc_rmt0bf") and arg.rmtloc_rmt0bf is not None:
                 # if any of the remoted class arguments has a location set, use that location
@@ -1570,12 +1597,17 @@ class Remoter:
                 assert False, "Single instance non-remoteable classes cannot run remoted functions"  # noqa: B011 vendored from microsoft/xavier, not refactored
         else:
             actclasskey = None
-        loc, classuid = self.getrunloc(taskname, actclasskey, key, *args)
+        loc, classuid = self.getrunloc(taskname, actclasskey, key, *args, located_kwargs=kwargs)
         if fixedloc is not None:
             loc = fixedloc  # override the location if fixedloc is provided
+        # a call bound to an explicit location or to a proxy's own server must not be
+        # cancelled when the routing table for this task is rewritten
+        pinned = fixedloc is not None or any(
+            localhasattr(value, "rmtloc_rmt0bf") and value.rmtloc_rmt0bf == loc for value in (*args, *kwargs.values())
+        )
         isasync = inspect.iscoroutinefunction(func)
         uid = uuid.uuid4()
-        taskinfo = {"loc": loc, "func_name": func_name, "args": args}
+        taskinfo = {"loc": loc, "func_name": func_name, "args": args, "pinned": pinned}
         logger.info(
             f"===Running remoted function {key} with ID {uid} -- classuid {classuid} -- location: {loc} -- async: {isasync}===="  # noqa: E501 vendored from microsoft/xavier, not refactored
         )
@@ -1629,25 +1661,34 @@ class Remoter:
                 self.fnqueueProc.putMessage(msg)
                 return True, uid, event
             else:
-                if isremotedclass and classuid in self.remotedClassesConn:
-                    assert classuid is not None
-                    logger.debug(f"Reuse connection for class {classuid} with ID {uid}")
-                    conn = self.remotedClassesConn[classuid]
-                else:
-                    if isremotedclass:  # noqa: SIM108 vendored from microsoft/xavier, not refactored
-                        obj = args[0]
-                    else:
-                        obj = None
+                obj = args[0] if isremotedclass else None
+                if isremotedclass and args[0].failed_rmt0bf:
+                    self._discardtask(taskname, uid)
+                    raise ServerLostError("Class is in a failed state -- its server connection was lost")
+                # always go through getconn: it reuses the live connection for this location
+                # and records the call ID on it, so a connection close wakes this call too.
+                # The old shortcut through remotedClassesConn skipped that bookkeeping, and a
+                # call in flight when the server died then waited forever.
+                try:
                     conn = self.getconn(loc, uid, classuid, obj)
+                except OSError as error:
+                    self._discardtask(taskname, uid)
+                    raise ServerLostError(f"Cannot reach server {loc} for {taskname}: {error}") from error
                 if isremotedclass:
                     assert classuid is not None
-                    assert not args[0].failed_rmt0bf, "Class is in a failed state -- cannot run function"
                     with self.fnlock:
-                        if classuid not in self.remotedClassesConn:
-                            self.remotedClassesConn[classuid] = conn
+                        self.remotedClassesConn[classuid] = conn
                 # send the message to the server
                 success = conn.senddata(msg)
                 return success, uid, event
+
+    def _discardtask(self, taskname: str, uid: uuid.UUID) -> None:
+        """Forget a call that never reached a server so it does not linger in the task tables."""
+        with self.fnlock:
+            self.events.pop(uid, None)
+            self.tasks.pop(uid, None)
+            if taskname in self.tasksByName:
+                self.tasksByName[taskname].discard(uid)
 
     def getResult(self, taskname, uid) -> tuple[Any, Exception | None]:
         with self.fnlock:
@@ -1677,7 +1718,9 @@ class Remoter:
                     logger.debug("Result class uuid: " + str(result.uuid_rmt0bf))
                 return result, ex
             else:
-                raise Exception(f"Function {taskname} with uid {uid} not found in results - perhaps connection closed")
+                raise ServerLostError(
+                    f"Function {taskname} with uid {uid} not found in results - the server connection closed"
+                )
 
     def multiprocHandler(self):
         while True:
@@ -1727,7 +1770,9 @@ class Remoter:
             **kwargs,
         )
         if not success:
-            raise Exception(f"Function {taskname} with uid {uid} not found in results - perhaps connection closed")
+            raise ServerLostError(
+                f"Function {taskname} with uid {uid} not found in results - the server connection closed"
+            )
         event: asyncio.Event = event
         logger.debug(f"Waiting for event with hash {hash(event)}")
         if timeout is not None:
@@ -1791,7 +1836,9 @@ class Remoter:
             **kwargs,
         )
         if not success:
-            raise Exception(f"Function {taskname} with uid {uid} not found in results - perhaps connection closed")
+            raise ServerLostError(
+                f"Function {taskname} with uid {uid} not found in results - the server connection closed"
+            )
         event: threading.Event = event
         if timeout is not None:
             completed = event.wait(timeout)
