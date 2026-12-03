@@ -51,6 +51,10 @@ below describe how each is wired.
 | `charts/sim-fleet`           | Helm chart that runs the fleet as a Job in the cluster; the controller creates its server |
 | `scripts/ship_overflow_server.sh` | Copies the workload image, checkpoint, and launcher to a Docker host and starts the overflow |
 | `scripts/fleet_view_url.sh`  | Prints the browser view address of a sim-fleet release                                |
+| `demo.py`, `config.env.example` | Drives the demo from any workstation: deploy, copy, setup, run, status, view, stop  |
+| `node/`                      | Setup, launch, and status scripts `demo.py` runs on the cluster's control-plane node    |
+| `azure/`                     | The demo on three Azure VMs: Terraform and its guide                                    |
+| `DEMO.md`                    | The demo on a lab cluster of your own, with the Azure deployment's overflow VM          |
 | `scripts/build_leisaac_image.sh` | Builds the leisaac fleet image from upstream leisaac plus `docker/leisaac.patch`     |
 | `results/`                   | Example camera frames from the scenes, used as illustrations below                 |
 

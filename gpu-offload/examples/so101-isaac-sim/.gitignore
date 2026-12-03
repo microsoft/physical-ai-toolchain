@@ -1,0 +1,4 @@
+# demo.py settings and node addresses (see config.env.example)
+config.env
+nodes.json
+__pycache__/
