@@ -1,7 +1,7 @@
 ---
 title: Xavier Porting Notes
 description: Decisions and deviations during GPU-offload port
-ms.date: 2026-11-23
+ms.date: 2026-11-30
 ms.topic: guidance
 ---
 
@@ -107,6 +107,23 @@ Validate the schema and bounds in custom decoders. Keep them limited to reconstr
 the expected data type. A decoder is trusted endpoint code; generic wire-selected
 constructor calls are unsupported. Rebuild and roll out both client and server images
 with this runtime and any required registrations.
+
+### Payload Size Limits
+
+Each message is limited to 8 MiB encoded, and each bytes value or tensor inside it to
+8 MiB. A receiver buffers a whole message before decoding it, so these limits bound
+the memory an authenticated peer can make it allocate. Policies with several
+full-size camera frames, such as four 480x640 float32 cameras, need more. Two
+environment variables raise the limits:
+
+- `REMOTER_MAX_ENCODED_BYTES` sets the limit per message.
+- `REMOTER_MAX_BYTES_LENGTH` sets the limit per value and cannot exceed the message limit.
+  When only the message limit is lowered below 8 MiB, the value limit follows it.
+
+Both accept 1 byte to 256 MiB. The runtime reads them once at startup, and an invalid
+value stops the process with an error. The codec and the TCP and UDP transports share
+the configured limits. Set the same values on clients and servers, because senders
+refuse messages over the limit as well as receivers.
 
 ## Deviation 2: Remove Node-Agent and HostPath Mounts
 
