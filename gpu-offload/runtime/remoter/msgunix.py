@@ -7,7 +7,7 @@ import socketserver
 import threading
 from collections.abc import Callable
 
-from . import msgtcp
+from . import msgsock, msgtcp
 from .k8sutils_compat import utils
 from .msgsock import Messenger, logger
 
@@ -37,6 +37,8 @@ class MessengerUnix(msgtcp.MessengerTCP):
         handlefn: Callable[[bytes, Messenger, str], None] | None = None,
         closefn: Callable[[Messenger, str], None] | None = None,
         startrecvthread: bool = False,
+        *,
+        msgkey: bytes | object | None = msgsock._PROCESS_KEY,
     ):
         if sock is None:
             # create socket and connect to server
@@ -60,7 +62,7 @@ class MessengerUnix(msgtcp.MessengerTCP):
             sock.connect(path)
             startrecvthread = True  # for client side, always start recv thread
 
-        super().__init__(sock, ep, initfn, handlefn, closefn, startrecvthread)
+        super().__init__(sock, ep, initfn, handlefn, closefn, startrecvthread, msgkey=msgkey)
 
 
 class MessageServerUnix(socketserver.ThreadingUnixStreamServer):

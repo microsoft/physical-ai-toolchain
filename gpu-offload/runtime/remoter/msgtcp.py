@@ -143,6 +143,8 @@ class MessengerTCP(Messenger):
         handlefn: Callable[[bytes, Messenger, str], None] | None = None,
         closefn: Callable[[Messenger, str], None] | None = None,
         startrecvthread: bool = False,
+        *,
+        msgkey: bytes | object | None = msgsock._PROCESS_KEY,
     ):
         if sock is None:
             # create socket and connect to server
@@ -170,7 +172,7 @@ class MessengerTCP(Messenger):
         # OpenSSL call on a TLS socket therefore runs under this lock; the reader waits for
         # data with select on the file descriptor, which needs no lock.
         self._ssl_lock = threading.Lock()
-        super().__init__(ep, initfn, handlefn, closefn)
+        super().__init__(ep, initfn, handlefn, closefn, msgkey=msgkey)
         self.state = MessengerTCP.GetLen
         self.curmsg = bytearray()
         if startrecvthread:

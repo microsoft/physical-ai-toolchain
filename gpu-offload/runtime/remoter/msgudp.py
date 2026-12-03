@@ -77,6 +77,8 @@ class MessengerUDP(Messenger):
         initfn: Callable[[Messenger, str], None] | None = None,
         handlefn: Callable[[bytes, Messenger, str], None] | None = None,
         closefn: Callable[[Messenger, str], None] | None = None,
+        *,
+        msgkey: bytes | object | None = msgsock._PROCESS_KEY,
     ):
         # of form udp://host:port
         assert ep.startswith("udp://"), "Invalid endpoint for MessengerUDP, must start with udp://"
@@ -107,7 +109,7 @@ class MessengerUDP(Messenger):
         self.addr = (self.host, self.port)
         hostip = socket.gethostbyname(self.host)
         self.ipaddr = (hostip, self.port)
-        super().__init__(ep, initfn, handlefn, closefn)
+        super().__init__(ep, initfn, handlefn, closefn, msgkey=msgkey)
         self.curmsg = b""
         self.ep = ep
         self.messageindex = 0

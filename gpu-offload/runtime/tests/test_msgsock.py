@@ -194,6 +194,93 @@ def test_replayed_authenticated_message_is_rejected_before_handler(monkeypatch) 
     client_sock.close()
 
 
+def _framed(messenger: MessengerTCP, payload: bytes) -> bytes:
+    frame = messenger.data + payload
+    return len(frame).to_bytes(4, "big") + frame
+
+
+def _receiving_messenger(sock: socket.socket, handled: list[bytes], closed: threading.Event, **kwargs) -> MessengerTCP:
+    return MessengerTCP(
+        sock,
+        "tcp://per-connection-key:1",
+        handlefn=lambda data, _messenger, _endpoint: handled.append(data),
+        closefn=lambda _messenger, _endpoint: closed.set(),
+        **kwargs,
+    )
+
+
+def test_messenger_copies_the_process_key_at_construction(monkeypatch) -> None:
+    key = secrets.token_bytes(32)
+    monkeypatch.setattr(msgsock, "msgkey", key)
+    client_sock, server_sock = socket.socketpair()
+    messenger = MessengerTCP(server_sock, "tcp://copy:1")
+    monkeypatch.setattr(msgsock, "msgkey", None)  # later changes to the process key do not reach live connections
+    assert messenger.msgkey == key
+    messenger.close()
+    client_sock.close()
+
+
+def test_connection_key_overrides_the_process_key(monkeypatch) -> None:
+    process_key, connection_key = secrets.token_bytes(32), secrets.token_bytes(32)
+    monkeypatch.setattr(msgsock, "msgkey", process_key)
+    client_sock, server_sock = socket.socketpair()
+    handled: list[bytes] = []
+    closed = threading.Event()
+    messenger = _receiving_messenger(server_sock, handled, closed, msgkey=connection_key)
+    thread = threading.Thread(target=messenger.recvthread)
+    thread.start()
+
+    client_sock.sendall(_framed(messenger, encryptMessage(b"for this connection", connection_key)))
+    deadline = threading.Event()
+    for _ in range(50):
+        if handled:
+            break
+        deadline.wait(0.05)
+    assert handled == [b"for this connection"]
+
+    # a frame under the process key is a foreign frame on this connection and closes it
+    client_sock.sendall(_framed(messenger, encryptMessage(b"under the process key", process_key)))
+    assert closed.wait(timeout=2)
+    thread.join(timeout=2)
+    assert handled == [b"for this connection"]
+    client_sock.close()
+
+
+def test_connection_without_key_speaks_plaintext_even_when_the_process_has_one(monkeypatch) -> None:
+    monkeypatch.setattr(msgsock, "msgkey", secrets.token_bytes(32))
+    client_sock, server_sock = socket.socketpair()
+    handled: list[bytes] = []
+    closed = threading.Event()
+    messenger = _receiving_messenger(server_sock, handled, closed, msgkey=None)
+    thread = threading.Thread(target=messenger.recvthread)
+    thread.start()
+
+    client_sock.sendall(_framed(messenger, b"plain on purpose"))
+    for _ in range(50):
+        if handled:
+            break
+        closed.wait(0.05)
+    assert handled == [b"plain on purpose"]
+    assert messenger.msgkey is None
+    client_sock.close()
+    assert closed.wait(timeout=2)
+    thread.join(timeout=2)
+
+
+def test_senddata_encrypts_with_the_connection_key(monkeypatch) -> None:
+    monkeypatch.setattr(msgsock, "msgkey", None)
+    connection_key = secrets.token_bytes(32)
+    client_sock, server_sock = socket.socketpair()
+    messenger = MessengerTCP(server_sock, "tcp://sender:1", msgkey=connection_key)
+    assert messenger.senddata(b"hello") is True
+    raw = client_sock.recv(4096)
+    frame = raw[4:]
+    assert frame[:1] == messenger.data
+    assert decryptMessage(frame[1:], connection_key) == b"hello"
+    messenger.close()
+    client_sock.close()
+
+
 def test_aes_gcm_rejects_new_frames_when_replay_cache_full(monkeypatch: pytest.MonkeyPatch) -> None:
     key = secrets.token_bytes(32)
     monkeypatch.setattr(
