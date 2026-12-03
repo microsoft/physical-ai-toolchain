@@ -55,6 +55,15 @@ class _FakeCoreApi:
         self.secrets.pop((namespace, name), None)
         self.actions.append(("delete-secret", namespace, name))
 
+    def patch_namespaced_secret(self, name, namespace, body):
+        current = self.secrets[(namespace, name)]
+        for field, value in copy.deepcopy(body).items():
+            if isinstance(value, dict):
+                current.setdefault(field, {}).update(value)
+            else:
+                current[field] = value
+        self.actions.append(("patch-secret", namespace, name))
+
 
 class _FakeAppsApi:
     def __init__(self, *, parent_deployments=None, parent_statefulsets=None, deployments=None):
@@ -1350,3 +1359,379 @@ def test_forbidden_mutations_are_not_applied():
     assert obj["spec"].get("serviceAccountName") == "existing-sa"
     assert all("hostPath" not in volume for volume in obj["spec"].get("volumes", []))
     assert obj["spec"]["containers"][0]["securityContext"]["runAsUser"] == 1000
+
+
+def _tls_workload():
+    deploy = _base_workload()
+    deploy["metadata"]["labels"] = {"xavier": "true"}
+    deploy["metadata"]["annotations"] = {"xavierconfig": "remoteablecm: client-cm\ntls: true\n"}
+    return deploy
+
+
+def _load_cert(secret, name):
+    from cryptography import x509
+
+    return x509.load_pem_x509_certificate(base64.b64decode(secret["data"][name]))
+
+
+def test_validate_xavier_config_tls_is_top_level_and_turns_the_message_layer_off():
+    mod = _load_mutate_module()
+    with_tls = mod.validate_xavier_config(
+        {"remoteablecm": "cm", "tls": "true", "serverstages": [{"name": "gpu"}]},
+        source="annotation",
+        require_remoteablecm=True,
+    )
+    both = mod.validate_xavier_config(
+        {"remoteablecm": "cm", "tls": True, "encryption": True, "serverstages": [{"name": "gpu"}]},
+        source="annotation",
+        require_remoteablecm=True,
+    )
+    without = mod.validate_xavier_config(
+        {"remoteablecm": "cm", "serverstages": [{"name": "gpu"}]}, source="annotation", require_remoteablecm=True
+    )
+
+    assert with_tls["tls"] is True and with_tls["encryption"] is False
+    assert both["tls"] is True and both["encryption"] is True
+    assert without["tls"] is False and without["encryption"] is True
+    with pytest.raises(mod.XavierConfigError, match="top-level setting"):
+        mod.validate_xavier_config(
+            {"remoteablecm": "cm", "serverstages": [{"name": "gpu", "tls": True}]},
+            source="annotation",
+            require_remoteablecm=True,
+        )
+
+
+def test_do_mutate_mounts_the_tls_secret_and_skips_the_key_secret():
+    mod = _load_mutate_module()
+    deploy = _tls_workload()
+    changed = mod.DoMutate(deploy, strict=True, resolved_config={"remoteablecm": "client-cm", "tls": True})
+    pod_spec = deploy["spec"]["template"]["spec"]
+    container = pod_spec["containers"][0]
+
+    assert changed is True
+    tls_volume = next(volume for volume in pod_spec["volumes"] if volume["name"] == mod.REMOTER_TLS_VOLUME_NAME)
+    assert tls_volume["secret"]["secretName"] == "client-deployment-remoter-tls"
+    assert not any(volume["name"] == mod.REMOTER_KEY_VOLUME_NAME for volume in pod_spec["volumes"])
+    mount = next(mount for mount in container["volumeMounts"] if mount["name"] == mod.REMOTER_TLS_VOLUME_NAME)
+    assert mount["mountPath"] == mod.REMOTER_TLS_MOUNT_PATH and mount["readOnly"] is True
+    for name, value in mod.REMOTER_TLS_ENV.items():
+        assert mod.get_env_var(container, name) == value
+    assert mod.get_env_var(container, "REMOTER_KEY_FILE") is None
+    assert mod.has_tls_secret_mount(pod_spec, container, "client-deployment-remoter-tls") is True
+
+
+def test_reconcile_object_issues_a_workload_certificate_from_the_controller_ca(monkeypatch):
+    mod = _load_mutate_module()
+    monkeypatch.setenv(mod.CONTROLLER_NAMESPACE_ENV, "xavier-platform")
+    deploy = _tls_workload()
+    mod.DoMutate(deploy, strict=True, resolved_config={"remoteablecm": "client-cm", "tls": True})
+    deploy["spec"]["template"]["spec"]["containers"][0]["env"].append({"name": "REMOTERPORT", "value": "30001"})
+    core_api = _FakeCoreApi({("default", "client-cm"): {"remote.yaml": 'tls: true\nserverstages:\n  - name: ""\n'}})
+    apps_api = _FakeAppsApi()
+    batch_api = _FakeBatchApi()
+
+    first = mod.reconcile_object(deploy, core_api=core_api, apps_api=apps_api, batch_api=batch_api)
+
+    assert first["client-deployment-remoter-tls"] == "created"
+    assert "client-deployment-remoter-key" not in first  # tls replaces the message-layer key
+    ca_secret = core_api.secrets[("xavier-platform", mod.DEFAULT_TLS_CA_SECRET_NAME)]
+    assert ca_secret["metadata"]["labels"] == {mod.XAVIER_TLS_CA_SECRET_LABEL: "true"}
+    workload_secret = core_api.secrets[("default", "client-deployment-remoter-tls")]
+    assert workload_secret["type"] == "kubernetes.io/tls"
+    assert workload_secret["metadata"]["ownerReferences"][0]["name"] == "client"
+    assert set(workload_secret["data"]) == {"ca.crt", "tls.crt", "tls.key"}
+
+    ca_cert = _load_cert(ca_secret, "ca.crt")
+    leaf = _load_cert(workload_secret, "tls.crt")
+    assert leaf.issuer == ca_cert.subject
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    ca_cert.public_key().verify(leaf.signature, leaf.tbs_certificate_bytes, ec.ECDSA(leaf.signature_hash_algorithm))
+    assert workload_secret["data"]["ca.crt"] == ca_secret["data"]["ca.crt"]
+
+    server = apps_api.deployments[("default", "client-remote-server")]
+    server_spec = server["spec"]["template"]["spec"]
+    server_container = server_spec["containers"][0]
+    assert any(volume["name"] == mod.REMOTER_TLS_VOLUME_NAME for volume in server_spec["volumes"])
+    assert not any(volume["name"] == mod.REMOTER_KEY_VOLUME_NAME for volume in server_spec["volumes"])
+    for name, value in mod.REMOTER_TLS_ENV.items():
+        assert mod.get_env_var(server_container, name) == value
+    assert mod.get_env_var(server_container, "REMOTER_KEY_FILE") is None
+
+    second = mod.reconcile_object(deploy, core_api=core_api, apps_api=apps_api, batch_api=batch_api)
+    assert second["client-deployment-remoter-tls"] == "unchanged"
+    assert core_api.secrets[("default", "client-deployment-remoter-tls")]["data"] == workload_secret["data"]
+
+
+def test_two_workloads_share_one_ca(monkeypatch):
+    mod = _load_mutate_module()
+    monkeypatch.setenv(mod.CONTROLLER_NAMESPACE_ENV, "xavier-platform")
+    core_api = _FakeCoreApi({("default", "client-cm"): {"remote.yaml": 'tls: true\nserverstages:\n  - name: ""\n'}})
+    issuers = []
+    for name in ("robot-a", "robot-b"):
+        deploy = _tls_workload()
+        deploy["metadata"]["name"] = name
+        mod.DoMutate(deploy, strict=True, resolved_config={"remoteablecm": "client-cm", "tls": True})
+        deploy["spec"]["template"]["spec"]["containers"][0]["env"].append({"name": "REMOTERPORT", "value": "30001"})
+        mod.reconcile_object(deploy, core_api=core_api, apps_api=_FakeAppsApi(), batch_api=_FakeBatchApi())
+        issuers.append(_load_cert(core_api.secrets[("default", f"{name}-deployment-remoter-tls")], "tls.crt").issuer)
+    assert issuers[0] == issuers[1]
+    assert (
+        sum(
+            1
+            for action in core_api.actions
+            if action == ("create-secret", "xavier-platform", mod.DEFAULT_TLS_CA_SECRET_NAME)
+        )
+        == 1
+    )
+
+
+def test_reconcile_object_rejects_tls_secret_owned_by_another_workload(monkeypatch):
+    mod = _load_mutate_module()
+    monkeypatch.setenv(mod.CONTROLLER_NAMESPACE_ENV, "xavier-platform")
+    deploy = _tls_workload()
+    mod.DoMutate(deploy, strict=True, resolved_config={"remoteablecm": "client-cm", "tls": True})
+    deploy["spec"]["template"]["spec"]["containers"][0]["env"].append({"name": "REMOTERPORT", "value": "30001"})
+    stranger = copy.deepcopy(deploy)
+    stranger["metadata"]["uid"] = "someone-else"
+    core_api = _FakeCoreApi({("default", "client-cm"): {"remote.yaml": 'tls: true\nserverstages:\n  - name: ""\n'}})
+    mod.reconcile_object(stranger, core_api=core_api, apps_api=_FakeAppsApi(), batch_api=_FakeBatchApi())
+    with pytest.raises(mod.XavierConfigError, match="not owned by"):
+        mod.reconcile_object(deploy, core_api=core_api, apps_api=_FakeAppsApi(), batch_api=_FakeBatchApi())
+
+
+def test_reconcile_object_rejects_tls_mismatch_with_the_admitted_client(monkeypatch):
+    mod = _load_mutate_module()
+    monkeypatch.setenv(mod.CONTROLLER_NAMESPACE_ENV, "xavier-platform")
+    deploy = _tls_workload()
+    mod.DoMutate(deploy, strict=True, resolved_config={"remoteablecm": "client-cm", "tls": False})  # admitted plain
+    deploy["spec"]["template"]["spec"]["containers"][0]["env"].append({"name": "REMOTERPORT", "value": "30001"})
+    core_api = _FakeCoreApi({("default", "client-cm"): {"remote.yaml": 'tls: true\nserverstages:\n  - name: ""\n'}})
+    with pytest.raises(mod.XavierConfigError, match="tls setting does not match"):
+        mod.reconcile_object(deploy, core_api=core_api, apps_api=_FakeAppsApi(), batch_api=_FakeBatchApi())
+
+
+def _ca_and_leaf(mod):
+    from cryptography import x509
+
+    ca_cert_pem, ca_key_pem = mod.generate_ca()
+    cert_pem, _ = mod.issue_workload_certificate(ca_cert_pem, ca_key_pem, "robot", "robots")
+    return ca_cert_pem, ca_key_pem, x509.load_pem_x509_certificate(cert_pem), cert_pem
+
+
+def test_certificates_carry_the_key_identifiers_strict_verifiers_need():
+    from cryptography import x509
+
+    mod = _load_mutate_module()
+    ca_cert_pem, _, leaf, _ = _ca_and_leaf(mod)
+    ca = x509.load_pem_x509_certificate(ca_cert_pem)
+    ski = ca.extensions.get_extension_for_class(x509.SubjectKeyIdentifier).value
+    aki = leaf.extensions.get_extension_for_class(x509.AuthorityKeyIdentifier).value
+    assert aki.key_identifier == ski.digest
+    leaf.extensions.get_extension_for_class(x509.SubjectKeyIdentifier)
+    assert leaf.extensions.get_extension_for_class(x509.KeyUsage).value.digital_signature
+
+
+def _leaf(ca_cert_pem, ca_key_pem, *, age_days, lifetime_days, key_identifiers=True):
+    import datetime as dt
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    ca = x509.load_pem_x509_certificate(ca_cert_pem)
+    ca_key = serialization.load_pem_private_key(ca_key_pem, password=None)
+    key = ec.generate_private_key(ec.SECP256R1())
+    start = dt.datetime.now(dt.UTC) - dt.timedelta(days=age_days)
+    builder = (
+        x509.CertificateBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "robot")]))
+        .issuer_name(ca.subject)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(start)
+        .not_valid_after(start + dt.timedelta(days=lifetime_days))
+    )
+    if key_identifiers:
+        builder = builder.add_extension(
+            x509.AuthorityKeyIdentifier.from_issuer_public_key(ca.public_key()), critical=False
+        )
+    return builder.sign(ca_key, hashes.SHA256()).public_bytes(serialization.Encoding.PEM)
+
+
+def test_when_a_workload_certificate_is_issued_again():
+    mod = _load_mutate_module()
+    ca_cert_pem, ca_key_pem, _, cert_pem = _ca_and_leaf(mod)
+    assert mod.certificate_needs_reissue(cert_pem, ca_cert_pem, ca_cert_pem) is None
+    near_end = _leaf(ca_cert_pem, ca_key_pem, age_days=340, lifetime_days=365)
+    assert "expires" in mod.certificate_needs_reissue(near_end, ca_cert_pem, ca_cert_pem)
+    short_but_fresh = _leaf(ca_cert_pem, ca_key_pem, age_days=1, lifetime_days=30)
+    assert mod.certificate_needs_reissue(short_but_fresh, ca_cert_pem, ca_cert_pem) is None
+    no_aki = _leaf(ca_cert_pem, ca_key_pem, age_days=1, lifetime_days=365, key_identifiers=False)
+    assert "authority key identifier" in mod.certificate_needs_reissue(no_aki, ca_cert_pem, ca_cert_pem)
+    other_ca_pem, _ = mod.generate_ca()
+    assert "CA certificate changed" in mod.certificate_needs_reissue(cert_pem, other_ca_pem, ca_cert_pem)
+    assert "not issued by the current CA" in mod.certificate_needs_reissue(cert_pem, other_ca_pem, other_ca_pem)
+    # the runtime checks a peer's namespace: a certificate must name the one it is used in
+    assert mod.certificate_needs_reissue(cert_pem, ca_cert_pem, ca_cert_pem, "robots") is None
+    assert "namespace other" in mod.certificate_needs_reissue(cert_pem, ca_cert_pem, ca_cert_pem, "other")
+    assert "namespace robots" in mod.certificate_needs_reissue(short_but_fresh, ca_cert_pem, ca_cert_pem, "robots")
+
+
+def test_workload_certificates_name_their_namespace():
+    from cryptography import x509
+
+    mod = _load_mutate_module()
+    _, _, leaf, _ = _ca_and_leaf(mod)
+    names = leaf.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    assert names.get_values_for_type(x509.DNSName) == ["robot"]
+    assert names.get_values_for_type(x509.UniformResourceIdentifier) == [
+        "spiffe://xavier.offload/ns/robots/workload/robot"
+    ]
+
+
+def test_the_ca_secret_namespace_is_configurable(monkeypatch):
+    mod = _load_mutate_module()
+    monkeypatch.setenv(mod.CONTROLLER_NAMESPACE_ENV, "xavier-platform")
+    monkeypatch.delenv(mod.TLS_CA_NAMESPACE_ENV, raising=False)
+    assert mod.tls_ca_namespace() == "xavier-platform"
+    monkeypatch.setenv(mod.TLS_CA_NAMESPACE_ENV, "xavier-ca")
+    core_api = _FakeCoreApi()
+    mod.ensure_offload_ca(core_api)
+    assert ("xavier-ca", mod.DEFAULT_TLS_CA_SECRET_NAME) in core_api.secrets
+    assert not any(namespace == "xavier-platform" for namespace, _ in core_api.secrets)
+
+
+def test_reconcile_renews_a_certificate_near_its_end(monkeypatch):
+    mod = _load_mutate_module()
+    monkeypatch.setenv(mod.CONTROLLER_NAMESPACE_ENV, "xavier-platform")
+    deploy = _tls_workload()
+    mod.DoMutate(deploy, strict=True, resolved_config={"remoteablecm": "client-cm", "tls": True})
+    deploy["spec"]["template"]["spec"]["containers"][0]["env"].append({"name": "REMOTERPORT", "value": "30001"})
+    core_api = _FakeCoreApi({("default", "client-cm"): {"remote.yaml": 'tls: true\nserverstages:\n  - name: ""\n'}})
+    apps_api = _FakeAppsApi()
+    mod.reconcile_object(deploy, core_api=core_api, apps_api=apps_api, batch_api=_FakeBatchApi())
+    ca_secret = core_api.secrets[("xavier-platform", mod.DEFAULT_TLS_CA_SECRET_NAME)]
+    ca_cert_pem = base64.b64decode(ca_secret["data"]["ca.crt"])
+    ca_key_pem = base64.b64decode(ca_secret["data"]["tls.key"])
+    secret = core_api.secrets[("default", "client-deployment-remoter-tls")]
+    old = _leaf(ca_cert_pem, ca_key_pem, age_days=340, lifetime_days=365)
+    secret["data"]["tls.crt"] = base64.b64encode(old).decode("ascii")
+
+    outcomes = mod.reconcile_object(deploy, core_api=core_api, apps_api=apps_api, batch_api=_FakeBatchApi())
+
+    assert outcomes["client-deployment-remoter-tls"] == "renewed"
+    renewed = core_api.secrets[("default", "client-deployment-remoter-tls")]
+    assert renewed["metadata"]["ownerReferences"][0]["name"] == "client"
+    assert (
+        mod.certificate_needs_reissue(
+            base64.b64decode(renewed["data"]["tls.crt"]),
+            ca_cert_pem,
+            base64.b64decode(renewed["data"]["ca.crt"]),
+            "default",
+        )
+        is None
+    )
+
+
+def test_reconcile_renews_a_certificate_that_names_no_namespace(monkeypatch):
+    """Certificates from before the namespace check are replaced on the next reconcile."""
+    mod = _load_mutate_module()
+    monkeypatch.setenv(mod.CONTROLLER_NAMESPACE_ENV, "xavier-platform")
+    deploy = _tls_workload()
+    mod.DoMutate(deploy, strict=True, resolved_config={"remoteablecm": "client-cm", "tls": True})
+    deploy["spec"]["template"]["spec"]["containers"][0]["env"].append({"name": "REMOTERPORT", "value": "30001"})
+    core_api = _FakeCoreApi({("default", "client-cm"): {"remote.yaml": 'tls: true\nserverstages:\n  - name: ""\n'}})
+    apps_api = _FakeAppsApi()
+    mod.reconcile_object(deploy, core_api=core_api, apps_api=apps_api, batch_api=_FakeBatchApi())
+    ca_secret = core_api.secrets[("xavier-platform", mod.DEFAULT_TLS_CA_SECRET_NAME)]
+    ca_cert_pem = base64.b64decode(ca_secret["data"]["ca.crt"])
+    ca_key_pem = base64.b64decode(ca_secret["data"]["tls.key"])
+    secret = core_api.secrets[("default", "client-deployment-remoter-tls")]
+    assert (
+        mod.reconcile_object(deploy, core_api=core_api, apps_api=apps_api, batch_api=_FakeBatchApi())[
+            "client-deployment-remoter-tls"
+        ]
+        == "unchanged"
+    )
+    fresh_but_bare = _leaf(ca_cert_pem, ca_key_pem, age_days=1, lifetime_days=365)
+    secret["data"]["tls.crt"] = base64.b64encode(fresh_but_bare).decode("ascii")
+
+    outcomes = mod.reconcile_object(deploy, core_api=core_api, apps_api=apps_api, batch_api=_FakeBatchApi())
+
+    assert outcomes["client-deployment-remoter-tls"] == "renewed"
+
+
+def test_a_ca_without_a_key_identifier_is_upgraded_and_keeps_its_certificates_valid(monkeypatch):
+    import datetime as dt
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    mod = _load_mutate_module()
+    monkeypatch.setenv(mod.CONTROLLER_NAMESPACE_ENV, "xavier-platform")
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "xavier-offload-ca")])
+    now = dt.datetime.now(dt.UTC)
+    legacy = (
+        x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+        .serial_number(x509.random_serial_number()).not_valid_before(now).not_valid_after(now + dt.timedelta(days=10))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+        .sign(key, hashes.SHA256()).public_bytes(serialization.Encoding.PEM)
+    )  # fmt: skip
+    key_pem = key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    )
+    old_leaf_pem, _ = mod.issue_workload_certificate(legacy, key_pem, "robot", "robots")
+    secret_name = mod.DEFAULT_TLS_CA_SECRET_NAME
+    core_api = _FakeCoreApi(
+        secrets={
+            ("xavier-platform", secret_name): {
+                "metadata": {"name": secret_name},
+                "data": {
+                    "ca.crt": base64.b64encode(legacy).decode("ascii"),
+                    "tls.key": base64.b64encode(key_pem).decode("ascii"),
+                },
+            }
+        }
+    )
+
+    cert_pem, _ = mod.ensure_offload_ca(core_api)
+
+    upgraded = x509.load_pem_x509_certificate(cert_pem)
+    upgraded.extensions.get_extension_for_class(x509.SubjectKeyIdentifier)
+    assert upgraded.subject == name and upgraded.public_key() == key.public_key()
+    assert base64.b64decode(core_api.secrets[("xavier-platform", secret_name)]["data"]["ca.crt"]) == cert_pem
+    x509.load_pem_x509_certificate(old_leaf_pem).verify_directly_issued_by(upgraded)
+    assert mod.ensure_offload_ca(core_api)[0] == cert_pem, "upgraded once"
+
+
+def test_a_ca_created_concurrently_by_another_replica_is_used(monkeypatch):
+    mod = _load_mutate_module()
+    monkeypatch.setenv(mod.CONTROLLER_NAMESPACE_ENV, "xavier-platform")
+    theirs_cert, theirs_key = mod.generate_ca()
+
+    class _RacingCoreApi(_FakeCoreApi):
+        def create_namespaced_secret(self, namespace, body):
+            # the other replica's Secret lands between our read and our create
+            self.secrets[(namespace, body["metadata"]["name"])] = {
+                "metadata": {"name": body["metadata"]["name"]},
+                "data": {
+                    "ca.crt": base64.b64encode(theirs_cert).decode(),
+                    "tls.key": base64.b64encode(theirs_key).decode(),
+                },
+            }
+            raise client.exceptions.ApiException(status=409)
+
+    assert mod.ensure_offload_ca(_RacingCoreApi()) == (theirs_cert, theirs_key)
+
+
+@pytest.mark.parametrize("days", ["0", "1", "soon", ""])
+def test_an_invalid_certificate_lifetime_is_a_config_error(monkeypatch, days):
+    mod = _load_mutate_module()
+    monkeypatch.setenv(mod.TLS_CERT_DAYS_ENV, days)
+    with pytest.raises(mod.XavierConfigError, match="XAVIER_TLS_CERT_DAYS"):
+        mod.workload_certificate_days()

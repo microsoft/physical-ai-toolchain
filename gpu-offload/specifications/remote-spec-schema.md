@@ -1,7 +1,7 @@
 ---
 title: remote.yaml Schema
 description: Schema and examples for remote.yaml offload specification
-ms.date: 2026-11-03
+ms.date: 2026-12-03
 ms.topic: reference
 ---
 
@@ -34,14 +34,15 @@ keeps the robot container lightweight while GPU capacity is reserved for inferen
 configured without `serverstages`, the controller materializes the default
 unnamed stage.
 
-| Key              | Type             | Required | Purpose                                               |
-|------------------|------------------|----------|-------------------------------------------------------|
-| `serverstages`   | list of objects  | No       | Define named GPU worker pods                          |
-| `remoteclasses`  | list of mappings | No       | Classes whose methods execute in stages               |
-| `remotefuncs`    | list of mappings | No       | Functions that execute in stages                      |
-| `allowedmodules` | list of strings  | No       | Permit additional runtime module imports              |
-| `encryption`     | boolean          | No       | Encrypt and authenticate RPC payloads; default `true` |
-| `networkPolicy`  | boolean          | No       | Restrict server ingress to the namespace              |
+| Key              | Type             | Required | Purpose                                                                             |
+|------------------|------------------|----------|-------------------------------------------------------------------------------------|
+| `serverstages`   | list of objects  | No       | Define named GPU worker pods                                                        |
+| `remoteclasses`  | list of mappings | No       | Classes whose methods execute in stages                                             |
+| `remotefuncs`    | list of mappings | No       | Functions that execute in stages                                                    |
+| `allowedmodules` | list of strings  | No       | Permit additional runtime module imports                                            |
+| `encryption`     | boolean          | No       | Encrypt and authenticate RPC payloads; default `true`, or `false` when `tls` is set |
+| `tls`            | boolean or map   | No       | Mutual TLS on TCP connections, and keys for Zenoh connections; see [tls](#tls)      |
+| `networkPolicy`  | boolean          | No       | Restrict server ingress to the namespace                                            |
 
 ## networkPolicy
 
@@ -103,6 +104,52 @@ changing the ConfigMap does not mutate an existing client pod template.
 Set `encryption: false` only for trusted development environments that require
 plaintext RPC. NetworkPolicy isolation does not authenticate same-namespace
 peers and does not replace transport authentication.
+
+## tls
+
+`tls` puts every TCP connection between a client and its servers behind mutual
+TLS 1.3. Each process presents one certificate as server and as client and
+verifies the peer's chain against the same authority. Identity comes from the
+certificate, not from a key shared by one workload, so a server can accept
+clients from other workloads and a client can trust a server outside the
+cluster. One CA may sign for a whole cluster, so the chain alone is not
+enough: certificates name their namespace in a URI SAN
+(`spiffe://xavier.offload/ns/<namespace>/...`), and both ends accept a peer
+only from their own namespace. `REMOTER_TLS_PEER_NAMESPACES` (comma-separated,
+`*` for any) adds namespaces. Certificates that name no namespace accept only
+each other.
+
+| Key               | Value                                                                       |
+|-------------------|-----------------------------------------------------------------------------|
+| `true`            | Read the paths from `REMOTER_TLS_CA`, `REMOTER_TLS_CERT`, `REMOTER_TLS_KEY` |
+| `ca`              | PEM bundle the peer's certificate must chain to                             |
+| `cert`, `key`     | This process's PEM certificate and private key                              |
+| `verify_hostname` | Check the server name against its certificate; default `false`              |
+
+Hostname verification is off by default because servers are addressed by pod
+or host IP; enable it when servers have stable names in their certificates.
+With `tls` set, the AES-GCM message layer is redundant and `encryption`
+defaults to `false`; set `encryption: true` alongside `tls` to run both. TLS
+covers the TCP transport; unix sockets stay local and UDP is not wrapped.
+Zenoh connections cross a router, so with `tls` each one agrees on its own
+AES-GCM key, signed with both sides' certificates, and frames are encrypted
+end to end, with the same namespace check (see Zenoh Locations in
+[XAVIER-PORTING.md](../XAVIER-PORTING.md)). The mapping form is for runtimes
+that read `remote.yaml` themselves; the controller accepts only `true` or
+`false`, issues each workload a certificate, and mounts it (see Workload
+certificates in [gpu-offload.specification.md](./gpu-offload.specification.md)).
+Opening a connection costs one handshake, about 1.7 ms on loopback, and per
+frame TLS costs no more than the AES-GCM layer it replaces.
+
+`tls` is a top-level workload setting, like `encryption`. Configure it before
+creating the workload; changing it needs the workload to be recreated.
+
+```yaml
+tls: true
+serverstages:
+  - name: gpu
+    perclient: false
+```
 
 ## allowedmodules
 
