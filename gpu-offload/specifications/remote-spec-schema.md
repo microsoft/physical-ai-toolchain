@@ -406,19 +406,20 @@ The following fields in the ConfigMap annotation are deprecated in favor of
 per-stage configuration. They are currently used by the controller but should
 not be relied upon in new code.
 
-| Field                | Type                | Implemented | Purpose                                                             |
-|----------------------|---------------------|-------------|---------------------------------------------------------------------|
-| `serverimage`        | string              | Implemented | Image for server deployment                                         |
-| `serverreplicas`     | integer             | Implemented | Number of deployment replicas                                       |
-| `nodeSelector`       | map or list of maps | Implemented | Node selection for server pods; one Deployment per list entry       |
-| `securityContext`    | object              | Implemented | Validated security context for containers                           |
-| `env`                | list                | Implemented | Environment variables for containers                                |
-| `remoteableenv`      | list                | Implemented | Client env var names allowed onto server                            |
-| `noserverdeployment` | boolean             | Implemented | Skip server deployment creation                                     |
-| `shareable`          | boolean             | Implemented | Server outlives its creator for joined clients (stage, needs `tls`) |
-| `sharedworkload`     | string              | Implemented | Join that workload's shareable server as an owner (stage)           |
-| `remoteablecm`       | string              | Implemented | ConfigMap name (required)                                           |
-| `remoteableconts`    | list                | Implemented | Container names to mutate (optional)                                |
+| Field                | Type                | Implemented | Purpose                                                                                                                               |
+|----------------------|---------------------|-------------|---------------------------------------------------------------------------------------------------------------------------------------|
+| `serverimage`        | string              | Implemented | Image for server deployment                                                                                                           |
+| `serverreplicas`     | integer             | Implemented | Number of deployment replicas                                                                                                         |
+| `nodeSelector`       | map or list of maps | Implemented | Node selection for server pods; one Deployment per list entry                                                                         |
+| `securityContext`    | object              | Implemented | Validated security context for containers                                                                                             |
+| `env`                | list                | Implemented | Environment variables for containers                                                                                                  |
+| `remoteableenv`      | list                | Implemented | Client env var names allowed onto server                                                                                              |
+| `noserverdeployment` | boolean             | Implemented | Skip server deployment creation                                                                                                       |
+| `shareable`          | boolean             | Implemented | Server outlives its creator for joined clients (stage, needs `tls`)                                                                   |
+| `sharedworkload`     | string              | Implemented | Join that workload's shareable server as an owner (stage)                                                                             |
+| `placement`          | string              | Implemented | `controller` (default) or `orchestrated`: a placement front asks the orchestrator which server each session uses (stage, needs `tls`) |
+| `remoteablecm`       | string              | Implemented | ConfigMap name (required)                                                                                                             |
+| `remoteableconts`    | list                | Implemented | Container names to mutate (optional)                                                                                                  |
 
 Future work will move configuration into the stage definitions above and deprecate
 these top-level fields.

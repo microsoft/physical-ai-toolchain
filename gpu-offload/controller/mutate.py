@@ -57,6 +57,23 @@ REMOTER_TLS_VOLUME_NAME = "xavier-remoter-tls"
 # that joins it is added to the Deployment's owners, so Kubernetes garbage-collects
 # it only after the last client is gone.
 XAVIER_SHAREABLE_LABEL = "xavier-shareable"
+# A stage with placement: orchestrated gets a placement front instead of a server: a
+# remoter process that loads nothing and redirects each call to the server the
+# orchestrator picks (remoter.placementfront). The orchestrator creates the servers.
+PLACEMENT_CONTROLLER = "controller"
+PLACEMENT_ORCHESTRATED = "orchestrated"
+XAVIER_PLACEMENT_FRONT_LABEL = "xavier-placement-front"
+ORCHESTRATOR_URL_ENV = "XAVIER_ORCHESTRATOR_URL"
+ORCHESTRATOR_SERVICE = "xavier-orchestrator"
+ORCHESTRATOR_PORT = 8080
+PLACEMENT_FRONT_HOOK = "remoter.placementfront:dispatch"
+# a placement front proves to the orchestrator which pod it is with a token for this audience
+ORCHESTRATOR_TOKEN_AUDIENCE = "xavier-orchestrator"
+ORCHESTRATOR_TOKEN_VOLUME = "xavier-orchestrator-token"
+ORCHESTRATOR_TOKEN_DIR = "/var/run/secrets/xavier/orchestrator"
+ORCHESTRATOR_TOKEN_SECONDS = 3600
+# a front needs no GPU; these would make the NVIDIA runtime hand it one anyway
+_GPU_ENV_NAMES = {"NVIDIA_VISIBLE_DEVICES", "NVIDIA_DRIVER_CAPABILITIES"}
 REMOTER_TLS_MOUNT_PATH = "/var/run/xavier-remoter-tls"
 REMOTER_TLS_CA_DATA_NAME = "ca.crt"
 REMOTER_TLS_CERT_DATA_NAME = "tls.crt"
@@ -273,6 +290,19 @@ def _validate_stage(stage: Any, *, index: int) -> dict[str, Any]:
             raise XavierConfigError(
                 f"serverstages[{index}] cannot both join (sharedworkload) and own (shareable) a server"
             )
+    if "placement" in normalized:
+        placement = normalized["placement"]
+        if placement not in (PLACEMENT_CONTROLLER, PLACEMENT_ORCHESTRATED):
+            raise XavierConfigError(
+                f"serverstages[{index}].placement must be {PLACEMENT_CONTROLLER!r} or {PLACEMENT_ORCHESTRATED!r}"
+            )
+        if placement == PLACEMENT_ORCHESTRATED:
+            for field in ("shareable", "sharedworkload", "perclient", "noserverdeployment"):
+                if normalized.get(field):
+                    raise XavierConfigError(
+                        f"serverstages[{index}] cannot combine placement: orchestrated with {field}; "
+                        "the orchestrator decides which server each client uses"
+                    )
     if "serverreplicas" in normalized:
         replicas = normalized["serverreplicas"]
         if not isinstance(replicas, int) or replicas < 1:
@@ -1142,6 +1172,13 @@ def create_server_deployment_spec(
     if security_context is not None:
         container["securityContext"] = copy.deepcopy(security_context)
 
+    if getparam(xavierconfig, stage, "placement") == PLACEMENT_ORCHESTRATED:
+        if not tls_enabled:
+            raise XavierConfigError(
+                "placement: orchestrated needs tls: true; a client's sessions may land on any server"
+            )
+        make_placement_front(deployment, metadata, obj, stage)
+
     if getparam(xavierconfig, stage, "shareable") is True:
         if not tls_enabled:
             raise XavierConfigError(
@@ -1160,6 +1197,57 @@ def create_server_deployment_spec(
     add_owner_reference(deployment, obj)
     _canonicalize_pod_template(deployment["spec"]["template"]["spec"])
     return deployment
+
+
+def orchestrator_url() -> str:
+    configured = os.environ.get(ORCHESTRATOR_URL_ENV, "").strip()
+    if configured:
+        return configured
+    return f"http://{ORCHESTRATOR_SERVICE}.{controller_namespace()}.svc:{ORCHESTRATOR_PORT}"
+
+
+def make_placement_front(deployment: dict[str, Any], metadata: dict[str, Any], obj: dict[str, Any], stage: str) -> None:
+    """Turn a stage's server Deployment into its placement front.
+
+    The front keeps the server's image, config, identity, and routing label, so
+    clients reach it exactly as they would the server, but loads nothing: one
+    replica, no resources, no GPU.
+    """
+    deployment["spec"]["replicas"] = 1
+    deployment["metadata"]["labels"][XAVIER_PLACEMENT_FRONT_LABEL] = "true"
+    container = deployment["spec"]["template"]["spec"]["containers"][0]
+    container.pop("resources", None)
+    env = [item for item in container.get("env", []) if item.get("name") not in _GPU_ENV_NAMES]
+    workload = f"{metadata.get('namespace', 'default')}/{obj.get('kind', '')}/{metadata.get('name', '')}"
+    env += [
+        {"name": "REMOTER_DISPATCH_HOOK", "value": PLACEMENT_FRONT_HOOK},
+        {"name": ORCHESTRATOR_URL_ENV, "value": orchestrator_url()},
+        {"name": "XAVIER_PLACEMENT_WORKLOAD", "value": workload},
+        {"name": "XAVIER_PLACEMENT_STAGE", "value": stage},
+        {"name": "XAVIER_ORCHESTRATOR_TOKEN_FILE", "value": f"{ORCHESTRATOR_TOKEN_DIR}/token"},
+    ]
+    container["env"] = env
+    # a short-lived token bound to this pod; the kubelet refreshes the file before it expires
+    pod_spec = deployment["spec"]["template"]["spec"]
+    pod_spec.setdefault("volumes", []).append(
+        {
+            "name": ORCHESTRATOR_TOKEN_VOLUME,
+            "projected": {
+                "sources": [
+                    {
+                        "serviceAccountToken": {
+                            "audience": ORCHESTRATOR_TOKEN_AUDIENCE,
+                            "expirationSeconds": ORCHESTRATOR_TOKEN_SECONDS,
+                            "path": "token",
+                        }
+                    }
+                ]
+            },
+        }
+    )
+    container.setdefault("volumeMounts", []).append(
+        {"name": ORCHESTRATOR_TOKEN_VOLUME, "mountPath": ORCHESTRATOR_TOKEN_DIR, "readOnly": True}
+    )
 
 
 def _canonicalize_pod_template(pod_spec: dict[str, Any]) -> None:

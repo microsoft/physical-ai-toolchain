@@ -96,6 +96,24 @@ and role). If an object with such a name exists and the controller did not
 create it for that server, reconciliation fails with an error instead of
 overwriting it, reusing it, or making it depend on the server.
 
+**Orchestrated placement:**
+
+A server stage with `placement: orchestrated` (which needs `tls: true`) gets a
+placement front instead of a server. The front's Deployment keeps the
+server's image, config, identity, and routing label, so clients reach it
+exactly as they would reach the server. It runs one replica with no resources
+and no GPU: the controller removes the container's resources and the
+`NVIDIA_VISIBLE_DEVICES` and `NVIDIA_DRIVER_CAPABILITIES` variables. The
+controller sets `REMOTER_DISPATCH_HOOK=remoter.placementfront:dispatch` and
+tells the front its orchestrator URL (`XAVIER_ORCHESTRATOR_URL`, by default
+the `xavier-orchestrator` Service in the controller namespace), workload, and
+stage. The front gets a projected service-account token with the audience
+`xavier-orchestrator`, valid for one hour and refreshed by the kubelet, so the
+orchestrator can tell which pod asks. The front redirects each call to the
+server the orchestrator picks; the orchestrator creates those servers. A stage
+cannot combine `placement: orchestrated` with `shareable`, `sharedworkload`,
+`perclient`, or `noserverdeployment`.
+
 **Workload certificates:**
 
 With `tls: true`, the controller issues each workload an EC P-256 certificate
@@ -172,6 +190,7 @@ The `remote.yaml` ConfigMap in `data.remote.yaml` may include these fields:
 | `networkPolicyAllowedCidrs` | list of strings       | Implemented | Off-cluster CIDRs also admitted to server pods                                       |
 | `shareable`                 | boolean (stage)       | Implemented | Server owns its config, identity, and account so joined clients keep it; needs `tls` |
 | `sharedworkload`            | string (stage)        | Implemented | Join that workload's shareable server as an owner; implies `noserverdeployment`      |
+| `placement`                 | string (stage)        | Implemented | `orchestrated`: a placement front instead of a server; needs `tls`                   |
 | `serverstages`              | list of stage objects | Implemented | Shared and per-client server stages                                                  |
 | `remoteablecm`              | string                | Implemented | ConfigMap name (required by controller)                                              |
 | `remoteableconts`           | list of strings       | Implemented | Container names to mutate (optional filter)                                          |
