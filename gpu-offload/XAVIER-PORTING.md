@@ -401,7 +401,8 @@ sees. Hooks run on their own pool of `REMOTER_DISPATCH_WORKERS` threads
 workers other calls run on. `remoter.placementfront:dispatch` is such a hook:
 it asks a placement orchestrator (`XAVIER_ORCHESTRATOR_URL`) which server the
 calling workload's session belongs on, and redirects the call there. Clients
-need no change.
+need no change. The orchestrator itself is in `orchestrator/`, and its design is
+in [inference-orchestrator.design.md](./specifications/inference-orchestrator.design.md).
 
 ## Connection Loss
 

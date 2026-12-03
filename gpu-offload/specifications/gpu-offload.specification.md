@@ -110,7 +110,8 @@ the `xavier-orchestrator` Service in the controller namespace), workload, and
 stage. The front gets a projected service-account token with the audience
 `xavier-orchestrator`, valid for one hour and refreshed by the kubelet, so the
 orchestrator can tell which pod asks. The front redirects each call to the
-server the orchestrator picks; the orchestrator creates those servers. A stage
+server the orchestrator picks; the orchestrator creates those servers (see
+[inference-orchestrator.design.md](./inference-orchestrator.design.md)). A stage
 cannot combine `placement: orchestrated` with `shareable`, `sharedworkload`,
 `perclient`, or `noserverdeployment`.
 

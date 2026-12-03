@@ -33,6 +33,8 @@ jobs:
         include:
           - name: controller
             path: gpu-offload/controller
+          - name: orchestrator
+            path: gpu-offload/orchestrator
           - name: runtime
             path: gpu-offload/runtime
     runs-on: ubuntu-latest
@@ -150,4 +152,4 @@ jobs:
         with:
           workflow: pytest-gpu-offload
           needs-json: ${{ toJSON(needs) }}
-          expected-shards: '{"pytest-gpu-offload":["controller","runtime"],"pytest-gpu-offload-ur10e-single":["ur10e-single"]}'
+          expected-shards: '{"pytest-gpu-offload":["controller","orchestrator","runtime"],"pytest-gpu-offload-ur10e-single":["ur10e-single"]}'

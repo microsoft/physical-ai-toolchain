@@ -200,6 +200,11 @@ spec:
             - name: XAVIER_TLS_CA_NAMESPACE
               value: {{ . | quote }}
             {{- end }}
+            {{- if .Values.orchestrator.enabled }}
+            # placement fronts of orchestrated stages ask the orchestrator where calls go
+            - name: XAVIER_ORCHESTRATOR_URL
+              value: {{ printf "http://%s-orchestrator.%s.svc:%v" (include "gpu-offload.fullname" .) .Release.Namespace .Values.orchestrator.port | quote }}
+            {{- end }}
       {{- with .Values.mutateScheduling.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

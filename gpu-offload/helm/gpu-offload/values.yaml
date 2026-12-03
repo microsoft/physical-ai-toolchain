@@ -69,3 +69,67 @@ mutateSecurityContext:
   readOnlyRootFilesystem: true
   capabilities:
     drop: ["ALL"]
+
+# -- Inference placement orchestrator (specifications/inference-orchestrator.design.md).
+# Stages with `placement: orchestrated` get a placement front instead of a server; the
+# orchestrator picks or starts the server for each session across the targets below.
+orchestrator:
+  enabled: false
+  image:
+    repository: xavier-orchestrator
+    tag: ""
+    digest: ""
+  port: 8080
+  logLevel: INFO
+  # Zenoh router endpoints for reaching Docker host agents (comma-separated), e.g.
+  # tcp/zenoh-router.xavier-zenoh.svc.cluster.local:7447; empty without docker targets
+  zenohConnect: ""
+  # Secret with ca.pem, cert.pem and key.pem: the orchestrator's identity for tls/
+  # endpoints in zenohConnect, issued by the router's CA (as the agents' are)
+  zenohTlsSecret: ""
+  # Secret (key `token`) holding the token Docker host agents require
+  agentTokenSecret: ""
+  # Namespaces whose workloads it may place. Empty: any namespace, through a ClusterRole
+  # that reads every Secret and creates Deployments, Roles and RoleBindings anywhere.
+  # Listed: a Role in each (the namespaces must exist), and placements elsewhere are refused.
+  namespaces: []
+  nodeSelector: {}
+  # prometheus.io/scrape annotations on the orchestrator pod (its /metrics covers every server)
+  prometheusScrape: true
+  # orchestrator.yaml: targets, tiers, limits. Servers it starts on kubernetes targets
+  # copy hostPath volumes only from mutate.allowedHostPaths, as the controller does.
+  config:
+    tierOrder: [edge, robot, overflow]
+    metricsPort: 9100
+    defaults:
+      maxSessions: 1
+      maxServers: 1
+      # a server with no sessions for this long is retired (its Deployment deleted, or its
+      # container removed by the Docker agent)
+      idleGraceS: 120
+      # Docker servers exit on their own after this long without sessions, so they stop
+      # even with the orchestrator gone; 0 or longer than idleGraceS
+      idleExitS: 600
+      # a robot placed or moved stays on its server at least this long
+      cooldownS: 300
+      thresholds:
+        gpuMemoryPercent: 90
+      # moves: a trigger held at or above high for windowS moves one robot off the server;
+      # robots come back to an earlier tier once its server holds at or below low. Metrics:
+      # pressure (the servers' BATCHED_POLICY_PRESSURE_URL, set it with a target's
+      # serverEnv) and gpuUtilization (0-1). Per target with `triggers:`.
+      # chunkBudgetRatio is the p95 server time per chunk plus the target's
+      # networkAllowanceMs, over chunkBudgetMs (533: 16 actions at 30 Hz). A trigger with a
+      # query is PromQL, evaluated in prometheus.url, one sample per server labeled `server`.
+      # triggers:
+      #   pressure: {high: 0.85, low: 0.5, windowS: 60}
+      #   chunkBudgetRatio: {high: 0.85, low: 0.5, windowS: 60}
+      #   gpuBusy:
+      #     query: max by (server) (xavier_server_info * on (node) group_left max by (node) (DCGM_FI_DEV_GPU_UTIL)) / 100
+      #     high: 0.9
+      #     low: 0.5
+      # chunkBudgetMs: 533
+    # prometheus:
+    #   url: http://prometheus.xavier-monitoring.svc:9090
+    #   serverLabel: server
+    targets: []

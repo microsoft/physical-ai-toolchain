@@ -1,0 +1,219 @@
+# SPDX-License-Identifier: MIT
+{{- if .Values.orchestrator.enabled }}
+{{- $name := printf "%s-orchestrator" (include "gpu-offload.fullname" .) }}
+{{- $namespaces := .Values.orchestrator.namespaces | default list | uniq }}
+{{- $config := deepCopy .Values.orchestrator.config }}
+{{- if $namespaces }}
+{{- $_ := set $config "namespaces" $namespaces }}
+{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gpu-offload.labels" . | nindent 4 }}
+---
+# With orchestrator.namespaces empty, its workload access is cluster-wide: it can
+# read every Secret and create Deployments, Roles and RoleBindings in any
+# namespace, as much as the controller. Set orchestrator.namespaces to grant it a
+# Role in each listed namespace instead; it then refuses placements elsewhere.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "gpu-offload.labels" . | nindent 4 }}
+rules:
+  # POST /place: check the calling placement front's service account token
+  - apiGroups: [authentication.k8s.io]
+    resources: [tokenreviews]
+    verbs: [create]
+  {{- if not $namespaces }}
+  {{- include "gpu-offload.orchestrator.workloadRules" . | nindent 2 }}
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "gpu-offload.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+{{- range $namespace := $namespaces }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "gpu-offload.labels" $ | nindent 4 }}
+rules:
+  {{- include "gpu-offload.orchestrator.workloadRules" $ | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "gpu-offload.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gpu-offload.labels" . | nindent 4 }}
+data:
+  orchestrator.yaml: |
+    {{- toYaml $config | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gpu-offload.labels" . | nindent 4 }}
+    app.kubernetes.io/component: orchestrator
+spec:
+  ports:
+    - name: http
+      port: {{ .Values.orchestrator.port }}
+      targetPort: http
+  selector:
+    {{- include "gpu-offload.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: orchestrator
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gpu-offload.labels" . | nindent 4 }}
+    app.kubernetes.io/component: orchestrator
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "gpu-offload.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: orchestrator
+  template:
+    metadata:
+      labels:
+        {{- include "gpu-offload.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: orchestrator
+      annotations:
+        checksum/config: {{ toYaml $config | sha256sum }}
+        {{- if .Values.orchestrator.prometheusScrape }}
+        # GET /metrics: every server's load and chunk latency, including Docker hosts'
+        prometheus.io/scrape: "true"
+        prometheus.io/port: {{ .Values.orchestrator.port | quote }}
+        prometheus.io/path: /metrics
+        {{- end }}
+    spec:
+      serviceAccountName: {{ $name }}
+      terminationGracePeriodSeconds: 5
+      {{- if .Values.orchestrator.zenohTlsSecret }}
+      securityContext:
+        # the identity's key is group-readable, for the container's user only
+        fsGroup: 1000
+      {{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: orchestrator
+          image: {{ include "gpu-offload.image" (dict "registry" .Values.image.registry "image" .Values.orchestrator.image) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - python3
+            - /app/service.py
+            - --config
+            - /config/orchestrator.yaml
+            - --port
+            - {{ .Values.orchestrator.port | quote }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.orchestrator.port }}
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: XAVIER_ORCHESTRATOR_LOGLEVEL
+              value: {{ .Values.orchestrator.logLevel | quote }}
+            - name: CONTROLLER_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            # servers it builds may copy the same host paths the controller allows
+            - name: ALLOWED_SERVER_HOST_PATHS
+              value: {{ .Values.mutate.allowedHostPaths | toJson | quote }}
+            - name: XAVIER_ZENOH_CONNECT
+              value: {{ .Values.orchestrator.zenohConnect | quote }}
+            {{- if .Values.orchestrator.zenohTlsSecret }}
+            # its identity on tls/ router endpoints
+            - name: XAVIER_ZENOH_TLS_DIR
+              value: /zenoh-tls
+            {{- end }}
+            {{- with .Values.orchestrator.agentTokenSecret }}
+            - name: XAVIER_AGENT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . }}
+                  key: token
+            {{- end }}
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            {{- if .Values.orchestrator.zenohTlsSecret }}
+            - name: zenoh-tls
+              mountPath: /zenoh-tls
+              readOnly: true
+            {{- end }}
+      {{- with .Values.orchestrator.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $name }}
+        {{- with .Values.orchestrator.zenohTlsSecret }}
+        - name: zenoh-tls
+          secret:
+            secretName: {{ . }}
+            defaultMode: 0440
+        {{- end }}
+{{- end }}
