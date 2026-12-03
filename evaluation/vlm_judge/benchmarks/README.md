@@ -74,6 +74,11 @@ vision encoder and the 4,916-token prefill.
 The dataset checksums (759 files) passed before and after the campaign, and the GPU
 had no other processes during it.
 
+The latency campaign ran at commit `144bfb9b`. A later refactor moved dispatch
+counting out of the fused adapter and simplified the batched-vote path without
+changing its computation. The real-model checks below last passed at commit
+`e6a73736`, after that refactor, and gave the same results.
+
 ### Running it
 
 ```bash
@@ -124,7 +129,7 @@ Run on episode 0 through the production `Qwen3VLBackend` and
 | Latency, `votes` and `votes+fused`        | Mean lower than the paired control and at least 27 of 30 episodes faster, in both rounds            | Passed: 30/30 and 30/30; 29/30 and 29/30                                                              |
 | Memory, `votes`                           | Peak allocated increase at most 1.5 GiB                                                             | Passed: +0.82 GiB                                                                                     |
 | Equivalence, `votes`, unmodified episodes | Every structured judgment equal to `baseline`                                                       | Passed: 30/30 in both rounds                                                                          |
-| Outcomes, `votes+fused`                   | Binary outcome and vote tally equal to `votes`                                                      | Passed: 30/30 in both rounds                                                                          |
+| Outcomes, `votes+fused`                   | Binary outcome, valid-vote count and vote split equal to `votes`                                    | Passed: 30/30 in both rounds                                                                          |
 | Progress drift, `votes+fused`             | Report every changed informative GVL array; flag for review if any mean deviation exceeds 15 points | Reported, not flagged (see below)                                                                     |
 | Equivalence, `votes`, failure variants    | No more mismatches against `baseline` than a reseeded `baseline` shows                              | Passed: `early` 6 mismatches against 4 to 8 across three reseeded baselines; `wrong_task` 0 against 0 |
 
@@ -167,6 +172,11 @@ distributions match:
 
 The single `early` error is the same empty-milestone failure described next, in
 both arms.
+
+The original gate required per-episode parity with `baseline` on the variants, and
+`early` failed it. The seed-noise rule was adopted after that and accepted as a
+deliberate change. It rests on four baseline seeds, so its tolerance is a
+small-sample estimate.
 
 On `wrong_task`, every judgment ended in the same error in both arms. The outcome
 votes are unanimous failures; the milestone step then returns an empty list, which

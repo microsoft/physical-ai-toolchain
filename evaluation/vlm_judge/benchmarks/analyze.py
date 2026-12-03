@@ -12,8 +12,8 @@ candidate with its control for one round; the gate contract is:
   judgment or the same error class per episode, or, when ``noise`` pairs
   (baseline at other seeds against baseline) are supplied for the variant, no
   more mismatches than the largest reseeded baseline shows;
-* fused RMSNorm (``votes+fused`` against ``votes``): binary outcome and vote
-  tally equal on every episode; every changed informative progress array is
+* fused RMSNorm (``votes+fused`` against ``votes``): binary outcome, valid-vote
+  count and vote split (``outcome_confidence``) equal on every episode; every changed informative progress array is
   reported, and a mean absolute deviation above 15 points flags the arm for a
   decision instead of failing it.
 
@@ -129,6 +129,7 @@ def compare(
                 and (
                     left["result"]["outcome_success"] != right["result"]["outcome_success"]
                     or left["result"]["outcome_n_valid_votes"] != right["result"]["outcome_n_valid_votes"]
+                    or left["result"]["outcome_confidence"] != right["result"]["outcome_confidence"]
                 )
             )
         ]
