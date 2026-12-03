@@ -70,6 +70,32 @@ The controller does not:
 - Modify the application container entrypoint or command
 - Add a readiness probe to application containers
 
+**Shared servers:**
+
+A server stage marked `shareable: true` (with `tls: true`) gives its server
+Deployment its own ConfigMap (a copy of the creating client's `remote.yaml`), TLS
+Secret (a copy of the creator's certificate), ServiceAccount, and a Role and
+RoleBinding granting `pods` get/list/watch for replica discovery. All of these, and
+the server's NetworkPolicy, are owned by the server Deployment, so they live
+exactly as long as it does. A client whose stage sets `sharedworkload: <name>`
+creates no server; the controller points its `SERVERLABEL` at that workload's
+server and adds the client to the server Deployment's `ownerReferences`.
+Kubernetes garbage-collects an object only after all of its owners are gone, so
+the server, and everything it owns, outlives any one client and is removed when
+the last one leaves. Reconciling the creator never removes owners other clients
+added. When the stage has a list of node selectors, the client joins every
+server Deployment of the stage. When the creator drops or renames the stage, it
+only removes itself from the owners of a server other clients still own; the
+server is deleted with its last owner. A server already being deleted is not
+joined. Joining a server that is not shareable leaves it untouched and logs a
+warning: the client still reaches it, but it goes away with its creator.
+
+The objects a shareable server owns have names derived from its Deployment
+(`<deployment>-config`, `<deployment>-tls`, and `<deployment>` for the account
+and role). If an object with such a name exists and the controller did not
+create it for that server, reconciliation fails with an error instead of
+overwriting it, reusing it, or making it depend on the server.
+
 **Workload certificates:**
 
 With `tls: true`, the controller issues each workload an EC P-256 certificate
@@ -131,21 +157,24 @@ server resources.
 
 The `remote.yaml` ConfigMap in `data.remote.yaml` may include these fields:
 
-| Field                | Type                  | Implemented | Notes                                                     |
-|----------------------|-----------------------|-------------|-----------------------------------------------------------|
-| `serverimage`        | string                | Implemented | Server container image; defaults to application image     |
-| `serverreplicas`     | integer               | Implemented | Server Deployment replica count                           |
-| `nodeSelector`       | map[string]string     | Implemented | Server pod node selection                                 |
-| `securityContext`    | object                | Implemented | Validated server container security context               |
-| `env`                | list of name/value    | Implemented | Environment merged into server container                  |
-| `remoteableenv`      | list of strings       | Implemented | Client env var names allowed onto the server              |
-| `encryption`         | boolean               | Implemented | AES-GCM with a controller-managed key; defaults to `true` |
-| `tls`                | boolean               | Implemented | Mutual TLS with a controller-issued certificate           |
-| `networkPolicy`      | boolean               | Implemented | Same-namespace RPC ingress; defaults to `true`            |
-| `noserverdeployment` | boolean               | Implemented | Skips server Deployment creation                          |
-| `serverstages`       | list of stage objects | Implemented | Shared and per-client server stages                       |
-| `remoteablecm`       | string                | Implemented | ConfigMap name (required by controller)                   |
-| `remoteableconts`    | list of strings       | Implemented | Container names to mutate (optional filter)               |
+| Field                       | Type                  | Implemented | Notes                                                                                |
+|-----------------------------|-----------------------|-------------|--------------------------------------------------------------------------------------|
+| `serverimage`               | string                | Implemented | Server container image; defaults to application image                                |
+| `serverreplicas`            | integer               | Implemented | Server Deployment replica count                                                      |
+| `nodeSelector`              | map, or list of maps  | Implemented | Server pod node selection; a list makes one server Deployment per entry              |
+| `securityContext`           | object                | Implemented | Validated server container security context                                          |
+| `env`                       | list of name/value    | Implemented | Environment merged into server container                                             |
+| `remoteableenv`             | list of strings       | Implemented | Client env var names allowed onto the server                                         |
+| `encryption`                | boolean               | Implemented | AES-GCM with a controller-managed key; defaults to `true`                            |
+| `tls`                       | boolean               | Implemented | Mutual TLS with a controller-issued certificate                                      |
+| `networkPolicy`             | boolean               | Implemented | Same-namespace RPC ingress; defaults to `true`                                       |
+| `noserverdeployment`        | boolean               | Implemented | Skips server Deployment creation                                                     |
+| `networkPolicyAllowedCidrs` | list of strings       | Implemented | Off-cluster CIDRs also admitted to server pods                                       |
+| `shareable`                 | boolean (stage)       | Implemented | Server owns its config, identity, and account so joined clients keep it; needs `tls` |
+| `sharedworkload`            | string (stage)        | Implemented | Join that workload's shareable server as an owner; implies `noserverdeployment`      |
+| `serverstages`              | list of stage objects | Implemented | Shared and per-client server stages                                                  |
+| `remoteablecm`              | string                | Implemented | ConfigMap name (required by controller)                                              |
+| `remoteableconts`           | list of strings       | Implemented | Container names to mutate (optional filter)                                          |
 
 ## Behavior Guarantees
 

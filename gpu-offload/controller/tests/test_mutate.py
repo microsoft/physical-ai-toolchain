@@ -112,8 +112,14 @@ class _FakeAppsApi:
             owner_references = [
                 types.SimpleNamespace(uid=owner.get("uid")) for owner in metadata.get("ownerReferences", []) or []
             ]
+            template_labels = body.get("spec", {}).get("template", {}).get("metadata", {}).get("labels")
             items.append(
-                types.SimpleNamespace(metadata=types.SimpleNamespace(name=name, owner_references=owner_references))
+                types.SimpleNamespace(
+                    metadata=types.SimpleNamespace(name=name, owner_references=owner_references),
+                    spec=types.SimpleNamespace(
+                        template=types.SimpleNamespace(metadata=types.SimpleNamespace(labels=template_labels))
+                    ),
+                )
             )
         return types.SimpleNamespace(items=items)
 
@@ -640,8 +646,10 @@ def test_reconcile_runtime_backs_off_after_watch_failure(monkeypatch):
     waits = []
 
     class FailingWatch:
-        def stream(self, _list_fn, timeout_seconds):
+        def stream(self, _list_fn, timeout_seconds, resource_version):
             assert timeout_seconds == 30
+            # the watch must start from the watch cache, not a quorum-read version
+            assert resource_version == "0"
             raise RuntimeError("watch failed")
 
     class StopAfterWait:
@@ -664,6 +672,38 @@ def test_reconcile_runtime_backs_off_after_watch_failure(monkeypatch):
 
     assert waits == [0.25]
     assert runtime.worker_available["Pod"] is False
+
+
+def test_a_watch_restart_resumes_from_the_last_version_and_restarts_from_the_cache_after_an_error(monkeypatch):
+    """Starting from "0" replays every object as ADDED: only the first watch and one after an error do."""
+    mod = _load_mutate_module()
+    versions = []
+    plan = iter(["ok:41", "ok:57", "fail", "ok:60", "stop"])
+
+    class ScriptedWatch:
+        def __init__(self):
+            self.resource_version = None
+
+        def stream(self, _list_fn, timeout_seconds, resource_version):
+            versions.append(resource_version)
+            self.resource_version = resource_version
+            step = next(plan)
+            if step == "fail":
+                raise RuntimeError("410 Gone")
+            if step == "stop":
+                runtime.stop_event.set()
+                return
+            self.resource_version = step.split(":")[1]  # events advance it
+            yield from ()
+
+    runtime = mod.ReconcileRuntime(
+        _reconcile_controller(lambda: types.SimpleNamespace(items=[])), watch_retry_delays=(0.0,)
+    )
+    monkeypatch.setattr(mod.watch, "Watch", ScriptedWatch)
+
+    runtime._watch_kind("Pod", lambda: None)
+
+    assert versions == ["0", "41", "57", "0", "60"]
 
 
 def test_validate_xavier_config_rejects_privileged_root_settings():
@@ -1079,8 +1119,12 @@ def test_reconcile_object_creates_stable_encryption_secret_and_mounts_it():
             "blockOwnerDeletion": True,
         }
     ]
-    assert server_spec["volumes"][-1]["secret"]["secretName"] == "client-deployment-remoter-key"
-    assert server_container["volumeMounts"][-1]["mountPath"] == mod.REMOTER_KEY_MOUNT_PATH
+    key_volume = next(volume for volume in server_spec["volumes"] if "secret" in volume)
+    assert key_volume["secret"]["secretName"] == "client-deployment-remoter-key"
+    key_mount = next(
+        mount for mount in server_container["volumeMounts"] if mount["name"] == mod.REMOTER_KEY_VOLUME_NAME
+    )
+    assert key_mount["mountPath"] == mod.REMOTER_KEY_MOUNT_PATH
     assert mod.get_env_var(server_container, "REMOTER_KEY_FILE") == mod.REMOTER_KEY_PATH
 
     second = mod.reconcile_object(deploy, core_api=core_api, apps_api=apps_api, batch_api=batch_api)
@@ -1348,6 +1392,17 @@ def test_deployment_name_truncates_and_hashes_when_too_long():
     assert name != mod._deployment_name(metadata, "stage-two")
 
 
+def test_server_selector_truncates_and_hashes_when_too_long():
+    mod = _load_mutate_module()
+    metadata = {"name": "pi05-validation-plaintext-lerobot-rollout-999rv"}
+
+    selector = mod._server_selector_value(metadata, "gpu")
+
+    assert len(selector) <= 63
+    assert selector == mod._server_selector_value(metadata, "gpu")
+    assert selector != mod._server_selector_value(metadata, "other")
+
+
 def test_forbidden_mutations_are_not_applied():
     mod = _load_mutate_module()
     pod = _base_workload(kind="Pod")
@@ -1359,6 +1414,46 @@ def test_forbidden_mutations_are_not_applied():
     assert obj["spec"].get("serviceAccountName") == "existing-sa"
     assert all("hostPath" not in volume for volume in obj["spec"].get("volumes", []))
     assert obj["spec"]["containers"][0]["securityContext"]["runAsUser"] == 1000
+
+
+def test_server_pod_template_is_independent_of_client_volume_order():
+    """A restart re-renders every server; the template must hash identically each time."""
+    mod = _load_mutate_module()
+    core_api = _FakeCoreApi(
+        {("default", "client-cm"): {"remote.yaml": "encryption: false\nserverstages:\n  - name: gpu\n"}}
+    )
+    templates = []
+    for volumes in (
+        [
+            {"name": "xavierconfig", "configMap": {"name": "client-cm"}},
+            {"name": "policy", "persistentVolumeClaim": {"claimName": "model", "readOnly": True}},
+        ],
+        [
+            {"name": "policy", "persistentVolumeClaim": {"claimName": "model", "readOnly": True}},
+            {"name": "xavierconfig", "configMap": {"name": "client-cm"}},
+        ],
+    ):
+        pod = _base_workload(kind="Pod")
+        pod["metadata"]["labels"] = {"xavier": "true"}
+        pod["spec"]["containers"][0]["env"] = [
+            {"name": "XAVIER_CONTAINER", "value": "true"},
+            {"name": "REMOTERPORT", "value": "30001"},
+        ]
+        pod["spec"]["containers"][0]["volumeMounts"] = [
+            {"name": volume["name"], "mountPath": f"/{volume['name']}", "readOnly": True} for volume in volumes
+        ]
+        pod["spec"]["volumes"] = list(volumes)
+        desired = mod.build_desired_server_deployments(
+            pod, core_api=core_api, apps_api=_FakeAppsApi(), batch_api=_FakeBatchApi()
+        )
+        templates.append(desired["client-remote-server-gpu"]["spec"]["template"])
+
+    assert templates[0] == templates[1]
+    names = [volume["name"] for volume in templates[0]["spec"]["volumes"]]
+    assert names == sorted(names)
+
+
+# ---------------------------------------------------------------- mutual TLS
 
 
 def _tls_workload():
@@ -1509,6 +1604,377 @@ def test_reconcile_object_rejects_tls_mismatch_with_the_admitted_client(monkeypa
     core_api = _FakeCoreApi({("default", "client-cm"): {"remote.yaml": 'tls: true\nserverstages:\n  - name: ""\n'}})
     with pytest.raises(mod.XavierConfigError, match="tls setting does not match"):
         mod.reconcile_object(deploy, core_api=core_api, apps_api=_FakeAppsApi(), batch_api=_FakeBatchApi())
+
+
+def test_network_policy_admits_configured_external_cidrs(monkeypatch):
+    mod = _load_mutate_module()
+    deploy = _base_workload()
+    deploy["metadata"]["labels"] = {"xavier": "true"}
+    deploy["metadata"]["annotations"] = {
+        "xavierconfig": "remoteablecm: client-cm\nnetworkPolicyAllowedCidrs: [192.0.2.10/32, 198.51.100.0/24]\n"
+    }
+    mod.DoMutate(deploy, strict=True, resolved_config={"remoteablecm": "client-cm"})
+    deploy["spec"]["template"]["spec"]["containers"][0]["env"].append({"name": "REMOTERPORT", "value": "30001"})
+    core_api = _FakeCoreApi(
+        {
+            ("default", "client-cm"): {
+                "remote.yaml": (
+                    'networkPolicyAllowedCidrs:\n  - 192.0.2.10/32\n  - 198.51.100.0/24\nserverstages:\n  - name: ""\n'
+                )
+            }
+        }
+    )
+    apps_api = _FakeAppsApi()
+    mod.reconcile_object(deploy, core_api=core_api, apps_api=apps_api, batch_api=_FakeBatchApi())
+    server = apps_api.deployments[("default", "client-remote-server")]
+    assert server["metadata"]["annotations"][mod.XAVIER_NETWORK_POLICY_CIDRS_ANNOTATION] == (
+        "192.0.2.10/32,198.51.100.0/24"
+    )
+    policy = mod.create_server_network_policy_spec(server)
+    assert policy["spec"]["ingress"][0]["from"] == [
+        {"podSelector": {}},
+        {"ipBlock": {"cidr": "192.0.2.10/32"}},
+        {"ipBlock": {"cidr": "198.51.100.0/24"}},
+    ]
+
+
+def test_network_policy_cidrs_are_validated_and_top_level():
+    mod = _load_mutate_module()
+    normalized = mod.validate_xavier_config(
+        {"remoteablecm": "cm", "networkPolicyAllowedCidrs": ["10.0.0.7"], "serverstages": [{"name": "gpu"}]},
+        source="annotation",
+        require_remoteablecm=True,
+    )
+    assert normalized["networkPolicyAllowedCidrs"] == ["10.0.0.7/32"]
+    with pytest.raises(mod.XavierConfigError, match="not a valid CIDR"):
+        mod.validate_xavier_config(
+            {"remoteablecm": "cm", "networkPolicyAllowedCidrs": ["robots"], "serverstages": [{"name": "gpu"}]},
+            source="annotation",
+            require_remoteablecm=True,
+        )
+    with pytest.raises(mod.XavierConfigError, match="top-level setting"):
+        mod.validate_xavier_config(
+            {"remoteablecm": "cm", "serverstages": [{"name": "gpu", "networkPolicyAllowedCidrs": ["10.0.0.0/8"]}]},
+            source="annotation",
+            require_remoteablecm=True,
+        )
+
+
+# ---------------------------------------------------------------- shared servers
+
+
+class _SharingCoreApi(_FakeCoreApi):
+    """Core API fake that also stores the ConfigMaps and ServiceAccounts a shareable server owns."""
+
+    def __init__(self, configmaps=None, secrets=None):
+        super().__init__(configmaps, secrets)
+        self.owned_configmaps = {}
+        self.service_accounts = {}
+
+    def read_namespaced_config_map(self, name, namespace):
+        if (namespace, name) in self.owned_configmaps:
+            return copy.deepcopy(self.owned_configmaps[(namespace, name)])
+        return super().read_namespaced_config_map(name, namespace)
+
+    def create_namespaced_config_map(self, namespace, body):
+        self.owned_configmaps[(namespace, body["metadata"]["name"])] = copy.deepcopy(body)
+
+    def patch_namespaced_config_map(self, name, namespace, body):
+        self.owned_configmaps[(namespace, name)] = copy.deepcopy(body)
+
+    def read_namespaced_service_account(self, name, namespace):
+        if (namespace, name) not in self.service_accounts:
+            raise client.exceptions.ApiException(status=404)
+        return copy.deepcopy(self.service_accounts[(namespace, name)])
+
+    def create_namespaced_service_account(self, namespace, body):
+        self.service_accounts[(namespace, body["metadata"]["name"])] = copy.deepcopy(body)
+
+    def patch_namespaced_service_account(self, name, namespace, body):
+        self.service_accounts[(namespace, name)] = copy.deepcopy(body)
+
+
+class _FakeRbacApi:
+    def __init__(self):
+        self.objects = {}
+
+    def _read(self, kind, name, namespace):
+        if (kind, namespace, name) not in self.objects:
+            raise client.exceptions.ApiException(status=404)
+        return copy.deepcopy(self.objects[(kind, namespace, name)])
+
+    def read_namespaced_role(self, name, namespace):
+        return self._read("Role", name, namespace)
+
+    def read_namespaced_role_binding(self, name, namespace):
+        return self._read("RoleBinding", name, namespace)
+
+    def create_namespaced_role(self, namespace, body):
+        self.objects[("Role", namespace, body["metadata"]["name"])] = copy.deepcopy(body)
+
+    def create_namespaced_role_binding(self, namespace, body):
+        self.objects[("RoleBinding", namespace, body["metadata"]["name"])] = copy.deepcopy(body)
+
+    def patch_namespaced_role(self, name, namespace, body):
+        self.objects[("Role", namespace, name)] = copy.deepcopy(body)
+
+    def patch_namespaced_role_binding(self, name, namespace, body):
+        self.objects[("RoleBinding", namespace, name)] = copy.deepcopy(body)
+
+
+def _shared_workload(name, uid, cm):
+    deploy = _base_workload()
+    deploy["metadata"].update({"name": name, "uid": uid, "labels": {"xavier": "true"}})
+    deploy["metadata"]["annotations"] = {"xavierconfig": f"remoteablecm: {cm}\ntls: true\n"}
+    return deploy
+
+
+def _admit(mod, deploy, cm_text):
+    config = mod.validate_xavier_config(
+        {"remoteablecm": "x", **__import__("yaml").safe_load(cm_text)}, source="t", require_remoteablecm=True
+    )
+    mod.DoMutate(deploy, strict=True, resolved_config=config)
+    deploy["spec"]["template"]["spec"]["containers"][0]["env"].append({"name": "REMOTERPORT", "value": "30001"})
+    return deploy
+
+
+OWNER_CM = "tls: true\nserverstages:\n  - name: gpu\n    shareable: true\n"
+JOINER_CM = "tls: true\nserverstages:\n  - name: gpu\n    sharedworkload: robot-a\n"
+
+
+def test_shared_stage_validation():
+    mod = _load_mutate_module()
+    joiner = mod.validate_xavier_config(
+        {"remoteablecm": "cm", "tls": True, "serverstages": [{"name": "gpu", "sharedworkload": "robot-a"}]},
+        source="t",
+        require_remoteablecm=True,
+    )
+    assert joiner["serverstages"][0]["noserverdeployment"] is True
+    with pytest.raises(mod.XavierConfigError, match="cannot both join"):
+        mod.validate_xavier_config(
+            {"remoteablecm": "cm", "serverstages": [{"name": "gpu", "sharedworkload": "a", "shareable": True}]},
+            source="t",
+            require_remoteablecm=True,
+        )
+
+
+def test_joining_client_is_pointed_at_the_shared_server():
+    mod = _load_mutate_module()
+    joiner = _admit(mod, _shared_workload("robot-b", "uid-b", "b-cm"), JOINER_CM)
+    container = joiner["spec"]["template"]["spec"]["containers"][0]
+    assert mod.get_env_var(container, "SERVERLABEL") == mod.getserverlabel("robot-a")
+
+
+def test_shareable_server_owns_its_config_identity_and_account(monkeypatch):
+    mod = _load_mutate_module()
+    monkeypatch.setenv(mod.CONTROLLER_NAMESPACE_ENV, "xavier-platform")
+    core_api = _SharingCoreApi({("default", "a-cm"): {"remote.yaml": OWNER_CM}})
+    apps_api, rbac_api = _FakeAppsApi(), _FakeRbacApi()
+    owner = _admit(mod, _shared_workload("robot-a", "uid-a", "a-cm"), OWNER_CM)
+
+    mod.reconcile_object(owner, core_api=core_api, apps_api=apps_api, batch_api=_FakeBatchApi(), rbac_api=rbac_api)
+    # the fake does not assign uids; the API server would
+    server = apps_api.deployments[("default", "robot-a-remote-server-gpu")]
+    server["metadata"]["uid"] = "server-uid"
+    outcomes = mod.reconcile_object(
+        owner, core_api=core_api, apps_api=apps_api, batch_api=_FakeBatchApi(), rbac_api=rbac_api
+    )
+
+    name = "robot-a-remote-server-gpu"
+    own = mod.shared_server_resource_names(name)
+    pod_spec = server["spec"]["template"]["spec"]
+    assert server["metadata"]["labels"][mod.XAVIER_SHAREABLE_LABEL] == "true"
+    assert pod_spec["serviceAccountName"] == own["serviceaccount"]
+    volumes = {volume["name"]: volume for volume in pod_spec["volumes"]}
+    assert volumes[mod.XAVIER_CONFIG_VOLUME_NAME]["configMap"]["name"] == own["configmap"]
+    assert volumes[mod.REMOTER_TLS_VOLUME_NAME]["secret"]["secretName"] == own["tls"]
+    server_owner = [{"apiVersion": "apps/v1", "kind": "Deployment", "name": name, "uid": "server-uid",
+                     "blockOwnerDeletion": True}]  # fmt: skip
+    cm = core_api.owned_configmaps[("default", own["configmap"])]
+    assert cm["data"] == {"remote.yaml": OWNER_CM} and cm["metadata"]["ownerReferences"] == server_owner
+    tls = core_api.secrets[("default", own["tls"])]
+    assert tls["data"] == core_api.secrets[("default", mod.tls_secret_name(owner))]["data"]
+    assert tls["metadata"]["ownerReferences"] == server_owner
+    assert core_api.service_accounts[("default", own["serviceaccount"])]["metadata"]["ownerReferences"] == server_owner
+    role = rbac_api.objects[("Role", "default", own["serviceaccount"])]
+    assert role["rules"][0]["resources"] == ["pods"] and role["metadata"]["ownerReferences"] == server_owner
+    assert outcomes[f"rolebinding/{own['serviceaccount']}"] == "created"
+
+
+def test_shareable_server_requires_tls():
+    mod = _load_mutate_module()
+    deploy = _base_workload()
+    deploy["metadata"]["labels"] = {"xavier": "true"}
+    config = mod.validate_xavier_config(
+        {"remoteablecm": "cm", "serverstages": [{"name": "gpu", "shareable": True}]},
+        source="t",
+        require_remoteablecm=True,
+    )
+    mod.DoMutate(deploy, strict=True, resolved_config=config)
+    with pytest.raises(mod.XavierConfigError, match="needs tls"):
+        mod.create_server_deployment_spec(deploy["metadata"], deploy["spec"]["template"]["spec"], config, "gpu", deploy)
+
+
+class _MergingAppsApi(_FakeAppsApi):
+    """Patches merge into metadata, as the API server's strategic merge does."""
+
+    def patch_namespaced_deployment(self, name, namespace, body):
+        current = self.deployments[(namespace, name)]
+        if isinstance(body, list):  # JSON patch: the operations this controller sends
+            for operation in body:
+                field = operation["path"].rsplit("/", 1)[1]
+                if operation["op"] == "test" and current["metadata"].get(field) != operation["value"]:
+                    raise client.exceptions.ApiException(status=422)
+                if operation["op"] == "replace":
+                    current["metadata"][field] = copy.deepcopy(operation["value"])
+        else:
+            current.setdefault("metadata", {}).update(copy.deepcopy(body.get("metadata", {})))
+        self.actions.append(("patch", namespace, name))
+
+
+def test_join_adds_an_owner_once_and_waits_for_the_creator():
+    mod = _load_mutate_module()
+    apps_api = _MergingAppsApi()
+    joiner = _shared_workload("robot-b", "uid-b", "b-cm")
+
+    assert mod.join_shared_server(apps_api, namespace="default", deployment_name="s", client_obj=joiner) == "waiting"
+
+    apps_api.deployments[("default", "s")] = {"metadata": {"name": "s", "labels": {}}}
+    outcome = mod.join_shared_server(apps_api, namespace="default", deployment_name="s", client_obj=joiner)
+    assert outcome == "not-shareable"
+    assert "ownerReferences" not in apps_api.deployments[("default", "s")]["metadata"], (
+        "a non-shareable server is left alone"
+    )
+
+    creator_ref = {"apiVersion": "apps/v1", "kind": "Deployment", "name": "robot-a", "uid": "uid-a"}
+    apps_api.deployments[("default", "s")] = {
+        "metadata": {"name": "s", "labels": {mod.XAVIER_SHAREABLE_LABEL: "true"}, "ownerReferences": [creator_ref]}
+    }
+    assert mod.join_shared_server(apps_api, namespace="default", deployment_name="s", client_obj=joiner) == "joined"
+    owners = apps_api.deployments[("default", "s")]["metadata"]["ownerReferences"]
+    assert [owner["uid"] for owner in owners] == ["uid-a", "uid-b"]
+    patches = len(apps_api.actions)
+    mod.join_shared_server(apps_api, namespace="default", deployment_name="s", client_obj=joiner)
+    assert len(apps_api.actions) == patches, "already an owner: no patch"
+
+
+def test_creator_reconcile_keeps_owners_other_clients_added():
+    mod = _load_mutate_module()
+    desired = {"metadata": {"name": "s", "labels": {"a": "1"}, "ownerReferences": [{"uid": "uid-a", "name": "a"}]},
+               "spec": {"replicas": 1}}  # fmt: skip
+    apps_api = _FakeAppsApi(deployments={("default", "s"): copy.deepcopy(desired)})
+    apps_api.deployments[("default", "s")]["metadata"]["ownerReferences"].append({"uid": "uid-b", "name": "b"})
+
+    outcome = mod.reconcile_named_server_deployment(
+        apps_api, namespace="default", deployment_name="s", desired_spec=desired
+    )
+    assert outcome == "unchanged", "an extra owner is not drift"
+
+    changed = copy.deepcopy(desired)
+    changed["spec"]["replicas"] = 2
+    assert (
+        mod.reconcile_named_server_deployment(apps_api, namespace="default", deployment_name="s", desired_spec=changed)
+        == "patched"
+    )
+    owners = apps_api.deployments[("default", "s")]["metadata"]["ownerReferences"]
+    assert {owner["uid"] for owner in owners} == {"uid-a", "uid-b"}
+
+
+SPREAD_OWNER_CM = (
+    "tls: true\nserverstages:\n  - name: gpu\n    shareable: true\n"
+    "    nodeSelector:\n      - {zone: a}\n      - {zone: b}\n"
+)
+
+
+def _reconcile_shared(mod, workload, core_api, apps_api, rbac_api):
+    return mod.reconcile_object(
+        workload, core_api=core_api, apps_api=apps_api, batch_api=_FakeBatchApi(), rbac_api=rbac_api
+    )
+
+
+def test_a_client_joins_every_node_of_a_fanned_out_shareable_server(monkeypatch):
+    mod = _load_mutate_module()
+    monkeypatch.setenv(mod.CONTROLLER_NAMESPACE_ENV, "xavier-platform")
+    core_api = _SharingCoreApi(
+        {("default", "a-cm"): {"remote.yaml": SPREAD_OWNER_CM}, ("default", "b-cm"): {"remote.yaml": JOINER_CM}}
+    )
+    apps_api, rbac_api = _MergingAppsApi(), _FakeRbacApi()
+    owner = _admit(mod, _shared_workload("robot-a", "uid-a", "a-cm"), SPREAD_OWNER_CM)
+    _reconcile_shared(mod, owner, core_api, apps_api, rbac_api)
+    servers = sorted(name for (_, name) in apps_api.deployments)
+    assert len(servers) == 2 and all("-selector-" in name for name in servers)
+
+    joiner = _admit(mod, _shared_workload("robot-b", "uid-b", "b-cm"), JOINER_CM)
+    outcomes = _reconcile_shared(mod, joiner, core_api, apps_api, rbac_api)
+
+    assert {outcomes[f"join/{name}"] for name in servers} == {"joined"}
+    for name in servers:
+        owners = apps_api.deployments[("default", name)]["metadata"]["ownerReferences"]
+        assert [owner["uid"] for owner in owners] == ["uid-a", "uid-b"]
+
+
+def test_a_joiner_waits_while_the_shared_server_does_not_exist_yet(monkeypatch):
+    mod = _load_mutate_module()
+    monkeypatch.setenv(mod.CONTROLLER_NAMESPACE_ENV, "xavier-platform")
+    core_api = _SharingCoreApi({("default", "b-cm"): {"remote.yaml": JOINER_CM}})
+    joiner = _admit(mod, _shared_workload("robot-b", "uid-b", "b-cm"), JOINER_CM)
+    outcomes = _reconcile_shared(mod, joiner, core_api, _MergingAppsApi(), _FakeRbacApi())
+    assert outcomes["join/robot-a-remote-server-gpu"] == "waiting"
+
+
+def test_a_server_being_deleted_is_not_joined():
+    mod = _load_mutate_module()
+    apps_api = _MergingAppsApi()
+    apps_api.deployments[("default", "s")] = {
+        "metadata": {"name": "s", "labels": {mod.XAVIER_SHAREABLE_LABEL: "true"},
+                     "deletionTimestamp": "2026-11-30T00:00:00Z", "ownerReferences": [{"uid": "uid-a"}]}
+    }  # fmt: skip
+    joiner = _shared_workload("robot-b", "uid-b", "b-cm")
+    assert mod.join_shared_server(apps_api, namespace="default", deployment_name="s", client_obj=joiner) == "deleting"
+    owners = apps_api.deployments[("default", "s")]["metadata"]["ownerReferences"]
+    assert [owner["uid"] for owner in owners] == ["uid-a"]
+
+
+def test_dropping_a_stage_releases_a_shared_server_other_clients_still_use(monkeypatch):
+    mod = _load_mutate_module()
+    monkeypatch.setenv(mod.CONTROLLER_NAMESPACE_ENV, "xavier-platform")
+    core_api = _SharingCoreApi({("default", "a-cm"): {"remote.yaml": OWNER_CM}})
+    apps_api, rbac_api = _MergingAppsApi(), _FakeRbacApi()
+    owner = _admit(mod, _shared_workload("robot-a", "uid-a", "a-cm"), OWNER_CM)
+    labels = {mod.XAVIER_DEPLOYMENT_LABEL: "true", mod.XAVIER_SHAREABLE_LABEL: "true"}
+    # a stage robot-a no longer has: shared with robot-b, and robot-a's alone
+    apps_api.deployments[("default", "robot-a-remote-server-old")] = {
+        "metadata": {"name": "robot-a-remote-server-old", "labels": labels, "resourceVersion": "7",
+                     "ownerReferences": [{"uid": "uid-a", "name": "robot-a"}, {"uid": "uid-b", "name": "robot-b"}]}
+    }  # fmt: skip
+    apps_api.deployments[("default", "robot-a-remote-server-mine")] = {
+        "metadata": {"name": "robot-a-remote-server-mine", "labels": labels,
+                     "ownerReferences": [{"uid": "uid-a", "name": "robot-a"}]}
+    }  # fmt: skip
+
+    outcomes = _reconcile_shared(mod, owner, core_api, apps_api, rbac_api)
+
+    assert outcomes["robot-a-remote-server-old"] == "released"
+    kept = apps_api.deployments[("default", "robot-a-remote-server-old")]["metadata"]["ownerReferences"]
+    assert [owner["uid"] for owner in kept] == ["uid-b"]
+    assert ("default", "robot-a-remote-server-mine") not in apps_api.deployments
+
+
+def test_a_users_object_with_a_derived_name_is_neither_overwritten_nor_reused(monkeypatch):
+    mod = _load_mutate_module()
+    monkeypatch.setenv(mod.CONTROLLER_NAMESPACE_ENV, "xavier-platform")
+    core_api = _SharingCoreApi({("default", "a-cm"): {"remote.yaml": OWNER_CM}})
+    apps_api, rbac_api = _FakeAppsApi(), _FakeRbacApi()
+    owner = _admit(mod, _shared_workload("robot-a", "uid-a", "a-cm"), OWNER_CM)
+    _reconcile_shared(mod, owner, core_api, apps_api, rbac_api)
+    apps_api.deployments[("default", "robot-a-remote-server-gpu")]["metadata"]["uid"] = "server-uid"
+    users = {"metadata": {"name": "robot-a-remote-server-gpu-config", "labels": {"team": "theirs"}},
+             "data": {"keep": "me"}}  # fmt: skip
+    core_api.owned_configmaps[("default", "robot-a-remote-server-gpu-config")] = copy.deepcopy(users)
+
+    with pytest.raises(mod.XavierConfigError, match="already exists and was not created by the controller"):
+        _reconcile_shared(mod, owner, core_api, apps_api, rbac_api)
+    assert core_api.owned_configmaps[("default", "robot-a-remote-server-gpu-config")] == users
 
 
 def _ca_and_leaf(mod):
