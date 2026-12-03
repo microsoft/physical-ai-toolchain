@@ -1,0 +1,22 @@
+FROM python:3.12-slim@sha256:a6e34c598f2467ed0e9a8d349809fcd8b5c603269512df273a0bb1784edc11b1
+
+ENV PYTHONUNBUFFERED=1
+
+WORKDIR /app
+
+# PIP_INDEX_URL is a secret, not a build arg, so a credential in it never lands in
+# image history (see controller/Containerfile)
+RUN --mount=type=secret,id=PIP_INDEX_URL \
+    export PIP_INDEX_URL="$(cat /run/secrets/PIP_INDEX_URL 2>/dev/null || true)"; \
+    pip install --no-cache-dir cryptography==50.0.1 eclipse-zenoh==1.10.1 kubernetes==35.0.0 PyYAML==6.0.2
+
+# build_image.sh stages the orchestrator modules and the controller's mutate.py,
+# whose server builder the orchestrator reuses
+COPY *.py /app/
+
+RUN adduser --disabled-password --gecos "" appuser || true
+USER appuser
+
+EXPOSE 8080
+
+CMD ["python3", "/app/service.py", "--config", "/config/orchestrator.yaml"]

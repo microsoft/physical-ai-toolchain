@@ -260,7 +260,7 @@
     },
     "gpu_offload": {
       "patterns": [
-        "^gpu-offload/(controller|runtime)/"
+        "^gpu-offload/(controller|orchestrator|runtime)/"
       ],
       "groups": [
         "python",
@@ -269,7 +269,7 @@
     },
     "gpu_offload_e2e": {
       "patterns": [
-        "^gpu-offload/(controller|runtime|helm|scripts|registry|examples)/"
+        "^gpu-offload/(controller|orchestrator|runtime|helm|scripts|registry|examples)/"
       ],
       "groups": [
         "python",
@@ -1484,6 +1484,7 @@
           ],
           "shards": [
             "controller",
+            "orchestrator",
             "runtime"
           ],
           "bindings": {
@@ -1502,6 +1503,10 @@
                 "path": "gpu-offload/controller"
               },
               {
+                "name": "orchestrator",
+                "path": "gpu-offload/orchestrator"
+              },
+              {
                 "name": "runtime",
                 "path": "gpu-offload/runtime"
               }
@@ -1515,7 +1520,7 @@
         "needs": [
           "pytest-gpu-offload"
         ],
-        "expected-shards": "{\"pytest-gpu-offload\":[\"controller\",\"runtime\"]}"
+        "expected-shards": "{\"pytest-gpu-offload\":[\"controller\",\"orchestrator\",\"runtime\"]}"
       }
     },
     "gpu-offload-kind-smoke": {

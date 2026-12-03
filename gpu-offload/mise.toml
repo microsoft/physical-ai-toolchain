@@ -160,6 +160,22 @@ description = "Remove the offload workloads and demo state from the cluster"
 run = "examples/first-run/scripts/teardown.sh"
 
 # ==============================================================================
+# Runtime validation
+# ==============================================================================
+
+[tasks."e-runtime-10-test"]
+description = "Run the remoter runtime unit, batching, and multiprocess integration tests"
+run = "uv run --project runtime --extra test pytest -c runtime/pyproject.toml runtime/tests"
+
+[tasks."e-runtime-15-test-orchestrator"]
+description = "Run the placement orchestrator and Docker host agent tests"
+run = "uv run --project orchestrator --extra test pytest -q orchestrator/tests"
+
+[tasks."e-runtime-20-test-kubernetes"]
+description = "Test multiinstance routing while scaling Kubernetes server pods"
+run = "scripts/test-runtime-kubernetes-scaling.sh"
+
+# ==============================================================================
 # ur10e-single example
 # ==============================================================================
 
