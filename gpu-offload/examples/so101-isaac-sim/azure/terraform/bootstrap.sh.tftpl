@@ -1,0 +1,115 @@
+#!/bin/bash
+# Copyright (c) Microsoft Corporation.
+# SPDX-License-Identifier: MIT
+#
+# First-boot setup of one demo VM (role: ${role}), run once by cloud-init as root:
+# GRID driver, Docker with the NVIDIA runtime, and on the cluster nodes k3s with
+# NVIDIA as the default container runtime. Progress: /var/log/xavier-demo-bootstrap.log;
+# result: /var/lib/xavier-demo/bootstrap.done or bootstrap.failed.
+set -euo pipefail
+mkdir -p /var/lib/xavier-demo
+exec > >(tee -a /var/log/xavier-demo-bootstrap.log) 2>&1
+trap 'echo "bootstrap failed at line $LINENO" > /var/lib/xavier-demo/bootstrap.failed' ERR
+echo "== xavier demo bootstrap, role ${role}, $(date -u)"
+
+export DEBIAN_FRONTEND=noninteractive
+APT="apt-get -o DPkg::Lock::Timeout=900 -y -q"
+ADMIN="${admin_username}"
+
+# ---------------------------------------------------------------- base packages
+$APT update
+$APT install build-essential dkms pciutils "linux-headers-$(uname -r)" jq git curl ca-certificates gnupg python3 rsync openssl
+
+# ---------------------------------------------------------------- GRID driver
+# NVadsA10_v5 is a vGPU: it needs Microsoft's GRID build, not the datacenter driver.
+# The Azure build licenses itself (RTX Virtual Workstation).
+if ! nvidia-smi > /dev/null 2>&1; then
+  printf 'blacklist nouveau\noptions nouveau modeset=0\n' > /etc/modprobe.d/blacklist-nouveau.conf
+  rmmod nouveau 2> /dev/null || true
+  curl -fsSL -o /tmp/grid-azure.run "${grid_driver_url}"
+  chmod +x /tmp/grid-azure.run
+  /tmp/grid-azure.run --silent --accept-license --dkms
+  rm -f /tmp/grid-azure.run
+fi
+nvidia-smi
+
+# ---------------------------------------------------------------- Docker + NVIDIA container toolkit
+install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://download.docker.com/linux/ubuntu/gpg | gpg --dearmor --yes -o /etc/apt/keyrings/docker.gpg
+echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
+  > /etc/apt/sources.list.d/docker.list
+curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey | gpg --dearmor --yes -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg
+curl -fsSL https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list \
+  | sed 's#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#' \
+  > /etc/apt/sources.list.d/nvidia-container-toolkit.list
+$APT update
+$APT install docker-ce docker-ce-cli containerd.io docker-buildx-plugin nvidia-container-toolkit
+nvidia-ctk runtime configure --runtime=docker
+systemctl restart docker
+usermod -aG docker "$ADMIN"
+
+%{ if k3s_mode != "none" ~}
+# ---------------------------------------------------------------- k3s (${k3s_mode})
+# NVIDIA is the default runtime so pods see the GPU without a RuntimeClass; the
+# role label tells the charts which node runs the robots and which serves.
+mkdir -p /etc/rancher/k3s
+cat > /etc/rancher/k3s/config.yaml << 'K3SCONFIG'
+token: "${k3s_token}"
+node-ip: "${private_ip}"
+node-label:
+  - "demo.xavier/role=${node_role}"
+default-runtime: nvidia
+%{ if k3s_mode == "server" ~}
+write-kubeconfig-mode: "0644"
+tls-san:
+  - "${private_ip}"
+disable:
+  - traefik
+  - servicelb
+%{ else ~}
+server: "https://${server_ip}:6443"
+%{ endif ~}
+K3SCONFIG
+curl -fsSL -o /tmp/k3s-install.sh "https://raw.githubusercontent.com/k3s-io/k3s/$(echo '${k3s_version}' | sed 's/+/%2B/')/install.sh"
+echo "${k3s_installer_sha256}  /tmp/k3s-install.sh" | sha256sum -c -
+%{ if k3s_mode == "server" ~}
+INSTALL_K3S_VERSION="${k3s_version}" INSTALL_K3S_EXEC="server" sh /tmp/k3s-install.sh
+%{ else ~}
+INSTALL_K3S_VERSION="${k3s_version}" K3S_URL="https://${server_ip}:6443" K3S_TOKEN="${k3s_token}" INSTALL_K3S_EXEC="agent" sh /tmp/k3s-install.sh
+%{ endif ~}
+rm -f /tmp/k3s-install.sh
+%{ endif ~}
+
+%{ if k3s_mode == "server" ~}
+# ---------------------------------------------------------------- control-plane extras
+# kubeconfig and Helm for the admin user
+install -d -o "$ADMIN" -g "$ADMIN" "/home/$ADMIN/.kube"
+until [ -s /etc/rancher/k3s/k3s.yaml ]; do sleep 2; done
+install -m 0600 -o "$ADMIN" -g "$ADMIN" /etc/rancher/k3s/k3s.yaml "/home/$ADMIN/.kube/config"
+curl -fsSL -o /tmp/helm.tgz https://get.helm.sh/helm-v3.19.0-linux-amd64.tar.gz
+echo "a7f81ce08007091b86d8bd696eb4d86b8d0f2e1b9f6c714be62f82f96a594496  /tmp/helm.tgz" | sha256sum -c -
+tar -xzf /tmp/helm.tgz -C /tmp linux-amd64/helm
+install -m 0755 /tmp/linux-amd64/helm /usr/local/bin/helm
+rm -rf /tmp/helm.tgz /tmp/linux-amd64
+
+# key for reaching the other two nodes over the private network
+install -d -m 0700 -o "$ADMIN" -g "$ADMIN" "/home/$ADMIN/.ssh"
+cat > "/home/$ADMIN/.ssh/id_demo" << 'INTRAKEY'
+${intra_private_key}
+INTRAKEY
+chmod 0600 "/home/$ADMIN/.ssh/id_demo"
+cat > "/home/$ADMIN/.ssh/config" << SSHCONFIG
+%{ for name, ip in peer_ips ~}
+Host ${name}
+  HostName ${ip}
+  User $ADMIN
+  IdentityFile ~/.ssh/id_demo
+  StrictHostKeyChecking accept-new
+%{ endfor ~}
+SSHCONFIG
+chown "$ADMIN:$ADMIN" "/home/$ADMIN/.ssh/id_demo" "/home/$ADMIN/.ssh/config"
+chmod 0600 "/home/$ADMIN/.ssh/config"
+%{ endif ~}
+
+date -u > /var/lib/xavier-demo/bootstrap.done
+echo "== bootstrap complete, role ${role}"

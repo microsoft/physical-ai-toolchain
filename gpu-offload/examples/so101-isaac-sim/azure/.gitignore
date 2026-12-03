@@ -1,0 +1,3 @@
+terraform/demo.auto.tfvars.json
+terraform/.terraform/
+terraform/*.tfstate*
