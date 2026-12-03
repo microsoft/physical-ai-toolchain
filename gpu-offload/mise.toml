@@ -175,6 +175,11 @@ run = "uv run --project orchestrator --extra test pytest -q orchestrator/tests"
 description = "Test multiinstance routing while scaling Kubernetes server pods"
 run = "scripts/test-runtime-kubernetes-scaling.sh"
 
+[tasks."e-runtime-30-test-pi05-kubernetes"]
+description = "Validate direct, offload, encrypted, and batch-size-1 Pi0.5 latency"
+env = { RUN_PI05_KUBERNETES_TESTS = "true" }
+run = "scripts/test-pi05-kubernetes-latency.sh"
+
 # ==============================================================================
 # ur10e-single example
 # ==============================================================================
@@ -206,6 +211,19 @@ run = "examples/ur10e-single/scripts/demo.sh"
 [tasks."g-ur10e-90-teardown"]
 description = "Remove the ur10e-single workloads and their host-path volumes"
 run = "examples/ur10e-single/scripts/teardown.sh"
+
+# ==============================================================================
+# so101-real-hardware example
+# ==============================================================================
+
+[tasks."h-so101-10-test-batched-policy"]
+description = "Run the SO-101 benchmark helper tests"
+run = "uv run --project examples/so101-real-hardware --extra test pytest -c examples/so101-real-hardware/pyproject.toml examples/so101-real-hardware/tests"
+
+[tasks."h-so101-20-test-batched-kubernetes"]
+description = "Benchmark several SO-101 client pods on one batched server against per-client servers"
+env = { RUN_BATCHED_KUBERNETES_TESTS = "true" }
+run = "scripts/test-batched-kubernetes-fleet.sh"
 
 # ==============================================================================
 # Orchestration

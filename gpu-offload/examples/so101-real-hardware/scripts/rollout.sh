@@ -122,7 +122,8 @@ main() {
   elif [[ "${ROLLOUT_RAW_OBSERVATION_OFFLOAD:-false}" == "true" ]]; then
     command=(
       python
-      /opt/xavier/lerobot/diagnostics/raw_observation_inference.py
+      -m
+      remoter.adapters.lerobot_raw_observation
       "${command[@]:1}"
     )
   fi

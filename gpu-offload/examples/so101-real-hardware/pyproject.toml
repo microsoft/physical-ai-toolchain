@@ -1,11 +1,30 @@
 [project]
 name = "lerobot-so101-runtime"
 version = "0.1.0"
-description = "Pinned LeRobot dependency lock for the SO-101 GPU-offload example image"
+description = "Pinned LeRobot runtime and SO-101 GPU-offload diagnostics"
 requires-python = ">=3.12"
 dependencies = [
-    "lerobot[core-scripts,feetech,training,evaluation,smolvla,pusht]==0.6.1",
+  "lerobot[core-scripts,feetech,training,evaluation,smolvla,pusht,groot]==0.6.1",
 ]
+
+[project.optional-dependencies]
+test = [
+  "pytest==8.4.1",
+  "xavier-remoter-runtime",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+xavier-remoter-runtime = { path = "../../runtime", editable = true }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
 
 [[tool.uv.index]]
 name = "pypi"
