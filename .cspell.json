@@ -75,6 +75,7 @@
 		"configfromkube",
 		"contentinfo",
 		"containerfile",
+		"containerfiles",
 		"creat",
 		"ddpm",
 		"CSPRNG",
