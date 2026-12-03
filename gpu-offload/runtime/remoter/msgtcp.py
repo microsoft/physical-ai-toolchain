@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import socket
 import socketserver
 import struct
@@ -14,6 +15,72 @@ _RECEIVE_CHUNK_BYTES = 256 * 1024
 # reject an oversized declared frame length before buffering it, rather than
 # accumulating unbounded data in curmsg only for safe_codec to reject it later
 _MAX_FRAME_BYTES = CodecLimits().max_encoded_bytes + 1 + msgsock.ENCRYPTED_MESSAGE_OVERHEAD
+
+
+CONNECT_TIMEOUT_ENV = "REMOTER_CONNECT_TIMEOUT_S"
+_DEFAULT_CONNECT_TIMEOUT_S = 10.0
+KEEPALIVE_IDLE_ENV = "REMOTER_KEEPALIVE_IDLE_S"
+KEEPALIVE_INTERVAL_ENV = "REMOTER_KEEPALIVE_INTERVAL_S"
+KEEPALIVE_COUNT_ENV = "REMOTER_KEEPALIVE_COUNT"
+_DEFAULT_KEEPALIVE_IDLE_S = 30
+_DEFAULT_KEEPALIVE_INTERVAL_S = 10
+_DEFAULT_KEEPALIVE_COUNT = 3
+
+
+def connect_timeout_seconds() -> float:
+    """Seconds a TCP connect may take before it is given up."""
+    value = os.environ.get(CONNECT_TIMEOUT_ENV)
+    if value is None or value.strip() == "":
+        return _DEFAULT_CONNECT_TIMEOUT_S
+    try:
+        parsed = float(value)
+    except ValueError as error:
+        raise ValueError(f"{CONNECT_TIMEOUT_ENV} must be a positive number") from error
+    if parsed <= 0:
+        raise ValueError(f"{CONNECT_TIMEOUT_ENV} must be a positive number")
+    return parsed
+
+
+def _positive_int_env(name: str, default: int) -> int:
+    value = os.environ.get(name)
+    if value is None or value.strip() == "":
+        return default
+    try:
+        parsed = int(value)
+    except ValueError as error:
+        raise ValueError(f"{name} must be a non-negative integer") from error
+    if parsed < 0:
+        raise ValueError(f"{name} must be a non-negative integer")
+    return parsed
+
+
+def keepalive_settings() -> tuple[int, int, int] | None:
+    """(idle, interval, count) seconds for TCP keepalive, or None when disabled with idle 0."""
+    idle = _positive_int_env(KEEPALIVE_IDLE_ENV, _DEFAULT_KEEPALIVE_IDLE_S)
+    if idle == 0:
+        return None
+    interval = max(1, _positive_int_env(KEEPALIVE_INTERVAL_ENV, _DEFAULT_KEEPALIVE_INTERVAL_S))
+    count = max(1, _positive_int_env(KEEPALIVE_COUNT_ENV, _DEFAULT_KEEPALIVE_COUNT))
+    return idle, interval, count
+
+
+def enable_keepalive(sock: socket.socket) -> bool:
+    """Probe an idle TCP peer so a vanished one is noticed and its connection closed.
+
+    A pod that disappears without its FIN reaching us (node loss, network
+    partition, or a namespace torn down under the socket) otherwise leaves a
+    half-open connection that never closes, and every object that connection
+    owns stays alive on the server. Returns True when keepalive was enabled.
+    """
+    settings = keepalive_settings()
+    if settings is None or sock.family != socket.AF_INET:
+        return False
+    idle, interval, count = settings
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    for option, value in (("TCP_KEEPIDLE", idle), ("TCP_KEEPINTVL", interval), ("TCP_KEEPCNT", count)):
+        if hasattr(socket, option):
+            sock.setsockopt(socket.IPPROTO_TCP, getattr(socket, option), value)
+    return True
 
 
 class MessengerTCP(Messenger):
@@ -35,7 +102,13 @@ class MessengerTCP(Messenger):
             # of form tcp://host:port
             assert ep.startswith("tcp://"), "Invalid endpoint for MessengerTCP, must start with tcp://"
             host, port = ep[6:].split(":")
+            # a vanished peer (for example a deleted pod IP) blackholes SYNs rather than
+            # refusing them; without a deadline the connect blocks for the kernel's retry
+            # window and a client whose server died appears to hang forever
+            sock.settimeout(connect_timeout_seconds())
             sock.connect((host, int(port)))
+            sock.settimeout(None)
+            enable_keepalive(sock)
             startrecvthread = True  # for client side, start recv thread
             logger.info(f"Client endpoint {sock.getsockname()} connected to server at {ep}", color="cyan")
 
@@ -126,6 +199,7 @@ def getMsgReqHandler(
             elif sock.family == socket.AF_INET:
                 # get ep from client address
                 ep = f"tcp://{self.client_address[0]}:{self.client_address[1]}"
+                enable_keepalive(sock)
             else:
                 raise ValueError(f"Unsupported socket family for client connection: {sock.family}")
             # initfn handled in setup and closefn handled in finish
