@@ -1,7 +1,7 @@
 ---
 title: Xavier Porting Notes
 description: Decisions and deviations during GPU-offload port
-ms.date: 2026-11-23
+ms.date: 2026-12-03
 ms.topic: guidance
 ---
 
@@ -230,6 +230,27 @@ server contexts. hostPath and host namespace propagation are unsupported.
 **Validation**: Security scan checklist and test vectors.
 
 **Status**: Implemented
+
+## Connection Loss
+
+A client notices quickly when its server goes away, and the call fails instead of
+hanging:
+
+- A call that is waiting for a result when the connection closes raises
+  `remoter.ServerLostError`. So does every later call on an object that lived on
+  that server, and a call to a server that cannot be reached.
+- A TCP connect gives up after `REMOTER_CONNECT_TIMEOUT_S` seconds (default 10). A
+  deleted pod's address drops connection attempts rather than refusing them, so
+  without a deadline the connect waits for the kernel's retries.
+- TCP keepalive is on for both clients and servers, so a peer that vanished
+  without closing its connection (node loss, network partition) is detected and
+  its connection closed. Probing starts after `REMOTER_KEEPALIVE_IDLE_S` seconds
+  idle (default 30), then repeats every `REMOTER_KEEPALIVE_INTERVAL_S` seconds
+  (default 10) up to `REMOTER_KEEPALIVE_COUNT` times (default 3). Set
+  `REMOTER_KEEPALIVE_IDLE_S=0` to turn keepalive off.
+
+`ServerLostError` means the objects on that server are gone. The runtime does not
+recreate them, so the application decides whether to create new ones.
 
 ## Configuration Fields Referenced
 

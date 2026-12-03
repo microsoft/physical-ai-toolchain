@@ -47,3 +47,11 @@ def test_zero_weight_location_cancels_in_flight_call() -> None:
     runtime, uid, cancelled = _runtime_with_task("tcp://10.0.0.1:30001", rmtport=30001)
     runtime.updateRunLoc({"task": {"locations": {"10.0.0.1:30001": 0.0, "10.0.0.2:30001": 1.0}}})
     assert cancelled == [uid]
+
+
+def test_pinned_call_survives_removal_of_its_location() -> None:
+    """A call bound to a proxy's server (or a fixed location) is not the routing table's to cancel."""
+    runtime, uid, cancelled = _runtime_with_task("tcp://192.168.1.50:30002", rmtport=30001)
+    runtime.tasks[uid]["pinned"] = True
+    runtime.updateRunLoc({"task": {"locations": {"10.0.0.1:30001": 1.0}}})
+    assert cancelled == []
