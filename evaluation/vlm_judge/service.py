@@ -97,7 +97,7 @@ class JudgeService:
             Path(model_locator).is_absolute() or model_locator.startswith(("./", "../"))
         ):
             model_locator = str(Path(model_locator).resolve())
-        identity: dict[str, object] = {
+        identity = {
             "backend": backend.kind,
             "model_id": model_locator,
             "revision": backend.revision.lower() if backend.revision else None,

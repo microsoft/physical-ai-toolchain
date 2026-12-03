@@ -502,26 +502,13 @@ Opting in to fused RMSNorm as well gave 3.00 to 3.04 s, about 15% faster than vo
 batching alone. See the [benchmarking report](benchmarks/README.md) for method, gates
 and limits.
 
-- **Memory.** Vote batching keeps one KV-cache row per vote, adding about 0.8 GiB of
-  peak allocated memory for three votes. Account for it per concurrent judgment.
-- **Outputs.** Vote batching left every structured judgment unchanged in the
-  benchmark. Raw vote explanations differ from sequential sampling because the rows
-  draw a different random stream. Fused RMSNorm rounds differently from the native
-  float32 path: binary outcomes and vote splits were unchanged, but GVL progress
-  arrays changed slightly on 2 of the 9 episodes whose arrays were informative.
-- **Hardware.** Opted-in fused RMSNorm takes effect only with `dtype=bfloat16` on a
-  host with CUDA, and not with `device_map=cpu`. Otherwise the backend logs a warning
-  and runs native RMSNorm, so CPU runs keep working. With `device_map=auto`, layers
-  offloaded to CPU use the same fused function on CPU.
-- **Concurrency.** Model calls are serialized per backend, because Qwen keeps
-  multimodal position state on the model between prefill and decode. Concurrent
-  judgments on one service overlap only frame extraction and input preparation.
-- **Cost of opting in.** Active fused RMSNorm is part of the execution identity (see
-  [Cache](#-cache)). Turning it on makes existing cached judgments recompute once, at
-  roughly the per-episode latency above. Durable viewer jobs saved before the switch
-  fail on resume with "Saved judge runtime configuration is unavailable"; let queued
-  jobs finish before opting in, or resubmit them. When it falls back to native
-  RMSNorm, the identity is unchanged.
+| Topic             | Details                                                                                                                                                                                                                                                                                                                                                                                                                                |
+|-------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Memory            | Vote batching keeps one KV-cache row per vote, adding about 0.8 GiB of peak allocated memory for three votes. Account for it per concurrent judgment.                                                                                                                                                                                                                                                                                  |
+| Outputs           | Vote batching left every structured judgment unchanged in the benchmark. Raw vote explanations differ from sequential sampling because the rows draw a different random stream. Fused RMSNorm rounds differently from the native float32 path: binary outcomes and vote splits were unchanged, but GVL progress arrays changed slightly on 2 of the 9 episodes whose arrays were informative.                                          |
+| Hardware          | Opted-in fused RMSNorm takes effect only with `dtype=bfloat16` on a host with CUDA, and not with `device_map=cpu`. Otherwise the backend logs a warning and runs native RMSNorm, so CPU runs keep working. With `device_map=auto`, layers offloaded to CPU use the same fused function on CPU.                                                                                                                                         |
+| Concurrency       | Model calls are serialized per backend, because Qwen keeps multimodal position state on the model between prefill and decode. Concurrent judgments on one service overlap only frame extraction and input preparation.                                                                                                                                                                                                                 |
+| Cost of opting in | Active fused RMSNorm is part of the execution identity (see [Cache](#-cache)). Turning it on makes existing cached judgments recompute once, at roughly the per-episode latency above. Durable viewer jobs saved before the switch fail on resume with "Saved judge runtime configuration is unavailable"; let queued jobs finish before opting in, or resubmit them. When it falls back to native RMSNorm, the identity is unchanged. |
 
 ### Native model migration and offline use
 

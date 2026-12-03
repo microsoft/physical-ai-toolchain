@@ -45,6 +45,11 @@ STRUCTURED = (
     "failure_mode",
 )
 FASTER_SHARE = 0.9
+KINDS = {
+    "votes:baseline": ("votes", "baseline"),
+    "fused:votes": ("votes+fused", "votes"),
+    "noise:baseline": ("baseline", "baseline"),
+}
 MEMORY_LIMIT_GIB = 1.5
 FLAG_MAE = 15.0
 
@@ -83,18 +88,36 @@ def structured(entry: dict[str, Any]) -> Any:
     return {key: entry["result"].get(key) for key in STRUCTURED}
 
 
+def validate_pair(candidate: dict[str, Any], control: dict[str, Any], kind: str, label: str) -> None:
+    """Exit with a clear message unless the two runs form the declared comparison."""
+    if kind not in KINDS:
+        raise SystemExit(f"{label}: unknown comparison kind {kind!r}; use one of {', '.join(KINDS)}")
+    arms = (candidate["arm"], control["arm"])
+    if arms != KINDS[kind]:
+        raise SystemExit(f"{label}: {kind} needs arms {KINDS[kind]}, got {arms}")
+    if candidate["variant"] != control["variant"]:
+        raise SystemExit(f"{label}: variants differ ({candidate['variant']} and {control['variant']})")
+    same_seed = candidate["seed"] == control["seed"]
+    if kind == "noise:baseline" and same_seed:
+        raise SystemExit(f"{label}: a noise pair needs baselines at different seeds, both used {candidate['seed']}")
+    if kind != "noise:baseline" and not same_seed:
+        raise SystemExit(f"{label}: paired runs need the same seed, got {candidate['seed']} and {control['seed']}")
+    episodes = [{entry["episode_index"] for entry in run["episodes"]} for run in (candidate, control)]
+    if episodes[0] != episodes[1]:
+        missing = sorted(episodes[0] ^ episodes[1])
+        raise SystemExit(f"{label}: runs cover different episodes; unmatched indices {missing}")
+
+
 def compare(
     candidate: dict[str, Any], control: dict[str, Any], kind: str, noise_tolerance: int | None = None
 ) -> dict[str, Any]:
     """Pair a candidate with its control; ``noise_tolerance`` relaxes failure-variant equivalence."""
-    if candidate["variant"] != control["variant"]:
-        raise SystemExit("Paired runs must use the same variant")
     controls = {entry["episode_index"]: entry for entry in control["episodes"]}
     pairs = [(entry, controls[entry["episode_index"]]) for entry in candidate["episodes"]]
     savings = [right["latency_s"] - left["latency_s"] for left, right in pairs]
     candidate_stats, control_stats = arm_stats(candidate), arm_stats(control)
     faster = sum(saving > 0 for saving in savings)
-    report: dict[str, Any] = {
+    report = {
         "kind": kind,
         "variant": candidate["variant"],
         "candidate": candidate_stats,
@@ -104,7 +127,7 @@ def compare(
         "faster": faster,
         "memory_delta_gib": candidate_stats["peak_allocated_gib"] - control_stats["peak_allocated_gib"],
     }
-    gates: dict[str, bool] = {}
+    gates = {}
     if kind != "noise" and candidate["variant"] == "none":
         gates["latency"] = candidate_stats["mean_s"] < control_stats["mean_s"] and faster >= math.ceil(
             FASTER_SHARE * len(pairs)
@@ -161,22 +184,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="append",
         metavar=("KIND", "CANDIDATE", "CONTROL"),
         required=True,
-        help="KIND is votes:baseline, fused:votes or noise:baseline (baseline reseeded against baseline)",
+        help="KIND is votes:baseline, fused:votes or noise:baseline (baseline at another seed against baseline)",
     )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     loaded = []
     for kind, candidate, control in args.pair:
-        name = kind.split(":")[0]
-        if name not in {"votes", "fused", "noise"}:
-            raise SystemExit(f"Unknown comparison kind: {kind}")
-        loaded.append((name, Path(candidate), Path(control)))
-    noise: dict[str, int] = {}
+        runs = [json.loads(Path(path).read_text()) for path in (candidate, control)]
+        validate_pair(*runs, kind, f"{kind} {Path(candidate).name} {Path(control).name}")
+        loaded.append((kind.split(":")[0], Path(candidate), Path(control), runs))
+    noise = {}
     comparisons = []
-    for name, candidate, control in sorted(loaded, key=lambda item: item[0] != "noise"):
-        run = json.loads(candidate.read_text())
+    for name, candidate, control, (run, control_run) in sorted(loaded, key=lambda item: item[0] != "noise"):
         tolerance = noise.get(run["variant"]) if name == "votes" else None
-        report = compare(run, json.loads(control.read_text()), name, tolerance)
+        report = compare(run, control_run, name, tolerance)
         if name == "noise":
             noise[report["variant"]] = max(noise.get(report["variant"], 0), len(report["structured_mismatches"]))
         report["files"] = [candidate.name, control.name]

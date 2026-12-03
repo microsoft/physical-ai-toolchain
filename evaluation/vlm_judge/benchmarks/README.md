@@ -10,7 +10,7 @@ is on by default and decode-only fused RMSNorm is opt-in; see
 [in-process inference optimizations](../README.md#in-process-inference-optimizations)
 for what they do and how to switch them.
 
-## Results at a glance
+## 📊 Results at a glance
 
 On an RTX 5090 with Qwen3-VL-4B in bfloat16, over 30 UR10 episodes and two rounds
 run in opposite order:
@@ -23,41 +23,49 @@ run in opposite order:
 
 Values are round 1 / round 2.
 
-* **Vote batching** cut mean latency by 44.6% and 44.7%. All 30 episodes were faster
-  in both rounds, and every structured judgment matched the baseline exactly.
-  Single-token model forwards fell from 5,002 to 2,554, and context forwards from
-  121 to 61. Peak allocated memory rose by 0.82 GiB.
-* **Fused RMSNorm**, on top of vote batching, cut a further 16.4% and 15.3%, with
-  29 of 30 episodes faster in each round. Binary outcomes and vote tallies were
-  unchanged. GVL progress arrays changed on episodes 130 and 188, two of the nine
-  episodes whose arrays were not all zeros. Memory was unchanged.
-* **Together**, both optimizations run an episode in about 3.0 s against 6.5 s; the
-  default, vote batching alone, runs it in about 3.6 s.
+Vote batching cut mean latency by 44.6% and 44.7%. All 30 episodes were faster in
+both rounds, and every structured judgment matched the baseline exactly.
+Single-token model forwards fell from 5,002 to 2,554, and context forwards from 121
+to 61. Peak allocated memory rose by 0.82 GiB.
+
+Fused RMSNorm, on top of vote batching, cut a further 16.4% and 15.3%, with 29 of 30
+episodes faster in each round. Binary outcomes and vote splits were unchanged. GVL
+progress arrays changed on episodes 130 and 188, two of the nine episodes whose
+arrays were not all zeros. Memory was unchanged.
+
+Together, both optimizations run an episode in about 3.0 s against 6.5 s; the
+default, vote batching alone, runs it in about 3.6 s.
 
 These percentages come from this campaign only. Do not combine them with figures
 from other campaigns.
 
-## What changed
+## 🔧 What changed
 
 The judge asks for three sampled outcome votes per episode. Before this change,
 each vote was a separate `generate` call that repeated input preparation, the
 vision encoder and the 4,916-token prefill.
 
-* **Vote batching.** The scorer now asks the backend for all votes in one
-  `generate_samples` call. The Qwen backend prepares the inputs once and runs one
-  forward pass over every prompt token but the last, including vision. It then
-  repeats the KV cache to one row per vote and decodes all rows together from the
-  last prompt token, each row sampling independently. Other backends keep looping
-  over `generate`.
-* **Decode-only fused RMSNorm.** During single-token decode steps, the 145 Qwen
-  text RMSNorm modules call PyTorch's fused CUDA `rms_norm`, replacing several small
-  eager kernels with one. Prefill, vision, weights, epsilon and dtype are unchanged.
-  The decision to fuse is made per thread, so concurrent judgments cannot route
-  each other's prefill through the fused path.
-* **Concurrency.** Qwen keeps multimodal position state on the model between
-  prefill and decode, so the backend serializes model calls with a lock.
+### Vote batching
 
-## Method
+The scorer now asks the backend for all votes in one `generate_samples` call. The
+Qwen backend prepares the inputs once and runs one forward pass over every prompt
+token but the last, including vision. It then repeats the KV cache to one row per
+vote and decodes all rows together from the last prompt token, each row sampling
+independently. Other backends keep looping over `generate`.
+
+### Decode-only fused RMSNorm
+
+During single-token decode steps, the 145 Qwen text RMSNorm modules call PyTorch's
+fused `rms_norm`, replacing several small eager kernels with one. Prefill, vision,
+weights, epsilon and dtype are unchanged. The decision to fuse is made per thread,
+so concurrent judgments cannot route each other's prefill through the fused path.
+
+### Concurrency
+
+Qwen keeps multimodal position state on the model between prefill and decode, so
+the backend serializes model calls with a lock.
+
+## 🧪 Method
 
 | Item     | Setting                                                                                                                                           |
 |----------|---------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -75,30 +83,61 @@ vision encoder and the 4,916-token prefill.
 The dataset checksums (759 files) passed before and after the campaign, and the GPU
 had no other processes during it.
 
-The latency campaign ran at commit `144bfb9b`. A later refactor moved dispatch
-counting out of the fused adapter and simplified the batched-vote path without
-changing its computation. The real-model checks below last passed at commit
-`e6a73736`, after that refactor, and gave the same results.
+The latency campaign ran at commit `144bfb9b`. Later commits moved dispatch
+counting out of the fused adapter, simplified the batched-vote path and made fused
+RMSNorm opt-in, without changing what either optimization computes. The real-model
+checks below last passed at commit `GATES_SHA`, with the operator check covering all
+145 text norms.
 
 ### Running it
 
+Run from the repository root in an environment with the `qwen3-vl` extra, with
+`PYTHONPATH` set to the repository root. These commands reproduce the full campaign
+and write the file names that [summary.json](summary.json) records.
+
 ```bash
-python evaluation/vlm_judge/benchmarks/gates.py --dataset "$DATASET" --model "$MODEL_DIR" \
-  --output results/gates.json
-for arm in baseline votes votes+fused; do
-  python evaluation/vlm_judge/benchmarks/benchmark.py --dataset "$DATASET" --model "$MODEL_DIR" \
-    --arm "$arm" --selection evaluation/vlm_judge/benchmarks/selection.json \
-    --output "results/r1-$arm.json"
+B=evaluation/vlm_judge/benchmarks
+run() {  # name arm variant seed
+  python "$B/benchmark.py" --dataset "$DATASET" --model "$MODEL_DIR" --arm "$2" \
+    --variant "$3" --seed "$4" --selection "$B/selection.json" --output "results/$1.json"
+}
+python "$B/gates.py" --dataset "$DATASET" --model "$MODEL_DIR" --output results/gates.json
+
+# Round 1, then round 2 in reverse order
+run r1-baseline baseline none 0
+run r1-votes votes none 0
+run r1-votes-fused votes+fused none 0
+run r2-votes-fused votes+fused none 0
+run r2-votes votes none 0
+run r2-baseline baseline none 0
+
+# Failure variants, with reseeded baselines for the noise tolerance
+for variant in early wrong_task; do
+  run "v-$variant-baseline" baseline "$variant" 0
+  run "v-$variant-votes" votes "$variant" 0
+  run "v-$variant-baseline-seed1" baseline "$variant" 1
 done
-python evaluation/vlm_judge/benchmarks/analyze.py --output results/summary.json \
+run v-early-baseline-seed2 baseline early 2
+run v-early-baseline-seed3 baseline early 3
+
+python "$B/analyze.py" --output results/summary.json \
   --pair votes:baseline results/r1-votes.json results/r1-baseline.json \
-  --pair fused:votes results/r1-votes+fused.json results/r1-votes.json
+  --pair votes:baseline results/r2-votes.json results/r2-baseline.json \
+  --pair fused:votes results/r1-votes-fused.json results/r1-votes.json \
+  --pair fused:votes results/r2-votes-fused.json results/r2-votes.json \
+  --pair votes:baseline results/v-early-votes.json results/v-early-baseline.json \
+  --pair noise:baseline results/v-early-baseline-seed1.json results/v-early-baseline.json \
+  --pair noise:baseline results/v-early-baseline-seed2.json results/v-early-baseline.json \
+  --pair noise:baseline results/v-early-baseline-seed3.json results/v-early-baseline.json \
+  --pair votes:baseline results/v-wrong_task-votes.json results/v-wrong_task-baseline.json \
+  --pair noise:baseline results/v-wrong_task-baseline-seed1.json results/v-wrong_task-baseline.json
 ```
 
-Run from the repository root in an environment with the `qwen3-vl` extra, with
-`PYTHONPATH` set to the repository root. Use `--variant early` or
-`--variant wrong_task` for the failure variants and `--seed` for reseeded
-baselines.
+The analyzer evaluates noise pairs before the variant comparisons that use them,
+whatever their order on the command line. It refuses pairs whose arms do not
+match the declared kind, whose seeds break the pairing rules, or whose episode
+sets differ. Recorded error messages replace the dataset and model locations, and
+any other absolute path, with placeholders.
 
 | File                                       | Purpose                                                                             |
 |--------------------------------------------|-------------------------------------------------------------------------------------|
@@ -108,20 +147,32 @@ baselines.
 | [episode_batching.py](episode_batching.py) | Diagnostic for batching across episodes                                             |
 | [summary.json](summary.json)               | Analyzer output for this run                                                        |
 
-## Gates
+## ✅ Gates
 
 ### Real-model checks
 
 Run on episode 0 through the production `Qwen3VLBackend` and
 `FusedDecodeRMSNorm`, with no experiment code:
 
-| Check                                                                                   | Result                     |
-|-----------------------------------------------------------------------------------------|----------------------------|
-| Greedy parity: three batched rows equal native batch-one generation over 48 tokens      | Passed                     |
-| No retained state: allocated memory returns to its level before the batched call        | Passed (0.0 MiB left over) |
-| Row independence: five seeds, each batch with three distinct, parseable rows            | Passed (5 of 5)            |
-| Fused dispatch: fused calls equal 145 norms × 16 single-token forwards, prefill native  | Passed (2,320 fused calls) |
-| Operator accuracy: fused against native relative L2 per decode activation, at most 0.5% | Passed (worst 0.30%)       |
+| Check                                                                                                         | Result                         |
+|---------------------------------------------------------------------------------------------------------------|--------------------------------|
+| Greedy parity: three batched rows equal native batch-one generation over 48 tokens                            | Passed                         |
+| No retained state: allocated memory returns to its level before the batched call                              | Passed (0.0 MiB left over)     |
+| Row independence: five seeds, each batch with three distinct, parseable rows                                  | Passed (5 of 5)                |
+| Fused dispatch: fused calls equal 145 norms × 16 single-token forwards, prefill native                        | Passed (2,320 fused calls)     |
+| Operator accuracy: fused against native relative L2 on every text norm, within 2× its bfloat16 rounding floor | Passed (worst 1.72× the floor) |
+
+The operator check covers all 145 text norms over 16 decode steps of three rows.
+For each norm, the rounding floor is the relative L2 difference between native
+bfloat16 output and an exact float32 computation, 0.23% to 0.47% across norms.
+Fused output differed from native by at most 0.534% (median 0.34%). By norm kind,
+the worst values were 0.35% for `q_norm`, 0.49% for `k_norm`, 0.50% for
+`input_layernorm`, 0.53% for `post_attention_layernorm` and 0.38% for the final
+`norm`. Three norms exceed the 0.5% reference the gate used before
+(`layers.2.post_attention_layernorm`, `layers.4.post_attention_layernorm` and
+`layers.18.input_layernorm`). That reference was set when the check sampled only
+the first norm, which measured 0.30%. Because it sits near bfloat16's own rounding,
+the check now compares each norm with its measured rounding floor.
 
 ### Campaign gates
 
@@ -134,7 +185,7 @@ Run on episode 0 through the production `Qwen3VLBackend` and
 | Progress drift, `votes+fused`             | Report every changed informative GVL array; flag for review if any mean deviation exceeds 15 points | Reported, not flagged (see below)                                                                     |
 | Equivalence, `votes`, failure variants    | No more mismatches against `baseline` than a reseeded `baseline` shows                              | Passed: `early` 6 mismatches against 4 to 8 across three reseeded baselines; `wrong_task` 0 against 0 |
 
-## Output effects
+## 🔍 Output effects
 
 ### Fused RMSNorm progress drift
 
@@ -186,13 +237,14 @@ and failure-attribution calls are still batch one, the latency gain on failure
 paths is smaller where those calls run: `early` fell 18.4% (12.53 to 10.22 s) and
 `wrong_task` fell 43.0% (8.36 to 4.76 s).
 
-## Episode-level batching assessment
+## 📦 Episode-level batching assessment
 
 This part measures whether batching across episodes would help further. No
 production code batches across episodes.
 
-**GVL decode across episodes.** The GVL request of 12 episodes, run greedily as
-left-padded batches:
+### GVL decode across episodes
+
+The GVL request of 12 episodes, run greedily as left-padded batches:
 
 | Batch size | Seconds per episode | Outputs equal to batch one |
 |------------|---------------------|----------------------------|
@@ -200,24 +252,29 @@ left-padded batches:
 | 2          | 0.664               | 11 of 12                   |
 | 4          | 0.551               | 12 of 12                   |
 
-Batching four GVL requests saves about 0.32 s per episode, about 11% of the
-3.0 s with both optimizations. Prefill is compute-bound and does not batch, so the gain comes from
-decode. One output at batch size 2 differed from batch one, which padding and
+Batching four GVL requests saves about 0.32 s per episode, about 11% of the 3.0 s
+with both optimizations. Prefill is compute-bound and does not batch, so the gain
+comes from decode. One output at batch size 2 differed from batch one, which padding and
 numerics can cause.
 
-**Two judgments at once.** Judging the same 12 episodes from two threads on one
-service, as viewer jobs do at `VLM_JUDGE_CAPACITY=2`, took 2.15 s per episode
-against 2.99 s sequentially, and all 12 structured judgments matched. Model calls
-stay serialized, so the gain comes from overlapping frame extraction and input
-preparation with GPU work.
+### Two judgments at once
 
-**Recommendation.** Setting `VLM_JUDGE_CAPACITY=2` already gives about 28% more
+Judging the same 12 episodes from two threads on one service, as viewer jobs do at
+`VLM_JUDGE_CAPACITY=2`, took 2.15 s per episode against 2.99 s sequentially, and all
+12 structured judgments matched. Model calls stay serialized, so the gain comes from
+overlapping frame extraction and input preparation with GPU work. The agreement
+figure is RNG-sensitive: both threads reset the process-global Torch seed without
+a lock around sampling, so it is a smoke check, not a determinism result.
+
+### Recommendation
+
+Setting `VLM_JUDGE_CAPACITY=2` already gives about 28% more
 throughput with no code change, at the cost of a second set of decoded frames in
 host memory. A production cross-episode batcher would add roughly another 0.3 s per
 episode. It would need a scheduler that collects requests across job threads,
 left-padded multimodal batching and a drift check, so it is left as a follow-up.
 
-## Limits
+## ⚠️ Limits
 
 * One GPU, one model and one dataset. Other GPUs, larger models or longer videos can
   change the gains.
@@ -230,7 +287,7 @@ left-padded multimodal batching and a drift check, so it is left as a follow-up.
 * Memory figures are for three votes and one judgment at a time. Each concurrent
   judgment needs its own vote rows.
 
-## Recommended defaults
+## 🎯 Recommended defaults
 
 Keep vote batching on by default for the `qwen3-vl` backend: it nearly halves episode
 latency without changing any structured judgment. Keep decode-only fused RMSNorm

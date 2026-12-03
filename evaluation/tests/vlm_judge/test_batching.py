@@ -139,7 +139,7 @@ class TestQwenBatchedSamples:
     def test_given_vote_batching_when_sampling_then_prefills_once_and_decodes_rows_together(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        calls: dict[str, Any] = {}
+        calls = {}
         _fake_qwen(monkeypatch, calls)
         backend = Qwen3VLBackend(model_id="synthetic", revision="a" * 40, device_map="cpu", vote_batching=True)
 
@@ -162,7 +162,7 @@ class TestQwenBatchedSamples:
     def test_given_batching_off_or_single_sample_when_sampling_then_uses_native_generation(
         self, monkeypatch: pytest.MonkeyPatch, batching: bool, n: int
     ) -> None:
-        calls: dict[str, Any] = {}
+        calls = {}
         _fake_qwen(monkeypatch, calls)
         backend = Qwen3VLBackend(model_id="synthetic", revision="a" * 40, device_map="cpu", vote_batching=batching)
 
@@ -173,7 +173,7 @@ class TestQwenBatchedSamples:
     def test_given_short_cache_when_sampling_then_raises_without_fallback(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        calls: dict[str, Any] = {}
+        calls = {}
         _fake_qwen(monkeypatch, calls, cache_length=1)
         backend = Qwen3VLBackend(model_id="synthetic", revision="a" * 40, device_map="cpu", vote_batching=True)
 
@@ -184,7 +184,7 @@ class TestQwenBatchedSamples:
     def test_given_concurrent_callers_when_sampling_then_model_calls_never_overlap(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        calls: dict[str, Any] = {}
+        calls = {}
         _fake_qwen(monkeypatch, calls)
         backend = Qwen3VLBackend(model_id="synthetic", revision="a" * 40, device_map="cpu", vote_batching=True)
         model = backend._model

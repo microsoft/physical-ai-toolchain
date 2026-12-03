@@ -9,6 +9,12 @@ Two measurements on a CUDA GPU:
   way viewer jobs run at ``VLM_JUDGE_CAPACITY=2``, against the same episodes
   judged sequentially, with per-episode structured agreement.
 
+The structured agreement is RNG-sensitive: both threads reset the process-global
+Torch seed and then sample their outcome votes without a lock around seeding, so
+one thread's reset can land between the other's samples. Disagreement there can
+come from RNG interleaving rather than from sharing the service; treat it as a
+smoke check, not a determinism result.
+
 Example::
 
     python evaluation/vlm_judge/benchmarks/episode_batching.py --dataset "$DATASET" \

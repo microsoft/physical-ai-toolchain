@@ -3,7 +3,8 @@
 Each invocation runs one arm (a combination of inference switches) and one
 input variant, excludes the declared warm-ups, resets the Torch seed before
 every episode and writes a JSON record per episode. Paths are taken from
-arguments and are not written to the output.
+arguments; recorded error messages replace them, and any other absolute path,
+with placeholders.
 
 Example::
 
@@ -18,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import platform
+import re
 import sys
 import time
 from collections import Counter
@@ -57,6 +59,17 @@ def episode_indices(args: argparse.Namespace) -> list[int]:
     if args.selection:
         return [int(index) for index in json.loads(args.selection.read_text())["episodes"]]
     raise SystemExit("Provide --episodes or --selection")
+
+
+ABSOLUTE_PATH = re.compile(r"(?<![>\w.])(?:[A-Za-z]:)?[/\\][^\s'\"]+")
+
+
+def redact(message: str, paths: dict[str, Path]) -> str:
+    """Replace the dataset and model locations, and any other absolute path, with placeholders."""
+    for label, path in paths.items():
+        for form in {str(path), str(path.resolve())}:
+            message = message.replace(form, f"<{label}>")
+    return ABSOLUTE_PATH.sub("<path>", message)[:200]
 
 
 def variant_inputs(record: Any, variant: str) -> dict[str, Any]:
@@ -132,6 +145,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     missing = sorted(set(indices) - set(records))
     if missing:
         raise SystemExit(f"Episodes not found: {missing}")
+    private_paths = {"dataset": Path(args.dataset), "model": Path(args.model)}
     service = JudgeService(
         ServiceConfig(
             backend=BackendConfig(kind="qwen3-vl", model_id=str(Path(args.model).resolve()), **ARMS[args.arm]),
@@ -149,13 +163,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         recorder.reset()
         torch.cuda.synchronize()
         begin = time.perf_counter()
-        entry: dict[str, Any] = {"episode_index": index}
+        entry = {"episode_index": index}
         try:
             result = service.judge_episode(**variant_inputs(records[index], args.variant))
             entry["result"] = {key: value for key, value in result.to_dict().items() if key != "judge_model"}
         except Exception as error:
             entry["error"] = type(error).__name__
-            entry["error_message"] = str(error)[:200]
+            entry["error_message"] = redact(str(error), private_paths)
         torch.cuda.synchronize()
         entry["latency_s"] = time.perf_counter() - begin
         entry["counts"] = dict(recorder.counts)
