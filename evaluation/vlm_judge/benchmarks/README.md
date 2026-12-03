@@ -86,7 +86,7 @@ had no other processes during it.
 The latency campaign ran at commit `144bfb9b`. Later commits moved dispatch
 counting out of the fused adapter, simplified the batched-vote path and made fused
 RMSNorm opt-in, without changing what either optimization computes. The real-model
-checks below last passed at commit `GATES_SHA`, with the operator check covering all
+checks below last passed at commit `813a2117`, with the operator check covering all
 145 text norms.
 
 ### Running it
