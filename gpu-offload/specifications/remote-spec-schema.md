@@ -34,16 +34,17 @@ keeps the robot container lightweight while GPU capacity is reserved for inferen
 configured without `serverstages`, the controller materializes the default
 unnamed stage.
 
-| Key              | Type             | Required | Purpose                                                                             |
-|------------------|------------------|----------|-------------------------------------------------------------------------------------|
-| `serverstages`   | list of objects  | No       | Define named GPU worker pods                                                        |
-| `remoteclasses`  | list of mappings | No       | Classes whose methods execute in stages                                             |
-| `remotefuncs`    | list of mappings | No       | Functions that execute in stages                                                    |
-| `stubs`          | mapping          | No       | Server implementations behind client-facing paths; see [stubs](#stubs)              |
-| `allowedmodules` | list of strings  | No       | Permit additional runtime module imports                                            |
-| `encryption`     | boolean          | No       | Encrypt and authenticate RPC payloads; default `true`, or `false` when `tls` is set |
-| `tls`            | boolean or map   | No       | Mutual TLS on TCP connections, and keys for Zenoh connections; see [tls](#tls)      |
-| `networkPolicy`  | boolean          | No       | Restrict server ingress to the namespace                                            |
+| Key                         | Type             | Required | Purpose                                                                                          |
+|-----------------------------|------------------|----------|--------------------------------------------------------------------------------------------------|
+| `serverstages`              | list of objects  | No       | Define named GPU worker pods                                                                     |
+| `remoteclasses`             | list of mappings | No       | Classes whose methods execute in stages                                                          |
+| `remotefuncs`               | list of mappings | No       | Functions that execute in stages                                                                 |
+| `stubs`                     | mapping          | No       | Server implementations behind client-facing paths; see [stubs](#stubs)                           |
+| `allowedmodules`            | list of strings  | No       | Permit additional runtime module imports                                                         |
+| `encryption`                | boolean          | No       | Encrypt and authenticate RPC payloads; default `true`, or `false` when `tls` is set              |
+| `tls`                       | boolean or map   | No       | Mutual TLS on TCP connections, and keys for Zenoh connections; see [tls](#tls)                   |
+| `networkPolicy`             | boolean          | No       | Restrict server ingress to the namespace                                                         |
+| `networkPolicyAllowedCidrs` | list of strings  | No       | CIDRs outside the cluster also allowed to reach the servers; see [networkPolicy](#networkpolicy) |
 
 ## networkPolicy
 
@@ -65,6 +66,24 @@ serverstages:
 Set `networkPolicy: false` only when the cluster CNI does not enforce Kubernetes
 NetworkPolicy or when another network-security layer manages server ingress.
 NetworkPolicy enforcement is additive and depends on the installed CNI.
+
+`networkPolicyAllowedCidrs` admits clients outside the cluster, such as a
+simulator host or a robot on the lab network, to the server pods. Each entry is
+an IPv4 or IPv6 CIDR, and the policy allows `REMOTERPORT` from those blocks as
+well as from the namespace. The list is a top-level setting; a server stage
+cannot set it. The controller records it on the server Deployment, so the
+policy is rebuilt the same way when the Deployment is reconciled. Pair it with
+`tls`: the policy only opens the port, and the certificate decides who may
+call.
+
+```yaml
+tls: true
+networkPolicyAllowedCidrs:
+  - 192.0.2.0/24
+serverstages:
+  - name: gpu
+    perclient: false
+```
 
 ## encryption
 
@@ -387,17 +406,19 @@ The following fields in the ConfigMap annotation are deprecated in favor of
 per-stage configuration. They are currently used by the controller but should
 not be relied upon in new code.
 
-| Field                | Type    | Implemented | Purpose                                   |
-|----------------------|---------|-------------|-------------------------------------------|
-| `serverimage`        | string  | Implemented | Image for server deployment               |
-| `serverreplicas`     | integer | Implemented | Number of deployment replicas             |
-| `nodeSelector`       | map     | Implemented | Node selection for server pods            |
-| `securityContext`    | object  | Implemented | Validated security context for containers |
-| `env`                | list    | Implemented | Environment variables for containers      |
-| `remoteableenv`      | list    | Implemented | Client env var names allowed onto server  |
-| `noserverdeployment` | boolean | Implemented | Skip server deployment creation           |
-| `remoteablecm`       | string  | Implemented | ConfigMap name (required)                 |
-| `remoteableconts`    | list    | Implemented | Container names to mutate (optional)      |
+| Field                | Type                | Implemented | Purpose                                                             |
+|----------------------|---------------------|-------------|---------------------------------------------------------------------|
+| `serverimage`        | string              | Implemented | Image for server deployment                                         |
+| `serverreplicas`     | integer             | Implemented | Number of deployment replicas                                       |
+| `nodeSelector`       | map or list of maps | Implemented | Node selection for server pods; one Deployment per list entry       |
+| `securityContext`    | object              | Implemented | Validated security context for containers                           |
+| `env`                | list                | Implemented | Environment variables for containers                                |
+| `remoteableenv`      | list                | Implemented | Client env var names allowed onto server                            |
+| `noserverdeployment` | boolean             | Implemented | Skip server deployment creation                                     |
+| `shareable`          | boolean             | Implemented | Server outlives its creator for joined clients (stage, needs `tls`) |
+| `sharedworkload`     | string              | Implemented | Join that workload's shareable server as an owner (stage)           |
+| `remoteablecm`       | string              | Implemented | ConfigMap name (required)                                           |
+| `remoteableconts`    | list                | Implemented | Container names to mutate (optional)                                |
 
 Future work will move configuration into the stage definitions above and deprecate
 these top-level fields.

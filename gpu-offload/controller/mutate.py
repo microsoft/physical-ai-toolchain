@@ -5,9 +5,11 @@ import base64
 import copy
 import datetime as dt
 import hashlib
+import ipaddress
 import json
 import logging
 import os
+import re
 import secrets
 import signal
 import ssl
@@ -36,6 +38,9 @@ XAVIER_PARENT_KIND_LABEL = "xavier-parent-kind"
 XAVIER_PARENT_NAME_LABEL = "xavier-parent-name"
 XAVIER_DEPLOYMENT_LABEL = "xavierdeployment"
 XAVIER_NETWORK_POLICY_LABEL = "xaviernetworkpolicy"
+# comma-separated CIDRs outside the cluster that may reach a server stage (for example a
+# simulator host); carried on the server Deployment so the NetworkPolicy can be rebuilt from it
+XAVIER_NETWORK_POLICY_CIDRS_ANNOTATION = "xavier-network-policy-cidrs"
 SERVER_SELECTOR_LABEL = "apprmt"
 XAVIER_CONFIG_VOLUME_NAME = "xavierconfig"
 XAVIER_CONFIG_MOUNT_PATH = "/xavierconfig"
@@ -47,6 +52,11 @@ REMOTER_KEY_DATA_NAME = "key"
 XAVIER_ENCRYPTION_SECRET_LABEL = "xavier-encryption-secret"
 # mutual TLS: one CA per controller, one certificate Secret per workload signed by it
 REMOTER_TLS_VOLUME_NAME = "xavier-remoter-tls"
+# A shareable server outlives the workload that created it: it gets its own config,
+# identity, and service account (owned by the server Deployment), and every client
+# that joins it is added to the Deployment's owners, so Kubernetes garbage-collects
+# it only after the last client is gone.
+XAVIER_SHAREABLE_LABEL = "xavier-shareable"
 REMOTER_TLS_MOUNT_PATH = "/var/run/xavier-remoter-tls"
 REMOTER_TLS_CA_DATA_NAME = "ca.crt"
 REMOTER_TLS_CERT_DATA_NAME = "tls.crt"
@@ -76,6 +86,7 @@ DEFAULT_PORT = 8443
 ALLOWED_SERVER_HOST_PATHS_ENV = "ALLOWED_SERVER_HOST_PATHS"
 INITIAL_SYNC_RETRY_DELAYS = (1.0, 2.0, 4.0, 8.0, 16.0, 30.0)
 WATCH_RETRY_DELAYS = (1.0, 2.0, 4.0, 8.0, 16.0, 30.0)
+_NODE_SELECTOR_UNSET = object()
 
 READINESS_PROBE = {
     "exec": {"command": ["cat", "/ready.txt"]},
@@ -144,6 +155,22 @@ def _validate_string_map(value: Any, *, field: str) -> dict[str, str]:
     return normalized
 
 
+def _validate_node_selector(
+    value: Any,
+    *,
+    field: str,
+) -> dict[str, str] | list[dict[str, str]]:
+    if isinstance(value, dict):
+        return _validate_string_map(value, field=field)
+    if not isinstance(value, list) or not value:
+        raise XavierConfigError(f"{field} must be a mapping or non-empty list of mappings")
+    selectors = [_validate_string_map(selector, field=f"{field}[{index}]") for index, selector in enumerate(value)]
+    serialized = [json.dumps(selector, sort_keys=True, separators=(",", ":")) for selector in selectors]
+    if len(serialized) != len(set(serialized)):
+        raise XavierConfigError(f"{field} must not contain duplicate mappings")
+    return selectors
+
+
 def _validate_env_list(value: Any, *, field: str) -> list[dict[str, str]]:
     if not isinstance(value, list):
         raise XavierConfigError(f"{field} must be a list")
@@ -158,6 +185,18 @@ def _validate_env_list(value: Any, *, field: str) -> list[dict[str, str]]:
         if not isinstance(env_value, str):
             raise XavierConfigError(f"{field}[{index}].value must be a string")
         normalized.append({"name": name, "value": env_value})
+    return normalized
+
+
+def _validate_cidr_list(value: Any, *, field: str) -> list[str]:
+    cidrs = _validate_string_list(value, field=field)
+    normalized: list[str] = []
+    for cidr in cidrs:
+        try:
+            network = ipaddress.ip_network(cidr, strict=False)
+        except ValueError as exc:
+            raise XavierConfigError(f"{field} entry {cidr!r} is not a valid CIDR") from exc
+        normalized.append(str(network))
     return normalized
 
 
@@ -206,6 +245,10 @@ def _validate_stage(stage: Any, *, index: int) -> dict[str, Any]:
         raise XavierConfigError("tls is a top-level setting and cannot be configured per server stage")
     if "networkPolicy" in normalized:
         raise XavierConfigError("networkPolicy is a top-level setting and cannot be configured per server stage")
+    if "networkPolicyAllowedCidrs" in normalized:
+        raise XavierConfigError(
+            "networkPolicyAllowedCidrs is a top-level setting and cannot be configured per server stage"
+        )
     if "perclient" in normalized:
         normalized["perclient"] = _normalize_bool(normalized["perclient"], field=f"serverstages[{index}].perclient")
     if "noserverdeployment" in normalized:
@@ -218,12 +261,24 @@ def _validate_stage(stage: Any, *, index: int) -> dict[str, Any]:
             normalized["serverimage"],
             field=f"serverstages[{index}].serverimage",
         )
+    if "shareable" in normalized:
+        normalized["shareable"] = _normalize_bool(normalized["shareable"], field=f"serverstages[{index}].shareable")
+    if "sharedworkload" in normalized:
+        normalized["sharedworkload"] = _validate_string(
+            normalized["sharedworkload"], field=f"serverstages[{index}].sharedworkload"
+        )
+        # a client joining another workload's server never creates one of its own
+        normalized["noserverdeployment"] = True
+        if normalized.get("shareable") is True:
+            raise XavierConfigError(
+                f"serverstages[{index}] cannot both join (sharedworkload) and own (shareable) a server"
+            )
     if "serverreplicas" in normalized:
         replicas = normalized["serverreplicas"]
         if not isinstance(replicas, int) or replicas < 1:
             raise XavierConfigError(f"serverstages[{index}].serverreplicas must be a positive integer")
     if "nodeSelector" in normalized:
-        normalized["nodeSelector"] = _validate_string_map(
+        normalized["nodeSelector"] = _validate_node_selector(
             normalized["nodeSelector"],
             field=f"serverstages[{index}].nodeSelector",
         )
@@ -280,7 +335,7 @@ def validate_xavier_config(
         if not isinstance(replicas, int) or replicas < 1:
             raise XavierConfigError(f"{source}.serverreplicas must be a positive integer")
     if "nodeSelector" in normalized:
-        normalized["nodeSelector"] = _validate_string_map(normalized["nodeSelector"], field=f"{source}.nodeSelector")
+        normalized["nodeSelector"] = _validate_node_selector(normalized["nodeSelector"], field=f"{source}.nodeSelector")
     if "securityContext" in normalized:
         normalized["securityContext"] = _validate_security_context(
             normalized["securityContext"],
@@ -315,6 +370,10 @@ def validate_xavier_config(
         )
     else:
         normalized["networkPolicy"] = True
+    if "networkPolicyAllowedCidrs" in normalized:
+        normalized["networkPolicyAllowedCidrs"] = _validate_cidr_list(
+            normalized["networkPolicyAllowedCidrs"], field=f"{source}.networkPolicyAllowedCidrs"
+        )
 
     top_level_perclient = False
     if "perclient" in normalized:
@@ -708,7 +767,8 @@ def DoMutate(
     remoteable_containers = set(xaviercfg.get("remoteableconts", []) or [])
     workload_name = metadata.get("name", "unknown")
     perclient_label = getserverlabel(workload_name) if kind == "Pod" else None
-    server_label = getserverlabel(workload_name)
+    joined = shared_workload_name(effective_config)
+    server_label = getserverlabel(joined or workload_name)
     for container in _all_containers(spec):
         if remoteable_containers and container.get("name") not in remoteable_containers:
             continue
@@ -752,15 +812,47 @@ def _bounded_kubernetes_name(name: str) -> str:
     return f"{name[:prefix_len].rstrip('-')}-{digest}"
 
 
-def _deployment_name(metadata: dict[str, Any], stage: str) -> str:
+def _server_selector_value(metadata: dict[str, Any], stage: str) -> str:
+    server_selector = f"{metadata['name']}-remote-server"
+    if stage:
+        server_selector = f"{server_selector}-{stage}"
+    return _validate_server_selector(server_selector)
+
+
+def _deployment_name(
+    metadata: dict[str, Any],
+    stage: str,
+    selector_suffix: str | None = None,
+) -> str:
     deployment_name = f"{metadata['name']}-remote-server"
     if stage:
         deployment_name = f"{deployment_name}-{stage}"
-    # Kubernetes object names allow up to 253 characters, but this value is also
-    # used as a label value (63-character limit) -- truncate the human-readable
-    # prefix and append a short hash of the full name so two names that collide
-    # after truncation don't collide with each other too.
+    if selector_suffix is not None:
+        deployment_name = f"{deployment_name}-selector-{selector_suffix}"
+    normalized = re.sub(r"[^a-z0-9-]+", "-", deployment_name.lower())
+    normalized = re.sub(r"-+", "-", normalized).strip("-")
+    if not normalized:
+        raise XavierConfigError("Generated server Deployment name is empty")
+    return _bounded_kubernetes_name(normalized)
+
+
+def _selector_suffix(selector: dict[str, str]) -> str:
+    serialized = json.dumps(selector, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(serialized).hexdigest()[:8]
+
+
+def _app_label(deployment_name: str) -> str:
     return _bounded_kubernetes_name(deployment_name)
+
+
+def _validate_server_selector(server_selector: str) -> str:
+    valid_format = re.fullmatch(
+        r"[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9])?",
+        server_selector,
+    )
+    if valid_format is None:
+        raise XavierConfigError(f"Generated server selector {server_selector!r} is not a valid Kubernetes label value")
+    return _bounded_kubernetes_name(server_selector)
 
 
 def encryption_secret_name(obj: dict[str, Any]) -> str:
@@ -769,6 +861,23 @@ def encryption_secret_name(obj: dict[str, Any]) -> str:
     owner_name = labels.get(XAVIER_PARENT_NAME_LABEL) or metadata["name"]
     owner_kind = labels.get(XAVIER_PARENT_KIND_LABEL) or obj.get("kind", "workload")
     return _bounded_kubernetes_name(f"{owner_name}-{str(owner_kind).lower()}-remoter-key")
+
+
+def shared_workload_name(xavierconfig: dict[str, Any]) -> str | None:
+    """The workload whose server this client joins, if any stage names one."""
+    for stage in xavierconfig.get("serverstages", []) or []:
+        if isinstance(stage, dict) and stage.get("sharedworkload"):
+            return str(stage["sharedworkload"])
+    return None
+
+
+def shared_server_resource_names(deployment_name: str) -> dict[str, str]:
+    """Names of the objects a shareable server owns itself instead of borrowing from its creator."""
+    return {
+        "serviceaccount": deployment_name,
+        "configmap": _bounded_kubernetes_name(f"{deployment_name}-config"),
+        "tls": _bounded_kubernetes_name(f"{deployment_name}-tls"),
+    }
 
 
 def tls_secret_name(obj: dict[str, Any]) -> str:
@@ -894,6 +1003,10 @@ def create_server_deployment_spec(
     xavierconfig: dict[str, Any],
     stage: str,
     obj: dict[str, Any],
+    *,
+    deployment_name: str | None = None,
+    server_selector: str | None = None,
+    node_selector: dict[str, str] | object | None = _NODE_SELECTOR_UNSET,
 ) -> dict[str, Any] | None:
     if getparam(xavierconfig, stage, "noserverdeployment") is True:
         return None
@@ -907,9 +1020,12 @@ def create_server_deployment_spec(
         return None
 
     replicas = getparam(xavierconfig, stage, "serverreplicas") or 1
-    deployment_name = _deployment_name(metadata, stage)
+    deployment_name = deployment_name or _deployment_name(metadata, stage)
+    server_selector = server_selector or _server_selector_value(metadata, stage)
+    app_label = _app_label(deployment_name)
     namespace = metadata.get("namespace", "default")
     network_policy_enabled = xavierconfig.get("networkPolicy", True) is True
+    allowed_cidrs = xavierconfig.get("networkPolicyAllowedCidrs") or []
     deployment = {
         "apiVersion": "apps/v1",
         "kind": "Deployment",
@@ -917,19 +1033,19 @@ def create_server_deployment_spec(
             "name": deployment_name,
             "namespace": namespace,
             "labels": {
-                "app": deployment_name,
+                "app": app_label,
                 XAVIER_DEPLOYMENT_LABEL: "true",
                 XAVIER_NETWORK_POLICY_LABEL: str(network_policy_enabled).lower(),
             },
         },
         "spec": {
             "replicas": replicas,
-            "selector": {"matchLabels": {"app": deployment_name}},
+            "selector": {"matchLabels": {"app": app_label}},
             "template": {
                 "metadata": {
                     "labels": {
-                        "app": deployment_name,
-                        SERVER_SELECTOR_LABEL: deployment_name,
+                        "app": app_label,
+                        SERVER_SELECTOR_LABEL: server_selector,
                     }
                 },
                 "spec": {
@@ -1003,12 +1119,18 @@ def create_server_deployment_spec(
     if env_dict.get("PERCLIENTSERVERLABEL") == "unknown":
         # recompute rather than strip "-{stage}" off deployment_name: once
         # _deployment_name truncates+hashes for length, that suffix isn't there
-        base_deployment_name = _deployment_name(metadata, "")
-        env_dict["PERCLIENTSERVERLABEL"] = f"{serverlabelkey()}={base_deployment_name}"
+        base_server_selector = _server_selector_value(metadata, "")
+        env_dict["PERCLIENTSERVERLABEL"] = f"{serverlabelkey()}={base_server_selector}"
     container["env"] = [{"name": name, "value": value} for name, value in env_dict.items()]
     _append_value_from_envs(container, xavier_container, allowed_env_names)
 
-    node_selector = getparam(xavierconfig, stage, "nodeSelector")
+    if allowed_cidrs:
+        deployment["metadata"]["annotations"] = {XAVIER_NETWORK_POLICY_CIDRS_ANNOTATION: ",".join(allowed_cidrs)}
+
+    if node_selector is _NODE_SELECTOR_UNSET:
+        node_selector = getparam(xavierconfig, stage, "nodeSelector")
+        if isinstance(node_selector, list):
+            raise XavierConfigError("nodeSelector lists require server deployment fan-out")
     if node_selector is not None:
         deployment["spec"]["template"]["spec"]["nodeSelector"] = copy.deepcopy(node_selector)
 
@@ -1020,8 +1142,76 @@ def create_server_deployment_spec(
     if security_context is not None:
         container["securityContext"] = copy.deepcopy(security_context)
 
+    if getparam(xavierconfig, stage, "shareable") is True:
+        if not tls_enabled:
+            raise XavierConfigError(
+                "a shareable server needs tls: true; key-based encryption binds the key to one workload"
+            )
+        own = shared_server_resource_names(deployment_name)
+        pod_spec = deployment["spec"]["template"]["spec"]
+        pod_spec["serviceAccountName"] = own["serviceaccount"]
+        for volume in pod_spec.get("volumes", []) or []:
+            if volume.get("name") == XAVIER_CONFIG_VOLUME_NAME and "configMap" in volume:
+                volume["configMap"]["name"] = own["configmap"]
+            if volume.get("name") == REMOTER_TLS_VOLUME_NAME and "secret" in volume:
+                volume["secret"]["secretName"] = own["tls"]
+        deployment["metadata"]["labels"][XAVIER_SHAREABLE_LABEL] = "true"
+
     add_owner_reference(deployment, obj)
+    _canonicalize_pod_template(deployment["spec"]["template"]["spec"])
     return deployment
+
+
+def _canonicalize_pod_template(pod_spec: dict[str, Any]) -> None:
+    """Order volumes and mounts by name so re-rendering never changes the template hash.
+
+    Admission and reconciliation assemble the same volumes in different orders;
+    without a fixed order every controller restart produced a new pod-template
+    hash, rolled the server Deployment, and killed the sessions it hosted.
+    """
+    volumes = pod_spec.get("volumes")
+    if isinstance(volumes, list):
+        volumes.sort(key=lambda item: str(item.get("name", "")))
+    for container in _all_containers(pod_spec):
+        mounts = container.get("volumeMounts")
+        if isinstance(mounts, list):
+            mounts.sort(key=lambda item: str(item.get("name", "")))
+
+
+def build_stage_server_deployments(
+    metadata: dict[str, Any],
+    spec: dict[str, Any],
+    xavierconfig: dict[str, Any],
+    stage: str,
+    obj: dict[str, Any],
+) -> dict[str, dict[str, Any] | None]:
+    base_name = _deployment_name(metadata, stage)
+    server_selector = _server_selector_value(metadata, stage)
+    node_selector = getparam(xavierconfig, stage, "nodeSelector")
+    selectors = node_selector if isinstance(node_selector, list) else [node_selector]
+    if getparam(xavierconfig, stage, "noserverdeployment") is True:
+        return {base_name: None}
+
+    deployments: dict[str, dict[str, Any] | None] = {}
+    for selector in selectors:
+        deployment_name = (
+            _deployment_name(metadata, stage, _selector_suffix(selector))
+            if isinstance(node_selector, list)
+            else base_name
+        )
+        if deployment_name in deployments:
+            raise XavierConfigError(f"nodeSelector entries generate the same Deployment name: {deployment_name}")
+        deployments[deployment_name] = create_server_deployment_spec(
+            metadata,
+            spec,
+            xavierconfig,
+            stage,
+            obj,
+            deployment_name=deployment_name,
+            server_selector=server_selector,
+            node_selector=selector,
+        )
+    return deployments
 
 
 def get_metadata_spec_parent(
@@ -1082,6 +1272,17 @@ def merge_configmap_config(
     )
 
 
+def _merge_desired_deployments(
+    desired: dict[str, dict[str, Any] | None],
+    additions: dict[str, dict[str, Any] | None],
+) -> None:
+    duplicate_names = set(desired) & set(additions)
+    if duplicate_names:
+        names = ", ".join(sorted(duplicate_names))
+        raise XavierConfigError(f"Server deployment names collide: {names}")
+    desired.update(additions)
+
+
 def build_desired_server_deployments(
     obj: dict[str, Any],
     *,
@@ -1103,8 +1304,10 @@ def build_desired_server_deployments(
             if stageobj.get("perclient", False) and obj.get("kind") != "Pod":
                 continue
             stage_name = stageobj.get("name", "")
-            deployment_name = _deployment_name(metadata, stage_name)
-            desired[deployment_name] = create_server_deployment_spec(metadata, spec, xavierconfig, stage_name, obj)
+            _merge_desired_deployments(
+                desired,
+                build_stage_server_deployments(metadata, spec, xavierconfig, stage_name, obj),
+            )
     if obj.get("kind") == "Pod":
         _, _, parent_cfg = get_metadata_spec_parent(obj, apps_api, batch_api, core_api)
         if metadata is not None and spec is not None and parent_cfg is not None:
@@ -1113,9 +1316,32 @@ def build_desired_server_deployments(
                 if not stageobj.get("perclient", False):
                     continue
                 stage_name = stageobj.get("name", "")
-                deployment_name = _deployment_name(metadata, stage_name)
-                desired[deployment_name] = create_server_deployment_spec(metadata, spec, xavierconfig, stage_name, obj)
+                _merge_desired_deployments(
+                    desired,
+                    build_stage_server_deployments(metadata, spec, xavierconfig, stage_name, obj),
+                )
     return desired
+
+
+def owned_server_deployment_names(
+    apps_api: client.AppsV1Api,
+    *,
+    namespace: str,
+    owner_uid: str,
+) -> set[str]:
+    deployments = apps_api.list_namespaced_deployment(
+        namespace=namespace,
+        label_selector=f"{XAVIER_DEPLOYMENT_LABEL}=true",
+    )
+    names: set[str] = set()
+    for item in deployments.items:
+        deployment = kubernetes_object_to_dict(item)
+        owner_references = deployment.get("metadata", {}).get("ownerReferences", []) or []
+        if any(reference.get("uid") == owner_uid for reference in owner_references):
+            name = deployment.get("metadata", {}).get("name")
+            if isinstance(name, str):
+                names.add(name)
+    return names
 
 
 def _normalize_deployment_for_compare(deployment_obj: Any) -> dict[str, Any]:
@@ -1157,6 +1383,7 @@ def reconcile_named_server_deployment(
     namespace: str,
     deployment_name: str,
     desired_spec: dict[str, Any] | None,
+    owner_uid: str | None = None,
 ) -> str:
     try:
         existing = apps_api.read_namespaced_deployment(name=deployment_name, namespace=namespace)
@@ -1168,14 +1395,266 @@ def reconcile_named_server_deployment(
         apps_api.create_namespaced_deployment(namespace=namespace, body=desired_spec)
         return "created"
 
+    existing_dict = kubernetes_object_to_dict(existing)
+    if owner_uid is not None:
+        metadata = existing_dict.get("metadata", {})
+        labels = metadata.get("labels", {}) or {}
+        owner_references = metadata.get("ownerReferences", []) or []
+        managed = labels.get(XAVIER_DEPLOYMENT_LABEL) == "true"
+        owned = any(reference.get("uid") == owner_uid for reference in owner_references)
+        if not managed or not owned:
+            raise XavierConfigError(
+                f"Deployment {namespace}/{deployment_name} exists but is not owned by this workload"
+            )
+
     if desired_spec is None:
         apps_api.delete_namespaced_deployment(name=deployment_name, namespace=namespace)
         return "deleted"
 
-    if _is_subset(_normalize_deployment_for_compare(desired_spec), _normalize_deployment_for_compare(existing)):
+    desired_compare = _normalize_deployment_for_compare(desired_spec)
+    existing_compare = _normalize_deployment_for_compare(existing)
+    desired_owners = desired_compare.get("metadata", {}).pop("ownerReferences", None) or []
+    existing_owners = existing_compare.get("metadata", {}).pop("ownerReferences", None) or []
+    existing_owner_uids = {reference.get("uid") for reference in existing_owners}
+    owners_present = all(reference.get("uid") in existing_owner_uids for reference in desired_owners)
+    if owners_present and _is_subset(desired_compare, existing_compare):
         return "unchanged"
+    if existing_owners:
+        # a shared server keeps the owners other clients added; only add ours
+        desired_spec = copy.deepcopy(desired_spec)
+        merged = list(existing_owners) + [r for r in desired_owners if r.get("uid") not in existing_owner_uids]
+        desired_spec.setdefault("metadata", {})["ownerReferences"] = merged
     apps_api.patch_namespaced_deployment(name=deployment_name, namespace=namespace, body=desired_spec)
     return "patched"
+
+
+def _owner_reference_to(obj: dict[str, Any]) -> dict[str, Any]:
+    metadata = obj.get("metadata", {})
+    return {
+        "apiVersion": _api_version_for_owner(obj),
+        "kind": obj["kind"],
+        "name": metadata["name"],
+        "uid": metadata["uid"],
+        "blockOwnerDeletion": True,
+    }
+
+
+def _create_or_update(create, read, patch, *, name: str, namespace: str, body: dict[str, Any], update: bool) -> str:
+    """Create ``body``, or bring an existing object of this name in line with it.
+
+    An existing object is touched only if it is one the controller made for the same
+    owner (its labels and its owner reference): a user's object that happens to have
+    the derived name is neither overwritten nor reused, and nor would it be deleted
+    with the server through an owner reference added to it.
+    """
+    try:
+        existing = read(name=name, namespace=namespace)
+    except client.exceptions.ApiException as exc:
+        if exc.status != 404:
+            raise
+        create(namespace=namespace, body=body)
+        return "created"
+    current = kubernetes_object_to_dict(existing)
+    current_metadata = current.get("metadata", {}) or {}
+    wanted_metadata = body["metadata"]
+    labels = current_metadata.get("labels") or {}
+    owner_uids = {reference.get("uid") for reference in current_metadata.get("ownerReferences", []) or []}
+    if any(labels.get(key) != value for key, value in wanted_metadata.get("labels", {}).items()) or not owner_uids & {
+        reference["uid"] for reference in wanted_metadata.get("ownerReferences", [])
+    }:
+        raise XavierConfigError(
+            f"{body['kind']} {namespace}/{name} already exists and was not created by the controller for this server; "
+            "rename or delete it"
+        )
+    if update:
+        patch(name=name, namespace=namespace, body=body)
+        return "patched"
+    return "unchanged"
+
+
+def reconcile_shared_server_resources(
+    core_api: client.CoreV1Api,
+    rbac_api: client.RbacAuthorizationV1Api,
+    networking_api: client.NetworkingV1Api | None,
+    *,
+    namespace: str,
+    deployment_name: str,
+    creator: dict[str, Any],
+    xaviercfg: dict[str, Any],
+    apps_api: client.AppsV1Api,
+) -> dict[str, str]:
+    """Give a shareable server its own config, identity, and service account.
+
+    Everything is owned by the server Deployment, so it lives exactly as long as the
+    server does, however many of the clients that share it come and go. The config
+    and identity start as copies of the creating client's.
+    """
+    deployment = kubernetes_object_to_dict(
+        apps_api.read_namespaced_deployment(name=deployment_name, namespace=namespace)
+    )
+    deployment.setdefault("apiVersion", "apps/v1")
+    deployment.setdefault("kind", "Deployment")
+    if not deployment.get("metadata", {}).get("uid"):
+        return {}  # not persisted yet; the next pass owns its resources to it
+    owner = [_owner_reference_to(deployment)]
+    own = shared_server_resource_names(deployment_name)
+    labels = {XAVIER_DEPLOYMENT_LABEL: "true", XAVIER_SHAREABLE_LABEL: "true"}
+    outcomes: dict[str, str] = {}
+
+    source_cm = core_api.read_namespaced_config_map(name=xaviercfg["remoteablecm"], namespace=namespace)
+    outcomes[own["configmap"]] = _create_or_update(
+        core_api.create_namespaced_config_map,
+        core_api.read_namespaced_config_map,
+        core_api.patch_namespaced_config_map,
+        name=own["configmap"],
+        namespace=namespace,
+        body={
+            "apiVersion": "v1",
+            "kind": "ConfigMap",
+            "metadata": {"name": own["configmap"], "namespace": namespace, "labels": labels, "ownerReferences": owner},
+            "data": dict(source_cm.data or {}),
+        },
+        update=True,
+    )
+
+    source_tls = _secret_data(core_api.read_namespaced_secret(name=tls_secret_name(creator), namespace=namespace))
+    outcomes[own["tls"]] = _create_or_update(
+        core_api.create_namespaced_secret,
+        core_api.read_namespaced_secret,
+        core_api.patch_namespaced_secret,
+        name=own["tls"],
+        namespace=namespace,
+        body={
+            "apiVersion": "v1",
+            "kind": "Secret",
+            "type": "kubernetes.io/tls",
+            "metadata": {"name": own["tls"], "namespace": namespace, "labels": labels, "ownerReferences": owner},
+            "data": {key: base64.b64encode(value).decode("ascii") for key, value in source_tls.items()},
+        },
+        update=True,  # follows the creator's certificate when it is renewed
+    )
+
+    account = own["serviceaccount"]
+    outcomes[f"serviceaccount/{account}"] = _create_or_update(
+        core_api.create_namespaced_service_account,
+        core_api.read_namespaced_service_account,
+        core_api.patch_namespaced_service_account,
+        name=account,
+        namespace=namespace,
+        body={
+            "apiVersion": "v1",
+            "kind": "ServiceAccount",
+            "metadata": {"name": account, "namespace": namespace, "labels": labels, "ownerReferences": owner},
+        },
+        update=False,
+    )
+    # the server lists pods to find its sibling replicas for the session-cap cascade
+    outcomes[f"role/{account}"] = _create_or_update(
+        rbac_api.create_namespaced_role,
+        rbac_api.read_namespaced_role,
+        rbac_api.patch_namespaced_role,
+        name=account,
+        namespace=namespace,
+        body={
+            "apiVersion": "rbac.authorization.k8s.io/v1",
+            "kind": "Role",
+            "metadata": {"name": account, "namespace": namespace, "labels": labels, "ownerReferences": owner},
+            "rules": [{"apiGroups": [""], "resources": ["pods"], "verbs": ["get", "list", "watch"]}],
+        },
+        update=False,
+    )
+    outcomes[f"rolebinding/{account}"] = _create_or_update(
+        rbac_api.create_namespaced_role_binding,
+        rbac_api.read_namespaced_role_binding,
+        rbac_api.patch_namespaced_role_binding,
+        name=account,
+        namespace=namespace,
+        body={
+            "apiVersion": "rbac.authorization.k8s.io/v1",
+            "kind": "RoleBinding",
+            "metadata": {"name": account, "namespace": namespace, "labels": labels, "ownerReferences": owner},
+            "subjects": [{"kind": "ServiceAccount", "name": account, "namespace": namespace}],
+            "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": account},
+        },
+        update=False,
+    )
+    if networking_api is not None:
+        policy = create_server_network_policy_spec(deployment)
+        if policy is not None:
+            policy["metadata"]["ownerReferences"] = owner
+            policy_name = policy["metadata"]["name"]
+            outcomes[policy_name] = reconcile_named_network_policy(
+                networking_api, namespace=namespace, policy_name=policy_name, desired_spec=policy
+            )
+    return outcomes
+
+
+def shared_server_deployment_names(
+    apps_api: client.AppsV1Api, *, namespace: str, workload: str, stage: str
+) -> list[str]:
+    """The server Deployments of ``workload``'s ``stage``: one, or one per nodeSelector entry."""
+    selector = _server_selector_value({"name": workload}, stage)
+    deployments = apps_api.list_namespaced_deployment(
+        namespace=namespace, label_selector=f"{XAVIER_DEPLOYMENT_LABEL}=true"
+    )
+    names = []
+    for item in deployments.items:
+        template_metadata = getattr(getattr(getattr(item, "spec", None), "template", None), "metadata", None)
+        template_labels = getattr(template_metadata, "labels", None) or {}
+        if template_labels.get(SERVER_SELECTOR_LABEL) == selector:
+            names.append(item.metadata.name)
+    return sorted(names)
+
+
+def join_shared_server(
+    apps_api: client.AppsV1Api,
+    *,
+    namespace: str,
+    deployment_name: str,
+    client_obj: dict[str, Any],
+) -> str:
+    """Add a joining client to the owners of the server it shares."""
+    try:
+        existing = kubernetes_object_to_dict(
+            apps_api.read_namespaced_deployment(name=deployment_name, namespace=namespace)
+        )
+    except client.exceptions.ApiException as exc:
+        if exc.status != 404:
+            raise
+        # the creator has not started yet; the periodic relist retries
+        return "waiting"
+    metadata = existing.get("metadata", {})
+    if metadata.get("deletionTimestamp"):
+        # its last owner is gone; joining now would not keep it, and nothing recreates it
+        logger.warning(
+            "%s %s cannot join %s/%s: it is being deleted; recreate the workload that serves it",
+            client_obj.get("kind"),
+            client_obj.get("metadata", {}).get("name"),
+            namespace,
+            deployment_name,
+        )
+        return "deleting"
+    if (metadata.get("labels") or {}).get(XAVIER_SHAREABLE_LABEL) != "true":
+        # the client still reaches the server through SERVERLABEL, but the server keeps
+        # depending on its creator and goes away with it, as before shareable servers
+        logger.warning(
+            "%s %s uses %s/%s, which is not shareable: it lives only as long as the workload that created it; "
+            "set shareable on that workload's server stage to let joined clients keep it",
+            client_obj.get("kind"),
+            client_obj.get("metadata", {}).get("name"),
+            namespace,
+            deployment_name,
+        )
+        return "not-shareable"
+    owners = metadata.get("ownerReferences", []) or []
+    reference = _owner_reference_to(client_obj)
+    if any(owner.get("uid") == reference["uid"] for owner in owners):
+        return "joined"
+    apps_api.patch_namespaced_deployment(
+        name=deployment_name, namespace=namespace, body={"metadata": {"ownerReferences": [*owners, reference]}}
+    )
+    logger.info("%s %s joined shared server %s/%s", client_obj["kind"], reference["name"], namespace, deployment_name)
+    return "joined"
 
 
 def _network_policy_name(deployment_name: str) -> str:
@@ -1204,6 +1683,12 @@ def create_server_network_policy_spec(deployment: dict[str, Any]) -> dict[str, A
 
     deployment_name = metadata["name"]
     namespace = metadata.get("namespace", "default")
+    annotations = metadata.get("annotations", {}) or {}
+    allowed_cidrs = [
+        cidr.strip()
+        for cidr in (annotations.get(XAVIER_NETWORK_POLICY_CIDRS_ANNOTATION) or "").split(",")
+        if cidr.strip()
+    ]
     policy = {
         "apiVersion": "networking.k8s.io/v1",
         "kind": "NetworkPolicy",
@@ -1220,7 +1705,7 @@ def create_server_network_policy_spec(deployment: dict[str, Any]) -> dict[str, A
             "policyTypes": ["Ingress"],
             "ingress": [
                 {
-                    "from": [{"podSelector": {}}],
+                    "from": [{"podSelector": {}}] + [{"ipBlock": {"cidr": cidr}} for cidr in allowed_cidrs],
                     "ports": [
                         {"protocol": "TCP", "port": _server_remoter_port(deployment)},
                         {"protocol": "UDP", "port": _server_remoter_port(deployment)},
@@ -1769,6 +2254,35 @@ def _orphaned_server_deployment_names(
     return orphans
 
 
+def release_shared_server(
+    apps_api: client.AppsV1Api, *, namespace: str, deployment_name: str, owner_uid: str
+) -> str | None:
+    """Drop ``owner_uid`` from a server other clients also own, instead of deleting it.
+
+    Returns None when the owner is the only one, and the caller deletes the server.
+    """
+    deployment = kubernetes_object_to_dict(
+        apps_api.read_namespaced_deployment(name=deployment_name, namespace=namespace)
+    )
+    metadata = deployment.get("metadata", {})
+    owners = metadata.get("ownerReferences", []) or []
+    remaining = [owner for owner in owners if owner.get("uid") != owner_uid]
+    if not remaining:
+        return None
+    # the resourceVersion test makes a concurrent join or release retry on the next pass
+    # rather than lose an owner
+    apps_api.patch_namespaced_deployment(
+        name=deployment_name,
+        namespace=namespace,
+        body=[
+            {"op": "test", "path": "/metadata/resourceVersion", "value": metadata.get("resourceVersion")},
+            {"op": "replace", "path": "/metadata/ownerReferences", "value": remaining},
+        ],
+    )
+    logger.info("Released shared server %s/%s; %d other owner(s) keep it", namespace, deployment_name, len(remaining))
+    return "released"
+
+
 def reconcile_object(
     obj: dict[str, Any],
     *,
@@ -1776,10 +2290,12 @@ def reconcile_object(
     apps_api: client.AppsV1Api,
     batch_api: client.BatchV1Api,
     networking_api: client.NetworkingV1Api | None = None,
+    rbac_api: client.RbacAuthorizationV1Api | None = None,
 ) -> dict[str, str]:
     if obj.get("kind") not in SUPPORTED_KINDS:
         return {}
     outcomes: dict[str, str] = {}
+    xavierconfig: dict[str, Any] | None = None
     metadata, spec, xaviercfg = get_metadata_spec(obj, strict=True)
     is_opted_root = (
         metadata is not None
@@ -1823,6 +2339,22 @@ def reconcile_object(
         if secret_outcome != "absent":
             outcomes[secret_name] = secret_outcome
 
+        # a client joining another workload's shareable server becomes one of its owners
+        for stageobj in xavierconfig.get("serverstages", []):
+            joined = stageobj.get("sharedworkload")
+            if joined:
+                stage_name = stageobj.get("name", "")
+                shared_names = shared_server_deployment_names(
+                    apps_api, namespace=namespace, workload=joined, stage=stage_name
+                )
+                if not shared_names:
+                    # the creator has not started yet; the periodic relist retries
+                    outcomes[f"join/{_deployment_name({'name': joined}, stage_name)}"] = "waiting"
+                for shared_name in shared_names:
+                    outcomes[f"join/{shared_name}"] = join_shared_server(
+                        apps_api, namespace=namespace, deployment_name=shared_name, client_obj=obj
+                    )
+
     desired_deployments = build_desired_server_deployments(
         obj,
         core_api=core_api,
@@ -1831,7 +2363,11 @@ def reconcile_object(
     )
     namespace = obj.get("metadata", {}).get("namespace", "default")
     for deployment_name, desired_spec in desired_deployments.items():
-        if networking_api is not None:
+        shareable = (
+            desired_spec is not None
+            and (desired_spec["metadata"].get("labels") or {}).get(XAVIER_SHAREABLE_LABEL) == "true"
+        )
+        if networking_api is not None and not shareable:
             policy_name = _network_policy_name(deployment_name)
             desired_policy = create_server_network_policy_spec(desired_spec) if desired_spec is not None else None
             policy_outcome = reconcile_named_network_policy(
@@ -1848,6 +2384,21 @@ def reconcile_object(
             deployment_name=deployment_name,
             desired_spec=desired_spec,
         )
+        if shareable:
+            if rbac_api is None or xavierconfig is None:
+                raise XavierConfigError("shareable servers need the controller's RBAC client and the workload config")
+            outcomes.update(
+                reconcile_shared_server_resources(
+                    core_api,
+                    rbac_api,
+                    networking_api,
+                    namespace=namespace,
+                    deployment_name=deployment_name,
+                    creator=obj,
+                    xaviercfg=xavierconfig,
+                    apps_api=apps_api,
+                )
+            )
 
     # Orphan cleanup only makes sense -- and is only safe -- for an object that is
     # itself a fully opted-in root workload: that's the only case where this
@@ -1863,6 +2414,12 @@ def reconcile_object(
             desired_names=set(desired_deployments),
         )
         for deployment_name in orphan_names:
+            released = release_shared_server(
+                apps_api, namespace=namespace, deployment_name=deployment_name, owner_uid=metadata.get("uid", "")
+            )
+            if released is not None:
+                outcomes[deployment_name] = released
+                continue
             if networking_api is not None:
                 policy_name = _network_policy_name(deployment_name)
                 policy_outcome = reconcile_named_network_policy(
@@ -1949,6 +2506,10 @@ class XavierAdmissionController:
         self.apps_api = apps_api
         self.batch_api = batch_api
         self.networking_api = networking_api
+        # shares the core client's connection settings; only shareable servers use it
+        self.rbac_api = (
+            client.RbacAuthorizationV1Api(core_api.api_client) if isinstance(core_api, client.CoreV1Api) else None
+        )
         self.readiness_check = readiness_check
 
     def readiness_status(self) -> tuple[bool, str]:
@@ -2029,6 +2590,7 @@ class XavierAdmissionController:
             apps_api=self.apps_api,
             batch_api=self.batch_api,
             networking_api=self.networking_api,
+            rbac_api=self.rbac_api,
         )
 
 
@@ -2207,10 +2769,16 @@ class ReconcileRuntime:
 
     def _watch_kind(self, kind: str, list_fn: Callable[..., Any]) -> None:
         attempt = 0
+        # "0" starts a watch from the API server's watch cache instead of a quorum-read
+        # version the cache may not have reached yet (on clusters where the cache lags etcd
+        # that fails every attempt with "Too large resource version"). It also replays every
+        # object as ADDED, so it is used only to start and after an error; each 30 s
+        # restart otherwise resumes from the last version seen, replaying nothing.
+        resource_version = "0"
         while not self.stop_event.is_set():
             watcher = watch.Watch()
             try:
-                for event in watcher.stream(list_fn, timeout_seconds=30):
+                for event in watcher.stream(list_fn, timeout_seconds=30, resource_version=resource_version):
                     if self.stop_event.is_set():
                         watcher.stop()
                         break
@@ -2229,7 +2797,10 @@ class ReconcileRuntime:
                 with self.state_lock:
                     self.worker_available[kind] = True
                 attempt = 0
+                resource_version = watcher.resource_version or resource_version
             except Exception:  # pragma: no cover - defensive path around watch loops
+                # an expired version (410) or a failed stream: start over from the cache
+                resource_version = "0"
                 with self.state_lock:
                     self.worker_available[kind] = False
                 delay = self._retry_delay(self.watch_retry_delays, attempt)
