@@ -146,7 +146,11 @@ def test_given_shim_launch_arguments_when_starting_then_forwards_model_and_serve
 
     assert result == 0
     model.assert_called_once_with(
-        model_id="synthetic-model", revision="synthetic-revision", device_map="cpu", dtype="float32"
+        model_id="synthetic-model",
+        revision="synthetic-revision",
+        device_map="cpu",
+        dtype="float32",
+        fused_decode_rmsnorm=False,
     )
     assert serve.call_args.kwargs == {"host": "127.0.0.1", "port": 8123, "log_level": "info"}
     with TestClient(serve.call_args.args[0]) as client:

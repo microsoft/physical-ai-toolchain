@@ -703,6 +703,7 @@ lan
 lanczos
 lastexitcode
 lavfi
+layernorm
 ldap
 leaderboard
 lenbuffer
@@ -1174,6 +1175,7 @@ risc
 riskcode
 rlhf
 rmem
+rmsnorm
 roadmap
 roadmaps
 roadrunner
