@@ -136,12 +136,12 @@ class TestSampleContract:
 
 
 class TestQwenBatchedSamples:
-    def test_given_vote_batching_when_sampling_then_prefills_once_and_decodes_rows_together(
+    def test_given_default_backend_when_sampling_then_prefills_once_and_decodes_rows_together(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         calls = {}
         _fake_qwen(monkeypatch, calls)
-        backend = Qwen3VLBackend(model_id="synthetic", revision="a" * 40, device_map="cpu", vote_batching=True)
+        backend = Qwen3VLBackend(model_id="synthetic", revision="a" * 40, device_map="cpu")
 
         rows = _sample(backend, 3)
 

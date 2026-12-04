@@ -83,7 +83,8 @@ class Qwen3VLBackend(JudgeBackend):
     ``./`` or ``../`` directories load offline without a revision. Repository
     Python code is never enabled.
 
-    ``vote_batching`` makes ``generate_samples`` run vision and prefill once
+    ``vote_batching`` (on by default, matching ``BackendConfig``) makes
+    ``generate_samples`` run vision and prefill once
     and decode every sample as one batch. ``fused_decode_rmsnorm`` opts in to
     the decode-only fused RMSNorm, which takes effect only with ``bfloat16`` on
     a CUDA host and otherwise logs a warning. Model calls
@@ -100,7 +101,7 @@ class Qwen3VLBackend(JudgeBackend):
         dtype: str = "bfloat16",
         attn_implementation: str | None = "sdpa",
         trust_remote_code: bool = False,
-        vote_batching: bool = False,
+        vote_batching: bool = True,
         fused_decode_rmsnorm: bool = False,
     ) -> None:
         if trust_remote_code:
