@@ -2,7 +2,15 @@
 
 Runs on a CUDA GPU against the production classes only:
 
-* greedy parity: every batched row equals native batch-one generation;
+* batched rows identical: the three greedy rows from ``generate_samples`` match
+  each other exactly, which catches a broken cache repeat;
+* teacher-forced scores: the batched path is forced along native batch-one greedy
+  tokens; at every step each row's top token must equal native's unless native's
+  top-two logit gap is at most 0.5, and the largest logit difference is reported.
+  bfloat16 kernels differ with batch shape, so exact token equality with native is
+  recorded but not required;
+* parsed decision: ``parse_outcome_response`` returns the same decision for the
+  native output and every batched row;
 * row independence: sampled batches contain distinct, individually parseable rows;
 * no retained state: batched calls release their cache rows;
 * fused dispatch: fused RMSNorm runs only in single-token forwards, once per
@@ -29,6 +37,7 @@ from typing import Any
 
 NOISE_FLOOR_FACTOR = 2.0
 REFERENCE_L2 = 0.005
+NEAR_TIE_GAP = 0.5
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -36,7 +45,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--dataset", required=True)
     parser.add_argument("--model", required=True)
     parser.add_argument("--episode", type=int, default=0)
-    parser.add_argument("--greedy-tokens", type=int, default=48)
+    parser.add_argument("--greedy-tokens", type=int, default=384)
     parser.add_argument("--seeds", type=int, default=5)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
@@ -45,8 +54,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     import torch
     from physical_ai_dataset_io.lerobot import iter_episodes
+    from transformers import LogitsProcessor, LogitsProcessorList
 
-    from evaluation.vlm_judge.backend import GenerationConfig
+    from evaluation.vlm_judge.backend import GenerationConfig, _batched_sample_generate
     from evaluation.vlm_judge.fused_rmsnorm import FusedDecodeRMSNorm
     from evaluation.vlm_judge.prompts import OUTCOME_SYSTEM_PROMPT, parse_outcome_response, render_outcome_prompt
     from evaluation.vlm_judge.service import BackendConfig, JudgeService, ServiceConfig
@@ -85,9 +95,70 @@ def main(argv: Sequence[str] | None = None) -> int:
     rows = backend.generate_samples(**prompt, config=greedy, n=3)
     gc.collect()
     torch.cuda.synchronize()
-    gates["greedy_parity"] = {"passed": all(row == native for row in rows), "rows": len(rows)}
+    gates["batched_rows_identical"] = {
+        "passed": len(set(rows)) == 1,
+        "rows": len(rows),
+        "equal_to_native": [row == native for row in rows],
+    }
     leftover = torch.cuda.memory_allocated() - resident
     gates["no_retained_state"] = {"passed": leftover < 64 * 2**20, "leftover_mib": leftover / 2**20}
+    native_decision = parse_outcome_response(native)
+    decisions = [parse_outcome_response(row) for row in rows]
+    gates["parsed_decision"] = {
+        "passed": native_decision is not None and all(decision == native_decision for decision in decisions),
+        "native": native_decision,
+        "batched": decisions,
+    }
+
+    class ForceTokens(LogitsProcessor):
+        def __init__(self, tokens: Any, start: int) -> None:
+            self.tokens = tokens
+            self.start = start
+
+        def __call__(self, input_ids: Any, scores: Any) -> Any:
+            step = min(input_ids.shape[1] - self.start, len(self.tokens) - 1)
+            forced = torch.full_like(scores, float("-inf"))
+            forced[:, self.tokens[step]] = 0.0
+            return forced
+
+    inputs = backend._prepare_inputs(**prompt)
+    length = inputs["input_ids"].shape[1]
+    scored = {**backend._generation_kwargs(greedy), "output_logits": True, "return_dict_in_generate": True}
+    with backend._model_lock, torch.inference_mode():
+        reference = backend._model.generate(**inputs, **scored)
+        native_tokens = reference.sequences[0, length:]
+        forced = _batched_sample_generate(
+            backend._model,
+            inputs,
+            {**scored, "logits_processor": LogitsProcessorList([ForceTokens(native_tokens, length)])},
+            3,
+        )
+    steps = []
+    for step, (native_logits, batched_logits) in enumerate(zip(reference.logits, forced.logits, strict=False)):
+        native_scores = native_logits[0].float()
+        batched_scores = batched_logits.float()
+        top_two = torch.topk(native_scores, 2).values
+        steps.append(
+            {
+                "step": step,
+                "gap": float(top_two[0] - top_two[1]),
+                "top_matches": [int(token) == int(native_tokens[step]) for token in batched_scores.argmax(-1)],
+                "max_abs_logit_difference": float((batched_scores - native_scores).abs().max()),
+            }
+        )
+    disagreements = [item for item in steps if not all(item["top_matches"]) and item["gap"] > NEAR_TIE_GAP]
+    lengths = {"native": len(reference.logits), "forced": len(forced.logits), "tokens": len(native_tokens)}
+    gates["teacher_forced_scores"] = {
+        "passed": len(set(lengths.values())) == 1 and not disagreements,
+        "steps": lengths,
+        "near_tie_gap": NEAR_TIE_GAP,
+        "max_abs_logit_difference": max(item["max_abs_logit_difference"] for item in steps),
+        "near_tie_steps": sum(item["gap"] <= NEAR_TIE_GAP for item in steps),
+        "tolerated_top_flips": [item for item in steps if not all(item["top_matches"]) and item not in disagreements],
+        "disagreements": disagreements,
+    }
+    del reference, forced, inputs
+    gc.collect()
 
     sampled = GenerationConfig(max_new_tokens=384, temperature=0.6, top_p=0.95)
     batches = []

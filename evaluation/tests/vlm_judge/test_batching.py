@@ -13,7 +13,7 @@ import torch
 from transformers import DynamicCache
 from transformers.models.qwen3_vl.modeling_qwen3_vl import Qwen3VLTextRMSNorm
 
-from evaluation.vlm_judge.backend import GenerationConfig, JudgeBackend, Qwen3VLBackend
+from evaluation.vlm_judge.backend import GenerationConfig, JudgeBackend, Qwen3VLBackend, _batched_sample_generate
 from evaluation.vlm_judge.fused_rmsnorm import FusedDecodeRMSNorm
 from evaluation.vlm_judge.judge import score_episode
 from evaluation.vlm_judge.prompts import OUTCOME_SYSTEM_PROMPT
@@ -169,6 +169,30 @@ class TestQwenBatchedSamples:
         assert len(_sample(backend, n)) == n
         assert "prefill" not in calls
         assert calls["processor"] == n
+
+    @pytest.mark.parametrize("as_dict", [False, True], ids=["tensor", "generate-output"])
+    def test_given_generate_output_request_when_batching_then_returns_validated_result(
+        self, monkeypatch: pytest.MonkeyPatch, as_dict: bool
+    ) -> None:
+        calls = {}
+        _fake_qwen(monkeypatch, calls)
+        backend = Qwen3VLBackend(model_id="synthetic", revision="a" * 40, device_map="cpu")
+        model = backend._model
+        native_generate = type(model).generate
+
+        def generate(**kwargs: Any) -> Any:
+            tokens = native_generate(model, **kwargs)
+            return (
+                SimpleNamespace(sequences=tokens, logits=("step",)) if kwargs.get("return_dict_in_generate") else tokens
+            )
+
+        model.__dict__["generate"] = generate
+        inputs = backend._prepare_inputs(system_prompt="system", user_prompt="user", images=[])
+        result = _batched_sample_generate(model, inputs, {"return_dict_in_generate": as_dict}, 3)
+
+        tokens = result.sequences if as_dict else result
+        assert tokens.shape == (3, 6)
+        assert (getattr(result, "logits", None) == ("step",)) is as_dict
 
     def test_given_short_cache_when_sampling_then_raises_without_fallback(
         self, monkeypatch: pytest.MonkeyPatch

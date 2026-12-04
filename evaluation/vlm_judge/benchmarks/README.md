@@ -86,8 +86,8 @@ had no other processes during it.
 The latency campaign ran at commit `144bfb9b`. Later commits moved dispatch
 counting out of the fused adapter, simplified the batched-vote path and made fused
 RMSNorm opt-in, without changing what either optimization computes. The real-model
-checks below last passed at commit `813a2117`, with the operator check covering all
-145 text norms.
+checks below last passed on this branch's source after the batched-vote checks were
+revised, with the operator check covering all 145 text norms.
 
 ### Running it
 
@@ -156,11 +156,22 @@ Run on episode 0 through the production `Qwen3VLBackend` and
 
 | Check                                                                                                         | Result                         |
 |---------------------------------------------------------------------------------------------------------------|--------------------------------|
-| Greedy parity: three batched rows equal native batch-one generation over 48 tokens                            | Passed                         |
+| Batched rows identical: three greedy rows from one batched call match each other exactly                      | Passed                         |
+| Teacher-forced scores: forced along native greedy tokens, top token matches unless native's top-2 gap ≤ 0.5   | Passed (46 steps, max Δ 0.45)  |
+| Parsed decision: `parse_outcome_response` gives native's decision for every batched row                       | Passed (success, 3 of 3)       |
 | No retained state: allocated memory returns to its level before the batched call                              | Passed (0.0 MiB left over)     |
 | Row independence: five seeds, each batch with three distinct, parseable rows                                  | Passed (5 of 5)                |
 | Fused dispatch: fused calls equal 145 norms × 16 single-token forwards, prefill native                        | Passed (2,320 fused calls)     |
 | Operator accuracy: fused against native relative L2 on every text norm, within 2× its bfloat16 rounding floor | Passed (worst 1.72× the floor) |
+
+Batched decode runs bfloat16 kernels with a different batch shape from native
+batch-one generation, so greedy tokens can differ at near-ties; exact token equality
+with native is hardware dependent. On this RTX 5090, all three rows also matched
+native's 46-token answer exactly, and 4 of the 46 steps were near-ties (top-2 logit
+gap at most 0.5). A reviewer's A10 (Ampere, CUDA 12.6 build) run diverged from native
+at near-ties on 2 of 5 episodes, always with the same parsed answer. The gate
+therefore checks scores along native's tokens and the parsed decision rather than
+exact tokens. The largest logit difference along native's tokens was 0.45.
 
 The operator check covers all 145 text norms over 16 decode steps of three rows.
 For each norm, the rounding floor is the relative L2 difference between native

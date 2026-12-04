@@ -260,6 +260,8 @@ def _batched_sample_generate(model: Any, inputs: dict[str, Any], gen_kwargs: dic
     The prefill runs vision once and keeps only the last position's logits. Its
     KV cache is repeated to ``n`` rows, and generation resumes from the last
     prompt token, so every row samples independently from the same context.
+    Returns the token tensor, or the full ``generate`` output when ``gen_kwargs``
+    sets ``return_dict_in_generate``.
     """
     import torch
     from transformers import DynamicCache
@@ -283,7 +285,8 @@ def _batched_sample_generate(model: Any, inputs: dict[str, Any], gen_kwargs: dic
         if isinstance(continued.get(name), torch.Tensor):
             continued[name] = continued[name].repeat(n, 1)
     result = model.generate(**continued, **gen_kwargs, past_key_values=cache, use_cache=True)
-    if not isinstance(result, torch.Tensor) or result.shape[0] != n or result.shape[1] < length:
+    sequences = result.sequences if gen_kwargs.get("return_dict_in_generate") else result
+    if not isinstance(sequences, torch.Tensor) or sequences.shape[0] != n or sequences.shape[1] < length:
         raise RuntimeError("Batched sample generation returned an unexpected result")
     return result
 
