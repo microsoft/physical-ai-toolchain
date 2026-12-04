@@ -239,6 +239,7 @@ class Orchestrator:
         self.tracker = moves.TriggerTracker()
         self.images: dict[str, str] = {}  # server key -> image, from placements
         self.key_requests: dict[str, Any] = {}  # server key -> a request that starts such a server
+        self.recovery_tried: set[tuple[str, str]] = set()  # (workload, stage) read for a lost template
         self.move: _MoveInFlight | None = None
         self.next_move_at = 0.0  # monotonic; a move changes the load the next one is judged on
         self.queried: dict[str, dict[str, float]] = {}  # query trigger -> server -> value
@@ -276,6 +277,31 @@ class Orchestrator:
                     for reservation in self.reservations
                     if now - reservation.at < policy.RESERVATION_TTL_S and reservation.server in self.servers
                 ]
+        self._recover_templates()
+
+    def _recover_templates(self) -> None:
+        """Rebuild the start template of keys whose servers outlived the orchestrator.
+
+        Templates come from placements, so after a restart a key whose robots were
+        placed earlier has none, and a move that needs a new server for it cannot
+        start one. A Kubernetes server names the workload and stage it was built from;
+        each is resolved once, as a placement would.
+        """
+        with self.lock:
+            wanted = {
+                (server.workload, server.stage)
+                for server in self.servers.values()
+                if server.workload and server.stage and server.key not in self.key_requests
+            } - self.recovery_tried
+            self.recovery_tried |= wanted
+        for workload, stage in sorted(wanted):
+            try:
+                request = self._request(workload, stage)  # records the template, as placements do
+            except Exception as error:
+                # gone or changed: the key gets a template with its next placement
+                logger.info("no start template from %s (%s): %s", workload, stage, error)
+                continue
+            logger.info("recovered the start template for %s from %s", request.key, workload)
 
     def query_triggers(self) -> None:
         """Evaluate each query trigger in Prometheus, then hand every server its values.

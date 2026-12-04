@@ -35,6 +35,7 @@ MANAGED_LABEL = "xavier.orchestrator/managed"
 KEY_LABEL = "xavier.orchestrator/key"
 TARGET_LABEL = "xavier.orchestrator/target"
 WORKLOAD_ANNOTATION = "xavier.orchestrator/workload"
+STAGE_ANNOTATION = "xavier.orchestrator/stage"
 METRICS_TIMEOUT_S = 2.0
 ADMIN_TOKEN_ENV = "REMOTER_ADMIN_TOKEN"
 # the stage keys that decide what a server runs: robots whose stages agree on these may share one
@@ -235,7 +236,9 @@ class KubernetesTarget:
         labels = {MANAGED_LABEL: "true", KEY_LABEL: request.key, TARGET_LABEL: self.name}
         deployment["metadata"].pop("ownerReferences", None)
         deployment["metadata"]["labels"].update(labels)
-        deployment["metadata"].setdefault("annotations", {})[WORKLOAD_ANNOTATION] = request.workload_id
+        annotations = deployment["metadata"].setdefault("annotations", {})
+        annotations[WORKLOAD_ANNOTATION] = request.workload_id
+        annotations[STAGE_ANNOTATION] = request.stage
         deployment["spec"]["template"]["metadata"]["labels"].update(labels)
         return deployment
 
@@ -307,6 +310,8 @@ class KubernetesTarget:
                 target=self.name,
                 key=(metadata.get("labels") or {}).get(KEY_LABEL, ""),
                 namespace=namespace,
+                workload=(metadata.get("annotations") or {}).get(WORKLOAD_ANNOTATION, ""),
+                stage=(metadata.get("annotations") or {}).get(STAGE_ANNOTATION, ""),
             )
             container = deployment["spec"]["template"]["spec"]["containers"][0]
             # no device-plugin claim: it uses the node's GPUs alongside whatever else runs there
