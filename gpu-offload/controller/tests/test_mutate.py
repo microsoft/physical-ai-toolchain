@@ -2196,7 +2196,8 @@ def test_reconcile_renews_a_certificate_that_names_no_namespace(monkeypatch):
     assert outcomes["client-deployment-remoter-tls"] == "renewed"
 
 
-def test_a_ca_without_a_key_identifier_is_upgraded_and_keeps_its_certificates_valid(monkeypatch):
+def _legacy_ca_core_api(mod):
+    """A fake API holding a CA without a subject key identifier, as earlier controllers made."""
     import datetime as dt
 
     from cryptography import x509
@@ -2204,8 +2205,6 @@ def test_a_ca_without_a_key_identifier_is_upgraded_and_keeps_its_certificates_va
     from cryptography.hazmat.primitives.asymmetric import ec
     from cryptography.x509.oid import NameOID
 
-    mod = _load_mutate_module()
-    monkeypatch.setenv(mod.CONTROLLER_NAMESPACE_ENV, "xavier-platform")
     key = ec.generate_private_key(ec.SECP256R1())
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "xavier-offload-ca")])
     now = dt.datetime.now(dt.UTC)
@@ -2218,7 +2217,6 @@ def test_a_ca_without_a_key_identifier_is_upgraded_and_keeps_its_certificates_va
     key_pem = key.private_bytes(
         serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
     )
-    old_leaf_pem, _ = mod.issue_workload_certificate(legacy, key_pem, "robot", "robots")
     secret_name = mod.DEFAULT_TLS_CA_SECRET_NAME
     core_api = _FakeCoreApi(
         secrets={
@@ -2231,15 +2229,59 @@ def test_a_ca_without_a_key_identifier_is_upgraded_and_keeps_its_certificates_va
             }
         }
     )
+    return core_api, legacy, key_pem, key, name
+
+
+def _stored_ca(core_api, mod) -> bytes:
+    return base64.b64decode(core_api.secrets[("xavier-platform", mod.DEFAULT_TLS_CA_SECRET_NAME)]["data"]["ca.crt"])
+
+
+def test_a_ca_without_a_key_identifier_is_upgraded_and_keeps_its_certificates_valid(monkeypatch):
+    from cryptography import x509
+
+    mod = _load_mutate_module()
+    monkeypatch.setenv(mod.CONTROLLER_NAMESPACE_ENV, "xavier-platform")
+    core_api, legacy, key_pem, key, name = _legacy_ca_core_api(mod)
+    old_leaf_pem, _ = mod.issue_workload_certificate(legacy, key_pem, "robot", "robots")
 
     cert_pem, _ = mod.ensure_offload_ca(core_api)
 
     upgraded = x509.load_pem_x509_certificate(cert_pem)
     upgraded.extensions.get_extension_for_class(x509.SubjectKeyIdentifier)
     assert upgraded.subject == name and upgraded.public_key() == key.public_key()
-    assert base64.b64decode(core_api.secrets[("xavier-platform", secret_name)]["data"]["ca.crt"]) == cert_pem
+    assert _stored_ca(core_api, mod) == cert_pem
     x509.load_pem_x509_certificate(old_leaf_pem).verify_directly_issued_by(upgraded)
     assert mod.ensure_offload_ca(core_api)[0] == cert_pem, "upgraded once"
+
+
+def test_controller_startup_upgrades_an_existing_ca_before_any_workload(monkeypatch):
+    from cryptography import x509
+
+    mod = _load_mutate_module()
+    monkeypatch.setenv(mod.CONTROLLER_NAMESPACE_ENV, "xavier-platform")
+    core_api, _, _, key, name = _legacy_ca_core_api(mod)
+    controller = _reconcile_controller(lambda: types.SimpleNamespace(items=[]))
+    controller.core_api = core_api
+    runtime = mod.ReconcileRuntime(controller)
+    # stop right after the initial sync instead of watching
+    monkeypatch.setattr(runtime, "reconcile_existing_objects", runtime.stop_event.set)
+
+    runtime.start()
+
+    # off-cluster identities can now be signed with an authority key identifier
+    upgraded = x509.load_pem_x509_certificate(_stored_ca(core_api, mod))
+    upgraded.extensions.get_extension_for_class(x509.SubjectKeyIdentifier)
+    assert upgraded.subject == name and upgraded.public_key() == key.public_key()
+    assert mod.upgrade_existing_offload_ca(core_api) is False, "upgraded once"
+
+
+def test_controller_startup_creates_no_ca(monkeypatch):
+    mod = _load_mutate_module()
+    monkeypatch.setenv(mod.CONTROLLER_NAMESPACE_ENV, "xavier-platform")
+    core_api = _FakeCoreApi()
+
+    assert mod.upgrade_existing_offload_ca(core_api) is False
+    assert core_api.secrets == {}
 
 
 def test_a_ca_created_concurrently_by_another_replica_is_used(monkeypatch):

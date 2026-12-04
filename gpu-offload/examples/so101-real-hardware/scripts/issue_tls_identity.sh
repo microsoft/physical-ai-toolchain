@@ -110,7 +110,7 @@ EXT
   openssl req -new -key "${out}/key.pem" -subj "/CN=${name}" -out "${work}/req.csr" 2>/dev/null
   openssl x509 -req -in "${work}/req.csr" -CA "${out}/ca.pem" -CAkey "${work}/ca.key" -CAcreateserial \
     -days "${days}" -sha256 -extfile "${work}/ext.cnf" -out "${out}/cert.pem" 2>/dev/null \
-    || die "could not sign the certificate; a CA from an older controller has no subject key identifier until the controller reconciles a tls: true workload, which adds it"
+    || die "could not sign the certificate; a CA from an older controller has no subject key identifier until a current controller starts, which adds it"
   openssl verify -CAfile "${out}/ca.pem" "${out}/cert.pem" >/dev/null
   printf '%s\n' "${out}"
 }
