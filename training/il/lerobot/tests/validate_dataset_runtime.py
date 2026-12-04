@@ -2,9 +2,10 @@
 
 Exercises the upstream ``lerobot`` dataset code paths sensitive to pandas 3
 changes (Copy-on-Write, ``StringDtype`` indices, ``aggregate_datasets`` merges,
-``dataset_tools`` nested stats unpacking, batched video metadata
-``combine_first``, and ``pyarrow.parquet`` cross-reader compatibility in SIL
-evaluation). Uses only the Python standard library plus packages locked in
+``dataset_tools`` nested stats unpacking, and ``pyarrow.parquet`` cross-reader
+compatibility in SIL evaluation). Also replays the batched video metadata
+``combine_first`` sequence, whose upstream method cannot run on a fresh dataset.
+Uses only the Python standard library plus packages locked in
 ``training/il/lerobot/uv.lock`` so it runs inside both CPU and container image
 smokes without adding ``pytest`` to the production lock.
 """
@@ -315,11 +316,14 @@ def _check_episode_stats_unpacking(tmp_root: Path) -> dict[str, Any]:
 
 def _check_batched_video_metadata_merge(tmp_root: Path) -> dict[str, Any]:
     batched_dir = tmp_root / "batched_video"
-    # Create a 1-episode dataset with video columns established, then verify
-    # both the exact DatasetWriter._batch_save_episode_video pandas/pyarrow
-    # merge pattern (convert_dtypes(dtype_backend="pyarrow") + combine_first +
-    # to_parquet) and a direct invocation of DatasetWriter._batch_save_episode_video
-    # on a finalized 2-episode single-file metadata parquet.
+    # Replays the pandas/pyarrow merge sequence from
+    # DatasetWriter._batch_save_episode_video (convert_dtypes(dtype_backend="pyarrow")
+    # + combine_first + to_parquet) against a real finalized 2-episode metadata
+    # parquet, then reloads it through LeRobotDataset. The upstream method is not
+    # invoked: in lerobot 0.6.1 it fails on a fresh dataset before reaching pandas
+    # (meta.episodes is unloaded, and _save_episode_video expects video columns
+    # that batched recording has not written yet). Video encoding and file
+    # placement are therefore not covered here.
     dataset = LeRobotDataset.create(
         repo_id="local/batched-video",
         fps=_FPS,
@@ -347,7 +351,7 @@ def _check_batched_video_metadata_merge(tmp_root: Path) -> dict[str, Any]:
     ]
     orig_ep1_meta = {col: ep_df.loc[1, col] for col in video_cols}
     # Clear episode 1's video metadata columns and merge them back through the
-    # exact pandas/pyarrow call sequence used in DatasetWriter._batch_save_episode_video.
+    # same pandas/pyarrow call sequence as DatasetWriter._batch_save_episode_video.
     cleared_df = ep_df.copy()
     for col in video_cols:
         cleared_df[col] = cleared_df[col].astype("object")
@@ -394,7 +398,7 @@ def _check_batched_video_metadata_merge(tmp_root: Path) -> dict[str, Any]:
     }
 
 
-def _check_sil_cross_reader_and_pyarrow_cow(merged_dir: Path, tmp_root: Path) -> dict[str, Any]:
+def _check_sil_cross_reader_and_parquet_roundtrip(merged_dir: Path, tmp_root: Path) -> dict[str, Any]:
     task_descriptions, episode_tasks, episode_records = _load_task_metadata(str(merged_dir))
     assert set(task_descriptions.values()) == {"pick cube", "push block", "stack cube"}
     assert all(type(v) is str for v in task_descriptions.values())
@@ -413,22 +417,34 @@ def _check_sil_cross_reader_and_pyarrow_cow(merged_dir: Path, tmp_root: Path) ->
     assert tasks_table.num_rows == 3
     assert data_table.num_rows == 16
 
-    # Verify pa.Table.from_pandas write-path round-trip (io_utils.py pattern) preserves values cleanly.
-    src_df = pd.DataFrame({"frame_index": [0, 1, 2], "value": [1.5, 2.5, 3.5], "label": ["a", "b", "c"]})
-    arrow_tbl = pa.Table.from_pandas(src_df, preserve_index=False)
-    cow_path = tmp_root / "cow_roundtrip.parquet"
-    pq.write_table(arrow_tbl, cow_path)
-    src_df.loc[0, "value"] = 999.0
-    read_back = pq.read_table(cow_path).to_pydict()
+    # Parquet round-trip through the upstream aggregate write helper with pandas 3
+    # default string dtype. Arrow zero-copies pandas numeric buffers here on both
+    # pandas 2 and 3, so this does not assert in-memory isolation; upstream converts
+    # and writes without mutating in between.
+    src_df = pd.DataFrame(
+        {
+            "episode_index": [0, 0, 1],
+            "frame_index": [0, 1, 0],
+            "value": [1.5, 2.5, 3.5],
+            "label": ["a", "b", "c"],
+        }
+    )
+    roundtrip_path = tmp_root / "parquet_roundtrip.parquet"
+    io_utils.to_parquet_one_row_group_per_episode(src_df, roundtrip_path)
+    roundtrip_file = pq.ParquetFile(roundtrip_path)
+    assert roundtrip_file.num_row_groups == 2, f"Expected one row group per episode: {roundtrip_file.num_row_groups}"
+    read_back = roundtrip_file.read().to_pydict()
     assert read_back["value"] == [1.5, 2.5, 3.5]
     assert read_back["label"] == ["a", "b", "c"]
+    assert all(type(v) is str for v in read_back["label"])
 
     return {
         "sil_task_descriptions": {str(k): v for k, v in sorted(task_descriptions.items())},
         "sil_episode_tasks": {str(k): v for k, v in sorted(episode_tasks.items())},
         "tasks_rows": tasks_table.num_rows,
         "data_rows": data_table.num_rows,
-        "cow_roundtrip_values": read_back["value"],
+        "parquet_roundtrip_values": read_back["value"],
+        "parquet_roundtrip_row_groups": roundtrip_file.num_row_groups,
     }
 
 
@@ -444,7 +460,7 @@ def run_all_checks(
         merged_dir, merge_res = _check_multi_dataset_merge(tmp_root)
         stats_res = _check_episode_stats_unpacking(tmp_root)
         batched_res = _check_batched_video_metadata_merge(tmp_root)
-        sil_res = _check_sil_cross_reader_and_pyarrow_cow(merged_dir, tmp_root)
+        sil_res = _check_sil_cross_reader_and_parquet_roundtrip(merged_dir, tmp_root)
 
         if write_tasks_out is not None:
             write_tasks_out.mkdir(parents=True, exist_ok=True)
@@ -480,7 +496,7 @@ def run_all_checks(
             "multi_dataset_merge": merge_res,
             "episode_stats_unpacking": stats_res,
             "batched_video_metadata_merge": batched_res,
-            "sil_cross_reader_and_pyarrow_cow": sil_res,
+            "sil_cross_reader_and_parquet_roundtrip": sil_res,
         },
         "cross_read_tasks": cross_res,
     }
