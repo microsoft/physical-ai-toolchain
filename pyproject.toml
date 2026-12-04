@@ -227,6 +227,7 @@ omit = [
     "training/**/conftest.py",
     "training/**/__init__.py",
     "training/tests/**",
+    "training/il/lerobot/tests/**",
     "tests/e2e/**",
     "tests/generate_fuzz_corpus.py",
 ]
