@@ -24,7 +24,8 @@
       "id": "gpu-offload-controller",
       "sources": [
         { "path": "gpu-offload/controller/Containerfile", "from": 0 },
-        { "path": "gpu-offload/controller/Containerfile.local", "from": 0 }
+        { "path": "gpu-offload/controller/Containerfile.local", "from": 0 },
+        { "path": "gpu-offload/orchestrator/Containerfile", "from": 0 }
       ]
     },
     {

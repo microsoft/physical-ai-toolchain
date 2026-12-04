@@ -1,7 +1,7 @@
 ---
 title: Xavier Porting Notes
 description: Decisions and deviations during GPU-offload port
-ms.date: 2026-11-23
+ms.date: 2026-12-03
 ms.topic: guidance
 ---
 
@@ -107,6 +107,23 @@ Validate the schema and bounds in custom decoders. Keep them limited to reconstr
 the expected data type. A decoder is trusted endpoint code; generic wire-selected
 constructor calls are unsupported. Rebuild and roll out both client and server images
 with this runtime and any required registrations.
+
+### Payload Size Limits
+
+Each message is limited to 8 MiB encoded, and each bytes value or tensor inside it to
+8 MiB. A receiver buffers a whole message before decoding it, so these limits bound
+the memory an authenticated peer can make it allocate. Policies with several
+full-size camera frames, such as four 480x640 float32 cameras, need more. Two
+environment variables raise the limits:
+
+- `REMOTER_MAX_ENCODED_BYTES` sets the limit per message.
+- `REMOTER_MAX_BYTES_LENGTH` sets the limit per value and cannot exceed the message limit.
+  When only the message limit is lowered below 8 MiB, the value limit follows it.
+
+Both accept 1 byte to 256 MiB. The runtime reads them once at startup, and an invalid
+value stops the process with an error. The codec and the TCP and UDP transports share
+the configured limits. Set the same values on clients and servers, because senders
+refuse messages over the limit as well as receivers.
 
 ## Deviation 2: Remove Node-Agent and HostPath Mounts
 
@@ -230,6 +247,183 @@ server contexts. hostPath and host namespace propagation are unsupported.
 **Validation**: Security scan checklist and test vectors.
 
 **Status**: Implemented
+
+## Zenoh Locations
+
+A server can be reached by name through a Zenoh router instead of a host and
+port: `zenoh://xavier/overflow`. Server and client each open an outbound Zenoh
+session to the router, so neither needs a route to the other, only to the router.
+This suits a server behind NAT or a firewall with no inbound port, such as a
+workstation or a cloud VM that lends GPU capacity to a cluster.
+
+- **Server:** `REMOTER_ZENOH_NAME=xavier/overflow` serves the remoter under that
+  name as well as on TCP. With `USE_TCP=false` it is reachable only through Zenoh.
+- **Client:** a location such as `remoteloc: zenoh://xavier/overflow` in a
+  standalone `remote.yaml` sends calls there.
+- **Session:** `REMOTER_ZENOH_CONNECT` lists router endpoints (for example
+  `tcp/zenoh-router:7447`), and `REMOTER_ZENOH_TLS_DIR` holds `ca.pem`,
+  `cert.pem`, and `key.pem` for `tls/` endpoints. `REMOTER_ZENOH_CONFIG` names a
+  full Zenoh JSON5 configuration instead.
+- **Dependency:** the runtime's `zenoh` extra (`eclipse-zenoh`). Nothing imports
+  it unless a `zenoh://` location is used.
+
+A Zenoh connection behaves like a TCP one. The client's connect query either
+gets an answer within `REMOTER_ZENOH_CONNECT_TIMEOUT_S` (default 10) or fails.
+Liveliness tokens close the connection at once when either side vanishes.
+
+Zenoh's own TLS protects each link to the router only, and the router sees what
+crosses it, so frames are always encrypted end to end. With `tls` configured,
+each connection agrees on its own AES-GCM key, signed with both sides'
+certificates and subject to the same namespace check as TCP. Without `tls`, the
+`REMOTER_KEY_FILE` key encrypts frames. With neither, connections are refused
+unless `REMOTER_ZENOH_ALLOW_PLAINTEXT=1` is set for a trusted local setup. A
+connection id that is already connected is refused, so no one else can attach
+to a live connection.
+
+## Redirects
+
+A remote function can send its caller to another server instead of running:
+it raises `remoter.RemoteRedirect("tcp://host:port")` (or a `zenoh://` name).
+The caller's runtime repeats the same call there, so whatever the call creates
+belongs to the caller's own connection to that server, not to a server relaying
+on its behalf. Shared servers use this to pass a new session to another replica
+when they are full.
+
+- **Routing hints.** Keyword arguments on the redirect must start with `_`
+  (for example `_visited`). They are added to the repeated call and never
+  replace an argument the caller passed, so a server cannot change what the
+  caller asked for. Hints from an earlier hop are replaced by the next hop's.
+- **Hop limit.** A call follows at most 8 redirects (`MAX_REDIRECTS`), then
+  fails, so two servers cannot bounce a call between them forever.
+- **Sync and async.** Synchronous and asynchronous calls follow redirects the
+  same way.
+
+## Batched Shared Policies
+
+`remoter.batching` lets one server process serve many robots from one copy of
+a model. Each client that loads a policy gets its own session (its own action
+queue and state), and the scheduler merges concurrent `predict` requests from
+all sessions into one forward pass. `remoter.adapters.lerobot` exposes this
+behind LeRobot's `PreTrainedPolicy` API through `stubs` (see
+[remote-spec-schema.md](./specifications/remote-spec-schema.md)), so robot
+code does not change.
+
+When a server is full, a new session's load redirects (see Redirects) to a
+sibling replica of the same stage, then to an overflow server. Only when every
+reachable server is full does the load fail, with `SessionCapacityError`.
+Sessions already open stay where they are.
+
+| Variable                                     | Default            | Meaning                                                                    |
+|----------------------------------------------|--------------------|----------------------------------------------------------------------------|
+| `BATCHED_POLICY_MAX_BATCH`                   | 8                  | Most requests merged into one forward pass                                 |
+| `BATCHED_POLICY_MAX_WAIT_MS`                 | 2                  | How long the scheduler waits for more requests before running a batch      |
+| `BATCHED_POLICY_LOG_EVERY_S`                 | 30                 | Interval of the batching statistics log line; 0 turns it off               |
+| `BATCHED_POLICY_MAX_SESSIONS`                | 0 (no cap)         | Sessions this process accepts before new loads cascade                     |
+| `BATCHED_POLICY_CASCADE_LOCATIONS`           | the routing table  | Sibling servers (`host:port`, comma-separated) tried first                 |
+| `BATCHED_POLICY_OVERFLOW_SERVERS`            | none               | Servers outside the stage (`host:port` or `zenoh://name`) tried after them |
+| `BATCHED_POLICY_GPU_MEMORY_MAX_PERCENT`      | 0 (off)            | Cascade new loads while GPU memory use is above this                       |
+| `BATCHED_POLICY_GPU_UTILIZATION_MAX_PERCENT` | 0 (off)            | Cascade new loads while GPU utilization is above this                      |
+| `BATCHED_POLICY_PRESSURE_URL`                | none               | JSON endpoint with an external pressure metric                             |
+| `BATCHED_POLICY_PRESSURE_KEY`                | `pressure`         | Field of that JSON document to read                                        |
+| `BATCHED_POLICY_PRESSURE_MAX`                | 1.0                | Cascade new loads while the metric is above this                           |
+| `BATCHED_POLICY_PRESSURE_TIMEOUT_S`          | 2                  | Timeout for fetching the metric                                            |
+| `REMOTER_THREADPOOL_WORKERS`                 | 6                  | Server worker threads; each in-flight call holds one                       |
+
+Every in-flight call holds a worker while it waits for its batch, so a server
+shared by many robots needs more workers than the default
+(`REMOTER_THREADPOOL_WORKERS`, or `threadpoolworkers` in the remoter
+parameters). `remoter.batching.metrics_server` serves a settable pressure
+document for tests and demonstrations. The `batching` extra of the runtime
+package (torch, numpy) is needed only where policies are served.
+
+On the client, the `sitecustomize` hook starts the runtime only when an
+offload configuration is present (`REMOTER_CONFIG`, or `remote.yaml` in the
+working directory). Workload images run many commands without offload
+(calibration, teleoperation, shells), and those now behave exactly like the
+unmodified tool.
+
+## Server Stats, Session Moves, and Dispatch Hooks
+
+These runtime pieces let a placement service outside the remoter decide where
+robots' sessions run. Each piece is off unless configured.
+
+**Server stats.** `REMOTER_METRICS_PORT` starts a small HTTP endpoint next to the
+remoter listener (`remoter.serverstats`, standard library only). `GET /`
+returns JSON. `GET /metrics` returns the same in the Prometheus text format
+(`remoter_*`). Both report:
+
+- live and reserved batched sessions;
+- each visible GPU's memory and utilization, from `nvidia-smi`;
+- the server time per action chunk (queue wait, batching window, and forward
+  pass) as histogram buckets, with p50 and p95 over the last minute;
+- the cascade's pressure metric, when one is configured.
+
+With `Authorization: Bearer <REMOTER_ADMIN_TOKEN>`, `GET /` also lists each
+client connection's address, sessions, and age. Without the token, connections
+are left out, because they name the clients. The endpoint is plain HTTP on
+`REMOTER_METRICS_HOST` (default `0.0.0.0`). Restrict it with a NetworkPolicy,
+or bind it to `127.0.0.1`.
+
+**Session moves.** `POST /move {"connection": ..., "location": ...}`, with the
+admin token, marks a client connection. Without `REMOTER_ADMIN_TOKEN` there is
+no `/move`. The next call from that connection does not run. Instead, it is
+answered with `remoter.SessionMoved`, and the client's runtime moves its
+objects:
+
+1. It repeats, in order, the calls that created its objects on that server, at
+   the new location.
+2. It points each proxy at its new object. A proxy keeps its identity, so an
+   engine built around a moved policy follows it.
+3. It releases the old objects and retries the call.
+
+If recreating fails, the new objects are released, the proxies stay put, and
+the call is retried on the old server. That server serves it, because a mark
+is used once. Other rules:
+
+- **Expiry.** A mark expires after 120 seconds (`MOVE_MARK_TTL_S`).
+- **Move limit.** A call follows at most 2 moves (`MAX_MOVES_PER_CALL`).
+- **Own objects only.** A server can move only the objects held on itself.
+- **Sync and async.** Synchronous and asynchronous calls follow moves alike.
+- **No torn reads.** A per-runtime reader/writer lock keeps a call from
+  reading a proxy halfway through a move (a new object id with the old server).
+
+**Idle exit.** With `REMOTER_IDLE_EXIT_S`, a server exits once it has had no
+live or reserved session for that long, counted from its start. This is for
+servers that no Deployment manages.
+
+**Dispatch hooks.** `REMOTER_DISPATCH_HOOK=module:function` turns a server into
+a front that runs nothing itself. The function is resolved from operator
+configuration, never from a caller. Every call is handed to `hook(key, conn)`
+before its function is resolved or its arguments decoded. The hook answers by
+raising `RemoteRedirect` (see Redirects), or another error that the caller
+sees. Hooks run on their own pool of `REMOTER_DISPATCH_WORKERS` threads
+(default 64), so a call waiting minutes for a placement does not hold the
+workers other calls run on. `remoter.placementfront:dispatch` is such a hook:
+it asks a placement orchestrator (`XAVIER_ORCHESTRATOR_URL`) which server the
+calling workload's session belongs on, and redirects the call there. Clients
+need no change. The orchestrator itself is in `orchestrator/`, and its design is
+in [inference-orchestrator.design.md](./specifications/inference-orchestrator.design.md).
+
+## Connection Loss
+
+A client notices quickly when its server goes away, and the call fails instead of
+hanging:
+
+- A call that is waiting for a result when the connection closes raises
+  `remoter.ServerLostError`. So does every later call on an object that lived on
+  that server, and a call to a server that cannot be reached.
+- A TCP connect gives up after `REMOTER_CONNECT_TIMEOUT_S` seconds (default 10). A
+  deleted pod's address drops connection attempts rather than refusing them, so
+  without a deadline the connect waits for the kernel's retries.
+- TCP keepalive is on for both clients and servers, so a peer that vanished
+  without closing its connection (node loss, network partition) is detected and
+  its connection closed. Probing starts after `REMOTER_KEEPALIVE_IDLE_S` seconds
+  idle (default 30), then repeats every `REMOTER_KEEPALIVE_INTERVAL_S` seconds
+  (default 10) up to `REMOTER_KEEPALIVE_COUNT` times (default 3). Set
+  `REMOTER_KEEPALIVE_IDLE_S=0` to turn keepalive off.
+
+`ServerLostError` means the objects on that server are gone. The runtime does not
+recreate them, so the application decides whether to create new ones.
 
 ## Configuration Fields Referenced
 

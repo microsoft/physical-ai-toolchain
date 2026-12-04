@@ -1,0 +1,26 @@
+{{- $config := dict
+  "mode" "router"
+  "listen" (dict "endpoints" .Values.listen)
+  "connect" (dict "endpoints" .Values.connect)
+  "scouting" (dict "multicast" (dict "enabled" false))
+-}}
+{{- if .Values.tls.secretName }}
+{{- $_ := set $config "transport" (dict "link" (dict "tls" (dict
+  "root_ca_certificate" "/tls/ca.pem"
+  "listen_certificate" "/tls/cert.pem"
+  "listen_private_key" "/tls/key.pem"
+  "connect_certificate" "/tls/cert.pem"
+  "connect_private_key" "/tls/key.pem"
+  "enable_mtls" true
+  "verify_name_on_connect" .Values.tls.verifyNameOnConnect
+))) }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "zenoh-router.fullname" . }}
+  labels:
+    {{- include "zenoh-router.labels" . | nindent 4 }}
+data:
+  router.json5: |
+    {{- toPrettyJson $config | nindent 4 }}

@@ -1,7 +1,7 @@
 ---
 title: GPU Offload (Xavier) Integration
 description: Transparent GPU offloading for robot inference
-ms.date: 2026-08-12
+ms.date: 2026-12-03
 ms.topic: overview
 ---
 
@@ -146,14 +146,15 @@ flowchart TB
 
 ### Repository artifact map
 
-| Diagram component     | Repository artifact                                                                                                               | Role                                                                                        |
-|-----------------------|-----------------------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------|
-| Control-plane chart   | `helm/gpu-offload/`                                                                                                               | Render RBAC, Service, controller Deployment, TLS, and admission registration resources      |
-| Mutation controller   | `controller/mutate.py`, `controller/Containerfile`                                                                                | Package the controller Pod, patch opted-in workloads, and reconcile server Deployments      |
-| Runtime SDK           | `runtime/remoter/`                                                                                                                | Run inside client and server containers for decoration, discovery, execution, and transport |
-| Runtime internals     | `runtime/remoter/rmtconfigkube.py`, `runtime/remoter/autoremote.py`, `runtime/remoter/safe_codec.py`, `runtime/remoter/msgtcp.py` | Watch Pods, start the server, encode MessagePack, and communicate over TCP                  |
-| Offload configuration | `specifications/remote-spec-schema.md`                                                                                            | Define supported `remote.yaml` fields                                                       |
-| Runnable workloads    | `examples/first-run/`, `examples/so101-real-hardware/`, `examples/ur10e-single/`                                                  | Provide client workloads, ConfigMaps, and offload boundaries                                |
+| Diagram component                 | Repository artifact                                                                                                               | Role                                                                                        |
+|-----------------------------------|-----------------------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------|
+| Control-plane chart               | `helm/gpu-offload/`                                                                                                               | Render RBAC, Service, controller Deployment, TLS, and admission registration resources      |
+| Mutation controller               | `controller/mutate.py`, `controller/Containerfile`                                                                                | Package the controller Pod, patch opted-in workloads, and reconcile server Deployments      |
+| Runtime SDK                       | `runtime/remoter/`                                                                                                                | Run inside client and server containers for decoration, discovery, execution, and transport |
+| Runtime internals                 | `runtime/remoter/rmtconfigkube.py`, `runtime/remoter/autoremote.py`, `runtime/remoter/safe_codec.py`, `runtime/remoter/msgtcp.py` | Watch Pods, start the server, encode MessagePack, and communicate over TCP                  |
+| Placement orchestrator (optional) | `orchestrator/`, `specifications/inference-orchestrator.design.md`                                                                | Place, move, and retire inference servers for stages with `placement: orchestrated`         |
+| Offload configuration             | `specifications/remote-spec-schema.md`                                                                                            | Define supported `remote.yaml` fields                                                       |
+| Runnable workloads                | `examples/first-run/`, `examples/so101-real-hardware/`, `examples/ur10e-single/`                                                  | Provide client workloads, ConfigMaps, and offload boundaries                                |
 
 ### Deployment and admission sequence
 

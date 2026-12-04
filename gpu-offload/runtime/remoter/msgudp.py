@@ -10,14 +10,14 @@ from queue import Queue
 
 from . import msgsock
 from .msgsock import Messenger, logger
-from .safe_codec import CodecLimits
+from .safe_codec import CONFIGURED_LIMITS
 
 HEADER_STRUCT = struct.Struct("!IHH")  # message index, chunk index, total chunks
 CHUNK_SIZE = 1200
 HEADER_SIZE = HEADER_STRUCT.size
 # a peer-declared totalchunks above this would reassemble to more than the codec's
 # max frame size anyway, so reject it before allocating the [None] * totalchunks list
-_MAX_WIRE_FRAME_BYTES = CodecLimits().max_encoded_bytes + 1 + msgsock.ENCRYPTED_MESSAGE_OVERHEAD
+_MAX_WIRE_FRAME_BYTES = CONFIGURED_LIMITS.max_encoded_bytes + 1 + msgsock.ENCRYPTED_MESSAGE_OVERHEAD
 _MAX_CHUNKS_PER_MESSAGE = (_MAX_WIRE_FRAME_BYTES + CHUNK_SIZE - 1) // CHUNK_SIZE
 
 usesingleudpsock = True  # set to True to use single socket for all client-side UDP messengers, set to False to create separate socket for each messenger (not needed since UDP is connectionless)  # noqa: E501 vendored from microsoft/xavier, not refactored
@@ -77,6 +77,8 @@ class MessengerUDP(Messenger):
         initfn: Callable[[Messenger, str], None] | None = None,
         handlefn: Callable[[bytes, Messenger, str], None] | None = None,
         closefn: Callable[[Messenger, str], None] | None = None,
+        *,
+        msgkey: bytes | object | None = msgsock._PROCESS_KEY,
     ):
         # of form udp://host:port
         assert ep.startswith("udp://"), "Invalid endpoint for MessengerUDP, must start with udp://"
@@ -107,7 +109,7 @@ class MessengerUDP(Messenger):
         self.addr = (self.host, self.port)
         hostip = socket.gethostbyname(self.host)
         self.ipaddr = (hostip, self.port)
-        super().__init__(ep, initfn, handlefn, closefn)
+        super().__init__(ep, initfn, handlefn, closefn, msgkey=msgkey)
         self.curmsg = b""
         self.ep = ep
         self.messageindex = 0

@@ -1,0 +1,20 @@
+{{- if .Values.view.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "sim-fleet.fullname" . }}-view
+  labels:
+    {{- include "sim-fleet.labels" . | nindent 4 }}
+spec:
+  type: NodePort
+  externalTrafficPolicy: Local
+  selector:
+    app.kubernetes.io/name: {{ include "sim-fleet.name" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: fleet
+  ports:
+    - name: view
+      port: {{ .Values.view.port }}
+      targetPort: view
+      nodePort: {{ .Values.view.nodePort | int }}
+{{- end }}

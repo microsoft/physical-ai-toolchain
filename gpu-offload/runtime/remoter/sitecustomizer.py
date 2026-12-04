@@ -2,9 +2,14 @@ from __future__ import annotations
 
 import os
 
-# server calls autoremote.start() manually, so we don't want to start it automatically when this file is imported
-# server has envvar "SERVER": "true"
-if os.environ.get("SERVER") != "true":
+# The server starts autoremote itself (SERVER=true), so the hook must stay out of its way.
+# On the client side the runtime only starts when an offload config is actually present:
+# REMOTER_CONFIG names one, or the default remote.yaml sits in the working directory.
+# Workload images run plenty of commands with no offload at all (calibration, teleoperation,
+# shells), and those must behave exactly like the upstream tool.
+if os.environ.get("SERVER") != "true" and (
+    os.environ.get("REMOTER_CONFIG") or os.path.exists(os.environ.get("REMOTER_CONFIG", "remote.yaml"))
+):
     from remoter import autoremote
 
     autoremote.start(False)

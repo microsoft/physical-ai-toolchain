@@ -1,0 +1,25 @@
+# syntax=docker/dockerfile:1.7
+# Copyright (c) Microsoft Corporation.
+# SPDX-License-Identifier: MIT
+#
+# Layer NVIDIA's CUDA forward-compatibility library onto the LeRobot image for hosts whose
+# datacenter GPU driver is older than the CUDA runtime torch was built for. Azure's GRID
+# driver for the NVadsA10_v5 series (R570) exposes CUDA 12.8 while the image's torch needs
+# 13.0; with this layer the same image serves policies there unchanged.
+#
+#   docker build -f docker/Dockerfile.cuda-compat --build-arg BASE=lerobot-so101:<tag> \
+#     -t lerobot-so101:<tag>-compat docker
+#
+# Forward compatibility is available for datacenter GPUs only (A10, A100, L4, L40, ...).
+ARG BASE=lerobot-so101:latest
+ARG COMPAT_DEB=cuda-compat-13-0_580.95.05-0ubuntu1_amd64.deb
+FROM ${BASE}
+ARG COMPAT_DEB
+USER root
+ADD https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/x86_64/${COMPAT_DEB} /tmp/compat.deb
+RUN dpkg -x /tmp/compat.deb /tmp/compat \
+    && mkdir -p /usr/local/cuda-13.0 \
+    && mv /tmp/compat/usr/local/cuda-13.0/compat /usr/local/cuda-13.0/compat \
+    && rm -rf /tmp/compat /tmp/compat.deb
+ENV LD_LIBRARY_PATH=/usr/local/cuda-13.0/compat
+# Stay root like the base image: the runtime writes its readiness file at / in Kubernetes.

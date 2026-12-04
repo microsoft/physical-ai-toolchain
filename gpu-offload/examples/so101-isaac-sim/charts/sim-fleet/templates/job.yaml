@@ -1,0 +1,175 @@
+{{- $fullname := include "sim-fleet.fullname" . }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $fullname }}
+  labels:
+    {{- include "sim-fleet.labels" . | nindent 4 }}
+    xavier: "true"
+  annotations:
+    xavierconfig: |
+      remoteablecm: {{ include "sim-fleet.offloadName" . }}
+      remoteableconts:
+        - fleet
+      env:
+        - name: REMOTERPORT
+          value: {{ .Values.offload.port | quote }}
+        - name: XAVIER_LOGLEVEL
+          value: {{ .Values.offload.logLevel | quote }}
+        - name: XAVIER_PRINTLOGLEVEL
+          value: {{ .Values.offload.printLogLevel | quote }}
+spec:
+  backoffLimit: {{ .Values.job.backoffLimit }}
+  {{- if not .Values.fleet.standby }}
+  activeDeadlineSeconds: {{ .Values.job.activeDeadlineSeconds }}
+  {{- end }}
+  template:
+    metadata:
+      labels:
+        {{- include "sim-fleet.labels" . | nindent 8 }}
+        app.kubernetes.io/component: fleet
+        xavier: "true"
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ include "sim-fleet.offloadName" . }}
+      {{- with .Values.runtimeClass.name }}
+      runtimeClassName: {{ . }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: fleet
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # keep the image's entrypoint: it sets up Isaac Sim's environment and PATH
+          args:
+            - python
+            - /opt/xavier/sim/sim_fleet.py
+            - --headless
+            - --scene
+            - {{ .Values.fleet.scene | quote }}
+            - --task
+            - {{ .Values.fleet.task | quote }}
+            - --num_envs
+            - {{ .Values.fleet.robots | quote }}
+            - --duration
+            - {{ .Values.fleet.durationS | quote }}
+            - --policy_path
+            - {{ .Values.fleet.policyPath | quote }}
+            - --policy_hz
+            - {{ .Values.fleet.policyHz | quote }}
+            - --episode_s
+            - {{ .Values.fleet.episodeS | quote }}
+            - --control_hz
+            - {{ .Values.fleet.controlHz | quote }}
+            - --state_units
+            - {{ .Values.fleet.stateUnits | quote }}
+            - --camera_map
+            - {{ .Values.fleet.cameraMap | quote }}
+            - --task_text
+            - {{ .Values.fleet.taskText | quote }}
+            - --report
+            - /outputs/sim_fleet_report.json
+            {{- with .Values.fleet.initJointDeg }}
+            - --init_joint_deg
+            - {{ . | quote }}
+            {{- end }}
+            {{- if .Values.fleet.lockstep }}
+            - --lockstep
+            {{- end }}
+            {{- if .Values.fleet.colorByServer }}
+            - --color_by_server
+            {{- end }}
+            {{- with (.Values.fleet.overflowServers | default .Values.offload.batched.overflowServers) }}
+            - --overflow_servers
+            - {{ join "," . | quote }}
+            {{- end }}
+            {{- if .Values.fleet.standby }}
+            - --standby
+            {{- end }}
+            {{- with .Values.fleet.restartStaggerS }}
+            - --restart_stagger_s
+            - {{ . | quote }}
+            {{- end }}
+            {{- with .Values.fleet.robotNumberOffset }}
+            - --robot_number_offset
+            - {{ . | quote }}
+            {{- end }}
+            {{- if .Values.view.enabled }}
+            - --web_port
+            - {{ .Values.view.port | quote }}
+            {{- end }}
+            {{- range .Values.fleet.extraArgs }}
+            - {{ . | quote }}
+            {{- end }}
+          env:
+            # the three opt-in signals the controller requires on the client container
+            - name: REMOTERPORT
+              value: {{ .Values.offload.port | quote }}
+            - name: XAVIER_LOGLEVEL
+              value: {{ .Values.offload.logLevel | quote }}
+            - name: XAVIER_PRINTLOGLEVEL
+              value: {{ .Values.offload.printLogLevel | quote }}
+            - name: ACCEPT_EULA
+              value: "Y"
+            - name: PRIVACY_CONSENT
+              value: "Y"
+            - name: PYTHONUNBUFFERED
+              value: "1"
+            {{- with .Values.fleet.zenohConnect }}
+            # Zenoh router(s) for zenoh:// servers, such as an overflow reached only that way
+            - name: REMOTER_ZENOH_CONNECT
+              value: {{ . | quote }}
+            {{- end }}
+            # the GPU without a resource request, so one node can host this pod and the server
+            - name: NVIDIA_VISIBLE_DEVICES
+              value: all
+            - name: NVIDIA_DRIVER_CAPABILITIES
+              value: all
+            {{- if .Values.assets.hostPath }}
+            - name: LEISAAC_ASSETS_ROOT
+              value: /data/leisaac_env/assets
+            {{- end }}
+            {{- range $name, $value := .Values.fleet.env }}
+            - name: {{ $name }}
+              value: {{ $value | quote }}
+            {{- end }}
+          {{- if .Values.view.enabled }}
+          ports:
+            - name: view
+              containerPort: {{ .Values.view.port }}
+          {{- end }}
+          volumeMounts:
+            - name: outputs
+              mountPath: /outputs
+            - name: policy
+              mountPath: {{ .Values.fleet.policyPath }}
+              readOnly: true
+            {{- if .Values.assets.hostPath }}
+            - name: assets
+              mountPath: /data/leisaac_env
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: outputs
+          emptyDir: {}
+        - name: policy
+          {{- if .Values.policyVolume.existingClaim }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.policyVolume.existingClaim }}
+            readOnly: true
+          {{- else if .Values.policyVolume.hostPath }}
+          hostPath:
+            path: {{ .Values.policyVolume.hostPath }}
+            type: Directory
+          {{- else }}
+          {{- fail "set policyVolume.existingClaim or policyVolume.hostPath" }}
+          {{- end }}
+        {{- if .Values.assets.hostPath }}
+        - name: assets
+          hostPath:
+            path: {{ .Values.assets.hostPath }}
+            type: Directory
+        {{- end }}

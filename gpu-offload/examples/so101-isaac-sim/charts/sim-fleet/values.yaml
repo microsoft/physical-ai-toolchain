@@ -1,0 +1,131 @@
+# Simulated SO-101 fleet as an offload client inside the cluster.
+#
+# One Job runs Isaac Sim with `fleet.robots` arms; every arm opens its own policy
+# session. The Job carries the controller's xavierconfig annotation, so the
+# controller creates the policy server Deployment (from `serverImage`, on the
+# node `offload.server.nodeSelector` picks), issues both sides a TLS identity, and
+# points the fleet at the server. With `offload.batched.maxSessions` below
+# `fleet.robots`, the sessions the server refuses cascade to `offload.batched.overflowServers`.
+
+# The simulator image: the workshop fleet image, or its leisaac layer.
+image:
+  repository: so101-sim-fleet
+  tag: leisaac
+  pullPolicy: IfNotPresent
+
+# The policy server image (LeRobot + runtime). The server pod is cloned from this
+# Job's pod spec with its image swapped, so it inherits the policy volume below.
+serverImage: lerobot-so101:groot
+
+# Node that renders the simulation. Isaac Sim needs an RT-core GPU; it is exposed
+# through the runtime class and NVIDIA_VISIBLE_DEVICES rather than a resource
+# request, so the server pod (which does request nvidia.com/gpu) can share a node
+# with it when there is only one.
+nodeSelector: {}
+runtimeClass:
+  name: nvidia
+
+fleet:
+  scene: leisaac                          # workshop | leisaac
+  task: LeIsaac-SO101-LiftCube-v0
+  robots: 3
+  durationS: 900
+  # Keep the pod after a run: release the sessions and idle with the scene loaded, so
+  # POST /control/restart on the view port (python demo.py restart) runs again in seconds
+  # instead of a reinstall; the Job then has no activeDeadlineSeconds
+  standby: false
+  # On a restart, seconds to wait per arm number before reconnecting, so arms in separate
+  # pods take servers in number order (the highest numbers land on the overflow)
+  restartStaggerS: 0
+  policyPath: /policy                     # where the server sees the checkpoint
+  policyHz: 15                            # the checkpoint's training frame rate
+  episodeS: 40
+  controlHz: 30
+  lockstep: false
+  stateUnits: follower                    # follower | degrees
+  cameraMap: front=front,wrist=wrist      # sim camera=policy camera
+  taskText: "Lift the red cube up."
+  initJointDeg: ""                        # e.g. Rotation=-2.5,Pitch=-93.9,... for the vial checkpoints
+  colorByServer: false
+  # Overflow servers (host:port): arms they serve are drawn as overflow (teal), the rest as edge
+  # (orange). Empty: offload.batched.overflowServers.
+  overflowServers: []
+  # Zenoh router endpoints (e.g. tcp/zenoh-router.lerobot.svc:7447) through which the arms
+  # reach zenoh://name servers in overflowServers; empty: no Zenoh
+  zenohConnect: ""
+  # Added to the arms' numbers in the view, for fleets of one arm per release
+  robotNumberOffset: 0
+  extraArgs: []
+  # environment for the simulator, e.g. the Xavier tutorial's evaluation settings
+  env:
+    LEISAAC_CUBE_SCALE: "1.1"
+    LEISAAC_DISABLE_RANDOMIZATION: "1"
+    LEISAAC_LIFT_THRESHOLD: "0.1"
+
+# Scene assets for leisaac (LightwheelAI/leisaac_env), on the simulation node.
+assets:
+  hostPath: ""                            # e.g. /data/leisaac_env
+
+# Checkpoint volume, mounted at fleet.policyPath on the fleet pod and inherited by the server.
+policyVolume:
+  existingClaim: ""
+  hostPath: ""
+
+# Browser view of every arm (MJPEG + server + latency), exposed on a NodePort of the simulation node.
+view:
+  enabled: true
+  port: 8211
+  nodePort: 30211
+
+offload:
+  tls: true
+  stageName: gpu
+  port: "30001"
+  logLevel: INFO
+  printLogLevel: INFO
+  remoteClass: lerobot.policies.smolvla.modeling_smolvla/SmolVLAPolicy
+  policyCallableMethods: [select_action, predict_action_chunk, reset, to, eval]
+  rawObservationClass: remoter.adapters.lerobot_raw_observation/RawObservationSyncInferenceEngine
+  batched:
+    module: remoter.adapters.lerobot
+    maxSessions: 2
+    maxBatch: 8
+    maxWaitMs: 5
+    logEveryS: "15"
+    serverThreads: 16
+    overflowServers: []                   # host:port of run_overflow_server.sh instances
+  policyConfigOverrides: {}               # LEROBOT_POLICY_CONFIG_OVERRIDES on the server
+  preprocessorOverrides: {}               # LEROBOT_PREPROCESSOR_OVERRIDES on the server
+  policyDtype: ""                         # LEROBOT_POLICY_DTYPE on the server
+  # "orchestrated": no server of this release's own; a placement front asks the
+  # orchestrator (gpu-offload chart, orchestrator.enabled) which server each session uses,
+  # starting servers on the edge, robot, or overflow targets as needed. Needs tls; the
+  # server.shareable, sharedWorkload, and replicas settings below do not apply.
+  placement: controller
+  server:
+    # Let other releases' fleets join this release's server (needs tls). The server gets
+    # its own config, identity, and service account and outlives this release while any
+    # joined release still uses it.
+    shareable: false
+    # Join another release's shareable server instead of creating one: the name of the
+    # Job that created it (<release>-sim-fleet). This release then becomes one of the
+    # server's owners.
+    sharedWorkload: ""
+    # Server pods. With several, a full replica sends a new session to a sibling before
+    # the overflow servers, so maxSessions applies per replica.
+    replicas: 1
+    # Give the servers the GPU without requesting nvidia.com/gpu, so several replicas fit
+    # on a node whose device plugin advertises one GPU. They then share it unmanaged:
+    # size maxSessions and replicas to the GPU's memory.
+    shareGpu: false
+    nodeSelector: {}
+    resources:
+      limits:
+        nvidia.com/gpu: 1
+        memory: 16Gi
+      requests:
+        memory: 8Gi
+
+job:
+  backoffLimit: 0
+  activeDeadlineSeconds: 7200
