@@ -16,7 +16,7 @@ import secrets
 from typing import Any
 
 import zenohlink
-from kube import ServerRequest, apply_metrics
+from kube import ServerRequest, apply_metrics, start_purpose
 from policy import ServerState, TargetConfig
 
 logger = logging.getLogger(__name__)
@@ -62,7 +62,7 @@ class DockerTarget:
             },
             START_TIMEOUT_S,
         )
-        logger.info("started server %s on %s for %s: %s", name, self.name, request.workload_id, answer["location"])
+        logger.info("started server %s on %s %s: %s", name, self.name, start_purpose(request), answer["location"])
         return ServerState(
             name=name, target=self.name, key=request.key, location=answer["location"], ready=True, shared_gpu=True
         )

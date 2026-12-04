@@ -52,7 +52,13 @@ class ServerRequest:
     workload: dict[str, Any]  # the client object, as a dict
     config: dict[str, Any]  # merged xavier config (annotation + ConfigMap)
     stage: str
-    workload_id: str
+    workload_id: str  # the workload whose stage it builds; recorded on the server
+    purpose: str = ""  # why the server starts, for the log; empty: for workload_id
+
+
+def start_purpose(request: Any) -> str:
+    """Why a server starts, as the start log says it."""
+    return getattr(request, "purpose", "") or f"for {request.workload_id}"
 
 
 class Apis:
@@ -254,7 +260,7 @@ class KubernetesTarget:
             # half set up, it would run without its identity or policy; nobody else knows its name yet
             self.stop(ServerState(name=name, target=self.name, key=request.key, namespace=request.namespace))
             raise
-        logger.info("started server %s/%s on %s for %s", request.namespace, name, self.name, request.workload_id)
+        logger.info("started server %s/%s on %s %s", request.namespace, name, self.name, start_purpose(request))
         return ServerState(name=name, target=self.name, key=request.key, namespace=request.namespace)
 
     def _network_policy(self, namespace: str, name: str) -> None:
