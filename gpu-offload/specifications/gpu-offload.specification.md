@@ -133,9 +133,11 @@ when the CA certificate changes, or when an older certificate lacks the
 identifiers or the namespace. The Secret is updated in place; a workload
 loads its certificate when it starts, so a restart within that window picks up
 the new one. A CA created without a subject key identifier is signed again with
-the same key, so certificates it issued stay valid. Anyone who can read the CA
-Secret can issue certificates every workload in the cluster trusts: keep it in
-a namespace only the controller and cluster administrators can read.
+the same key, so certificates it issued stay valid. The controller does this
+when it starts and when it next uses the CA, so off-cluster identities can be
+issued on an upgraded cluster before any workload runs with TLS. Anyone who can
+read the CA Secret can issue certificates every workload in the cluster trusts:
+keep it in a namespace only the controller and cluster administrators can read.
 
 **Container filtering:**
 

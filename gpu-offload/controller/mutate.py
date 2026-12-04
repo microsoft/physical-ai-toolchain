@@ -2090,18 +2090,45 @@ def ensure_offload_ca(core_api: client.CoreV1Api) -> tuple[bytes, bytes]:
         raise XavierConfigError(
             f"CA Secret {namespace}/{name} must contain {REMOTER_TLS_CA_DATA_NAME} and {REMOTER_TLS_KEY_DATA_NAME}"
         )
+    return _store_upgraded_ca(core_api, namespace, name, cert_pem, key_pem), key_pem
+
+
+def upgrade_existing_offload_ca(core_api: client.CoreV1Api) -> bool:
+    """Add a subject key identifier to an existing CA certificate; never creates a CA.
+
+    Runs at startup, so a CA an earlier controller made can sign off-cluster identities
+    (issue_tls_identity.sh) before any ``tls: true`` workload is reconciled. Returns
+    whether the certificate was upgraded.
+    """
+    namespace = tls_ca_namespace()
+    name = os.environ.get(TLS_CA_SECRET_NAME_ENV, DEFAULT_TLS_CA_SECRET_NAME)
+    try:
+        existing = core_api.read_namespaced_secret(name=name, namespace=namespace)
+    except client.exceptions.ApiException as exc:
+        if exc.status == 404:
+            return False
+        raise
+    data = _secret_data(existing)
+    cert_pem, key_pem = data.get(REMOTER_TLS_CA_DATA_NAME), data.get(REMOTER_TLS_KEY_DATA_NAME)
+    if not cert_pem or not key_pem:
+        return False  # ensure_offload_ca reports it when a workload needs the CA
+    return _store_upgraded_ca(core_api, namespace, name, cert_pem, key_pem) is not cert_pem
+
+
+def _store_upgraded_ca(core_api: client.CoreV1Api, namespace: str, name: str, cert_pem: bytes, key_pem: bytes) -> bytes:
+    """The CA certificate to use: ``cert_pem``, or its upgrade, written back to the Secret."""
     upgraded = upgrade_ca_certificate(cert_pem, key_pem)
-    if upgraded is not None:
-        # same key and subject, so certificates it issued still verify; workloads get the
-        # new copy as their certificates are renewed (certificate_needs_reissue)
-        core_api.patch_namespaced_secret(
-            name=name,
-            namespace=namespace,
-            body={"data": {REMOTER_TLS_CA_DATA_NAME: base64.b64encode(upgraded).decode("ascii")}},
-        )
-        logger.info("Added a subject key identifier to the offload CA certificate in %s/%s", namespace, name)
-        cert_pem = upgraded
-    return cert_pem, key_pem
+    if upgraded is None:
+        return cert_pem
+    # same key and subject, so certificates it issued still verify; workloads get the
+    # new copy as their certificates are renewed (certificate_needs_reissue)
+    core_api.patch_namespaced_secret(
+        name=name,
+        namespace=namespace,
+        body={"data": {REMOTER_TLS_CA_DATA_NAME: base64.b64encode(upgraded).decode("ascii")}},
+    )
+    logger.info("Added a subject key identifier to the offload CA certificate in %s/%s", namespace, name)
+    return upgraded
 
 
 def upgrade_ca_certificate(cert_pem: bytes, key_pem: bytes) -> bytes | None:
@@ -2784,6 +2811,11 @@ class ReconcileRuntime:
         self.worker_available: dict[str, bool] = {}
 
     def start(self) -> None:
+        try:
+            upgrade_existing_offload_ca(self.controller.core_api)
+        except Exception:
+            # not fatal: ensure_offload_ca upgrades it when a tls: true workload is reconciled
+            logger.exception("Could not check the offload CA certificate at startup")
         attempt = 0
         while not self.stop_event.is_set():
             try:
