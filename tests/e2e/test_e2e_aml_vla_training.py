@@ -32,6 +32,7 @@ from tests.e2e._aml import (
     AzureMLWorkspace,
     cancel_aml_job,
     download_aml_job_output,
+    resolve_aml_pipeline_step,
     resolve_aml_sweep_best_child,
     submit_aml_vla_calibration_sweep,
     submit_aml_vla_pipeline,
@@ -127,12 +128,19 @@ def test_aml_vla_calibrated_training_e2e(
     wait_until_aml_started(training_job, repo_root, timeout_minutes=15, poll_interval_seconds=30)
     wait_until_aml_completed(training_job, repo_root, timeout_minutes=90, poll_interval_seconds=30)
 
+    _verify_training_outputs(repo_root, calibration_trial, training_job, tmp_path)
+
+
+def _verify_training_outputs(
+    repo_root: Path, calibration_trial: AzureMLJob, training_job: AzureMLJob, tmp_path: Path
+) -> None:
+    training_step = resolve_aml_pipeline_step(training_job, repo_root, "training_step")
     calibration_report = _load_output_json(
         calibration_trial, repo_root, "calibration_report", "calibration-report.json", tmp_path
     )
-    training_record = _load_output_json(training_job, repo_root, "training_record", "training-record.json", tmp_path)
+    training_record = _load_output_json(training_step, repo_root, "training_record", "training-record.json", tmp_path)
     candidate_manifest = _load_output_json(
-        training_job, repo_root, "candidate_manifest", "candidate-manifest.json", tmp_path
+        training_step, repo_root, "candidate_manifest", "candidate-manifest.json", tmp_path
     )
 
     recommended_batch = calibration_report["recommendation"]["micro_batch_size"]

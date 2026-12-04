@@ -683,6 +683,27 @@ def test_child_jobs_and_archive_use_the_job_workspace(tmp_path: Path, monkeypatc
     assert "Could not archive AzureML job sample-job" in messages[0]
 
 
+@pytest.mark.parametrize(
+    ("statuses", "error"),
+    [
+        ([], "found 0"),
+        (["Completed", "Failed"], "found 2"),
+        (["Running"], "status='Running'"),
+    ],
+)
+def test_pipeline_step_rejects_missing_ambiguous_or_unfinished_children(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, statuses: list[str], error: str
+) -> None:
+    children = [{"step": "preflight_step", "name": "other", "status": "Completed"}]
+    children.extend(
+        {"step": "training_step", "name": f"child-{i}", "status": status} for i, status in enumerate(statuses)
+    )
+    monkeypatch.setattr(_aml, "_query_aml_child_jobs", lambda *_: children)
+
+    with pytest.raises(AssertionError, match=error):
+        _aml.resolve_aml_pipeline_step(_sample_job(), tmp_path, "training_step")
+
+
 def _retired_orphan(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome: str
 ) -> tuple[_FakePipelineService, _aml.AzureMLJob, list[str], list[str]]:

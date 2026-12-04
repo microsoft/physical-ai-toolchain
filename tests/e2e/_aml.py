@@ -1376,8 +1376,7 @@ def cancel_aml_job(job: AzureMLJob, repo_root: Path, *, timeout_seconds: float |
         log_e2e(f"Cancel request for AzureML job {job.name} did not return within {limit}s; continuing cleanup")
 
 
-def list_aml_child_jobs(job: AzureMLJob, repo_root: Path) -> list[str]:
-    """Return the names of a pipeline job's child jobs."""
+def _query_aml_child_jobs(job: AzureMLJob, repo_root: Path, query: str) -> list[Any]:
     result = run_command(
         [
             "az",
@@ -1388,7 +1387,7 @@ def list_aml_child_jobs(job: AzureMLJob, repo_root: Path) -> list[str]:
             "--parent-job-name",
             job.name,
             "--query",
-            "[].name",
+            query,
             "-o",
             "json",
         ],
@@ -1401,7 +1400,28 @@ def list_aml_child_jobs(job: AzureMLJob, repo_root: Path) -> list[str]:
     payload = parse_json_from_output(result.stdout)
     if not isinstance(payload, list):
         raise AssertionError(f"AzureML child job list for {job.name!r} was not a JSON array")
-    return [name for name in payload if isinstance(name, str)]
+    return payload
+
+
+def list_aml_child_jobs(job: AzureMLJob, repo_root: Path) -> list[str]:
+    """Return the names of a pipeline job's child jobs."""
+    return [name for name in _query_aml_child_jobs(job, repo_root, "[].name") if isinstance(name, str)]
+
+
+def resolve_aml_pipeline_step(job: AzureMLJob, repo_root: Path, step: str) -> AzureMLJob:
+    """Resolve exactly one completed step by display name within its pipeline."""
+    children = _query_aml_child_jobs(job, repo_root, "[].{step:display_name,name:name,status:status}")
+    matches = [child for child in children if isinstance(child, Mapping) and child.get("step") == step]
+    if len(matches) != 1:
+        raise AssertionError(f"Expected one {step!r} child of AzureML pipeline {job.name!r}, found {len(matches)}")
+    name = matches[0].get("name")
+    status = matches[0].get("status")
+    if not isinstance(name, str) or not name or status != "Completed":
+        raise AssertionError(
+            f"Invalid {step!r} child of AzureML pipeline {job.name!r}: name={name!r}, status={status!r}"
+        )
+    log_e2e(f"Resolved AzureML pipeline {job.name} step {step} to {name}")
+    return AzureMLJob(name, job.workspace, job.experiment_name, is_terminal=True, terminal_status=status)
 
 
 def archive_aml_job(job: AzureMLJob, repo_root: Path) -> None:
