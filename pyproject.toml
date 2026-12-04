@@ -20,11 +20,11 @@ packages = ["training/rl"]
 dev = [
     "physical-ai-curation==0.1.0",
     "physical-ai-dataset-io==0.1.0",
-    "hypothesis==6.170.15",
+    "hypothesis==6.170.17",
     "numpy==2.5.4",
     "ruff==0.17.1",
     "pyarrow==26.0.0",
-    "imageio==2.38.1",
+    "imageio==2.38.2",
     "imageio-ffmpeg==0.8.1",
     "pytest==9.1.1",
     "pytest-mock==3.17.0",
