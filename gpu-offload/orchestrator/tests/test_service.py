@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer
 from types import SimpleNamespace
 
+import kube
 import policy
 import pytest
 import service
@@ -628,7 +629,7 @@ def test_a_move_starts_no_server_past_max_servers():
     assert 'xavier_moves_total{result="failed"} 1' in orchestrator.metrics_text()
 
 
-def test_a_server_started_for_a_move_names_the_move_not_the_last_placed_workload():
+def test_a_server_started_for_a_move_logs_the_move_and_keeps_the_template_workload():
     orchestrator, targets = make()
     # the model's last placement came from another robot than the one that moves
     request = SimpleNamespace(key="k", image="img", namespace="ns", workload_id="ns/Job/r1")
@@ -639,8 +640,11 @@ def test_a_server_started_for_a_move_names_the_move_not_the_last_placed_workload
     flight = service._MoveInFlight(plan, time.monotonic())
     orchestrator.move = flight
     orchestrator._run_move(flight)
-    assert [r.workload_id for r in targets["edge"].requests] == ["move of tcp://r0:1"]
-    assert request.workload_id == "ns/Job/r1", "the template is not changed"
+    started = targets["edge"].requests
+    # the server still records a workload it can be rebuilt from; the log names the move
+    assert [r.workload_id for r in started] == ["ns/Job/r1"]
+    assert kube.start_purpose(started[0]) == "for a move of tcp://r0:1 (built from ns/Job/r1)"
+    assert kube.start_purpose(request) == "for ns/Job/r1", "the template is not changed"
 
 
 def test_placements_outside_the_served_namespaces_are_refused():
