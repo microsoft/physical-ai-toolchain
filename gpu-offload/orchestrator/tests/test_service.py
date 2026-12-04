@@ -39,6 +39,7 @@ class FakeTarget:
         self.started = 0
         self.stopped: list[str] = []
         self.marks: list[tuple[str, str, str]] = []
+        self.requests: list = []
         self.lock = threading.Lock()
 
     def start(self, request) -> ServerState:
@@ -46,6 +47,7 @@ class FakeTarget:
             raise RuntimeError(self.fail)
         with self.lock:
             self.started += 1
+            self.requests.append(request)
             name = f"{self.name}-{self.started}"
         state = ServerState(name, self.name, request.key, namespace="ns")
         self.servers[name] = state
@@ -628,6 +630,21 @@ def test_a_move_starts_no_server_past_max_servers():
     orchestrator._run_move(flight)
     assert targets["edge"].started == 0 and orchestrator.move is None
     assert 'xavier_moves_total{result="failed"} 1' in orchestrator.metrics_text()
+
+
+def test_a_server_started_for_a_move_names_the_move_not_the_last_placed_workload():
+    orchestrator, targets = make()
+    # the model's last placement came from another robot than the one that moves
+    request = SimpleNamespace(key="k", image="img", namespace="ns", workload_id="ns/Job/r1")
+    orchestrator.key_requests["k"] = request
+    edge_config = next(t for t in orchestrator.config.targets if t.name == "edge")
+    plan = SimpleNamespace(destination=None, target=edge_config, connection="tcp://r0:1", sessions=1,
+                           source=ServerState("xo-1", "azure", "k", "zenoh://xavier/xo-1", True))  # fmt: skip
+    flight = service._MoveInFlight(plan, time.monotonic())
+    orchestrator.move = flight
+    orchestrator._run_move(flight)
+    assert [r.workload_id for r in targets["edge"].requests] == ["move of tcp://r0:1"]
+    assert request.workload_id == "ns/Job/r1", "the template is not changed"
 
 
 def test_placements_outside_the_served_namespaces_are_refused():

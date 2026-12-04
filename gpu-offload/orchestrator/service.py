@@ -50,6 +50,7 @@ is a PromQL expression evaluated each poll in the Prometheus at
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import logging
 import os
@@ -691,7 +692,9 @@ class Orchestrator:
                 location = plan.destination.location
             else:
                 with self.lock:
-                    request = self.key_requests[plan.source.key]
+                    # the model's last placement is the template; name the move, not that workload
+                    request = copy.copy(self.key_requests[plan.source.key])
+                    request.workload_id = f"move of {plan.connection}"
                     # the plan saw only servers with fresh metrics; count starting ones too
                     count = sum(1 for server in self.servers.values() if server.target == plan.target.name)
                     if count >= plan.target.max_servers:
