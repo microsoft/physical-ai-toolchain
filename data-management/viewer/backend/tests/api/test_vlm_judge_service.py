@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from threading import Barrier, Lock
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -564,6 +564,101 @@ def test_given_invalid_inference_flag_when_loading_config_then_fails_clearly(mon
 
     with pytest.raises(ValueError, match="VLM_JUDGE_FUSED_DECODE_RMSNORM must be true or false"):
         load_config()
+
+
+@pytest.mark.parametrize("cuda", [True, False], ids=["cuda-host", "cpu-host"])
+def test_given_viewer_fused_opt_in_when_judging_then_votes_share_prefill_and_only_cuda_decode_fuses(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture, cuda: bool
+) -> None:
+    import torch
+    from evaluation.vlm_judge.prompts import OUTCOME_SYSTEM_PROMPT
+    from PIL import Image
+    from transformers import DynamicCache
+    from transformers.models.qwen3_vl.modeling_qwen3_vl import Qwen3VLTextRMSNorm
+
+    forwards = []
+    state = {"system": "", "fused": 0}
+
+    class Processor:
+        @classmethod
+        def from_pretrained(cls, *_args: Any, **_kwargs: Any) -> Processor:
+            return cls()
+
+        def apply_chat_template(self, messages: list[dict[str, Any]], **_kwargs: Any) -> str:
+            state["system"] = messages[0]["content"][0]["text"]
+            return "prompt"
+
+        def __call__(self, **_kwargs: Any) -> dict[str, torch.Tensor]:
+            return {
+                "input_ids": torch.tensor([[11, 12, 13, 14]]),
+                "attention_mask": torch.ones(1, 4, dtype=torch.long),
+                "pixel_values": torch.ones(2, 3),
+                "image_grid_thw": torch.tensor([[1, 1, 2]]),
+            }
+
+        def batch_decode(self, tokens: torch.Tensor, **_kwargs: Any) -> list[str]:
+            answer = "<answer>A</answer>" if state["system"] == OUTCOME_SYSTEM_PROMPT else "[10, 90]"
+            return [answer] * tokens.shape[0]
+
+    class Model(torch.nn.Module):
+        device = torch.device("cpu")
+
+        @classmethod
+        def from_pretrained(cls, *_args: Any, **_kwargs: Any) -> Model:
+            return cls()
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.norms = torch.nn.ModuleList(Qwen3VLTextRMSNorm(8) for _ in range(2)).to(torch.bfloat16)
+
+        def forward(self, input_ids: torch.Tensor, **_kwargs: Any) -> SimpleNamespace:
+            forwards.append(tuple(input_ids.shape))
+            hidden = torch.randn(*input_ids.shape, 8, dtype=torch.bfloat16)
+            for norm in self.norms:
+                hidden = norm(hidden)
+            cache = DynamicCache()
+            length = input_ids.shape[1]
+            cache.update(torch.zeros(1, 1, length, 2), torch.zeros(1, 1, length, 2), layer_idx=0)
+            return SimpleNamespace(past_key_values=cache)
+
+        def generate(self, input_ids: torch.Tensor, past_key_values: Any = None, **_kwargs: Any) -> torch.Tensor:
+            if past_key_values is None:
+                self(input_ids=input_ids)
+            for _ in range(2):
+                self(input_ids=input_ids[:, -1:])
+            return torch.cat([input_ids, input_ids[:, -2:]], dim=1)
+
+    native_rms_norm = torch.nn.functional.rms_norm
+
+    def counting_rms_norm(*args: Any, **kwargs: Any) -> torch.Tensor:
+        state["fused"] += 1
+        return native_rms_norm(*args, **kwargs)
+
+    fake_transformers = ModuleType("transformers")
+    fake_transformers.AutoProcessor = Processor
+    fake_transformers.Qwen3VLForConditionalGeneration = Model
+    fake_transformers.DynamicCache = DynamicCache
+    monkeypatch.setitem(sys.modules, "transformers", fake_transformers)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: cuda)
+    monkeypatch.setattr(torch.nn.functional, "rms_norm", counting_rms_norm)
+    monkeypatch.setenv("VLM_JUDGE_ENABLED", "true")
+    monkeypatch.setenv("VLM_JUDGE_BACKEND", "qwen3-vl")
+    monkeypatch.setenv("VLM_JUDGE_MODEL_ID", str(tmp_path))
+    monkeypatch.setenv("VLM_JUDGE_FUSED_DECODE_RMSNORM", "true")
+    monkeypatch.delenv("VLM_JUDGE_VOTE_BATCHING", raising=False)
+    video = tmp_path / "front.mp4"
+    video.write_bytes(b"synthetic media; frames are stubbed")
+
+    service = vjs.get_vlm_judge_service(load_config())
+    assert service is not None
+    monkeypatch.setattr(service, "_extract", lambda **_kwargs: [Image.new("RGB", (4, 4)) for _ in range(2)])
+    result = service.judge_episode(episode_id="e", instruction="Pick", video_paths={"front": video})
+
+    assert (result.outcome_success, result.outcome_n_valid_votes) == (True, 3)
+    assert forwards == [(1, 3), (3, 1), (3, 1), (1, 4), (1, 1), (1, 1)]
+    assert state["fused"] == (2 * 4 if cuda else 0)
+    assert ("fused_decode_rmsnorm" in service.execution_config) is cuda
+    assert ("native RMSNorm is used" in caplog.text) is not cuda
 
 
 def test_given_configuration_saved_before_fused_rmsnorm_when_resumed_then_rejected(
