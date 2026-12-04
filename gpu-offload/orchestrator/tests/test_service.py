@@ -651,6 +651,50 @@ def test_a_server_started_for_a_move_logs_the_move_and_keeps_the_template_worklo
     assert kube.start_purpose(request) == "for ns/Job/r1", "the template is not changed"
 
 
+def test_a_restarted_orchestrator_recovers_start_templates_from_running_servers():
+    resolved = []
+
+    def resolve(workload, stage):
+        resolved.append((workload, stage))
+        return SimpleNamespace(key="k", image="img", namespace="ns", workload_id=workload)
+
+    edge = FakeTarget("edge")
+    # placed by the orchestrator before the restart: this one has no template for "k"
+    edge.servers["edge-1"] = ServerState("edge-1", "edge", "k", "tcp://edge-1:1", True,
+                                         workload="ns/Job/r0", stage="gpu")  # fmt: skip
+    edge.servers["old-1"] = ServerState("old-1", "edge", "k2", "tcp://old-1:1", True)  # built before the annotations
+    orchestrator = service.Orchestrator(
+        service.OrchestratorConfig.from_dict(CONFIG), {"edge": edge, "azure": FakeTarget("azure")}, resolve
+    )
+
+    orchestrator.refresh()
+    orchestrator.refresh()
+
+    assert resolved == [("ns/Job/r0", "gpu")], "each workload is read once"
+    assert orchestrator.key_requests["k"].workload_id == "ns/Job/r0" and orchestrator.images["k"] == "img"
+    assert "k2" not in orchestrator.key_requests
+
+
+def test_a_template_that_cannot_be_recovered_is_not_retried_every_poll():
+    resolved = []
+
+    def resolve(workload, stage):
+        resolved.append(workload)
+        raise ValueError(f"{workload} is not an offload workload")
+
+    edge = FakeTarget("edge")
+    edge.servers["edge-1"] = ServerState("edge-1", "edge", "k", "tcp://edge-1:1", True,
+                                         workload="ns/Job/gone", stage="gpu")  # fmt: skip
+    orchestrator = service.Orchestrator(
+        service.OrchestratorConfig.from_dict(CONFIG), {"edge": edge, "azure": FakeTarget("azure")}, resolve
+    )
+
+    orchestrator.refresh()
+    orchestrator.refresh()
+
+    assert resolved == ["ns/Job/gone"] and "k" not in orchestrator.key_requests
+
+
 def test_placements_outside_the_served_namespaces_are_refused():
     resolved = []
 

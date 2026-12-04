@@ -157,3 +157,25 @@ def test_servers_are_listed_only_in_the_served_namespaces():
     kube.KubernetesTarget(config, apis, orchestrator_namespace="xp", metrics_port=9100).refresh()
     assert [namespace for namespace, _ in calls] == ["*"]
     assert all(selector == f"{kube.MANAGED_LABEL}=true,{kube.TARGET_LABEL}=edge" for _, selector in calls)
+
+
+def test_a_listed_server_names_the_workload_and_stage_it_was_built_from():
+    from types import SimpleNamespace
+
+    workload, config = _workload()
+    request = kube.ServerRequest(
+        key="k", image="lerobot-so101:groot", namespace="robots", workload=workload, config=config,
+        stage="gpu", workload_id="robots/Job/robot-0", purpose="for a move of tcp://r1:1",
+    )  # fmt: skip
+    config_target = TargetConfig("edge", "edge", "kubernetes")
+    apis = SimpleNamespace(
+        apps=SimpleNamespace(list_deployment_for_all_namespaces=lambda label_selector: SimpleNamespace(items=[spec])),
+        core=SimpleNamespace(list_namespaced_pod=lambda namespace, label_selector: SimpleNamespace(items=[])),
+    )
+    target = kube.KubernetesTarget(config_target, apis, orchestrator_namespace="xp", metrics_port=9100)
+    spec = target.server_spec(request, "xo-abc-1")
+
+    [state] = target.refresh()
+
+    # the workload, not the move it was started for: a restarted orchestrator resolves it
+    assert (state.workload, state.stage) == ("robots/Job/robot-0", "gpu")

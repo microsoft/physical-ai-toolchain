@@ -160,6 +160,10 @@ class ServerState:
     # busy closes only that server; a new one gets another GPU or is not scheduled.
     shared_gpu: bool = False
     queried: dict[str, float] = field(default_factory=dict)  # query trigger name -> value from Prometheus
+    # the workload and stage it was built from (Kubernetes servers): a restarted
+    # orchestrator rebuilds its template for the key from them
+    workload: str = ""
+    stage: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         return {

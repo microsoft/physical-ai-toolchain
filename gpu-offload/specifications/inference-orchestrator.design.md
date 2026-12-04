@@ -238,7 +238,12 @@ tiers, thresholds) is a ConfigMap. Actual state is read back on start:
 - servers: Deployments with the managed label, and each Docker agent's `list`;
 - load: each server reports its sessions and client connections on its metrics
   port. Which workload placed a connection is not reported, so a restarted
-  orchestrator knows every server's load but not its placements.
+  orchestrator knows every server's load but not its placements;
+- start templates: a Kubernetes server's annotations name the workload and stage
+  it was built from (`xavier.orchestrator/workload`, `xavier.orchestrator/stage`).
+  A restarted orchestrator resolves each once, as a placement would, so it can
+  start servers of that key for moves before any robot is placed again. A key
+  served only by Docker servers gets its template with its next placement.
 
 A restarted orchestrator therefore resumes without a database or CRD. A CRD
 (`InferencePlacement`) is worth adding later if operators want `kubectl get` views
@@ -419,11 +424,11 @@ case the orchestrator is gone.
 |---------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | Orchestrator down               | Running robots unaffected. The front holds new loads and asks again until it is back (Deployment restarts it), up to `XAVIER_PLACEMENT_TIMEOUT_S`.                                                                                                                    |
 | No room anywhere                | The orchestrator answers `retry: true`; the front holds the load and asks again (5 s, backing off to 30 s) up to `XAVIER_PLACEMENT_TIMEOUT_S` (900 s), so the robot is placed once a slot frees or a target comes back. A server that failed to start is not retried. |
-| Orchestrator restarts           | Rebuilds its servers from labels and agents, and their load from their stats; placements are not rebuilt. |
-| Docker agent unreachable        | Its target is not a candidate; existing sessions there keep running; no moves to or from it.   |
-| Destination fails during a move | The old session serves the retried call; the move is retried after the cooldown.             |
-| Server lost                     | `ServerLostError`; re-placing the robot through the front is not built yet.                    |
-| Metrics missing                 | A trigger with no data neither moves robots nor admits them to that server.                   |
+| Orchestrator restarts           | Rebuilds its servers from labels and agents, their load from their stats, and start templates from Kubernetes servers' workload annotations; placements are not rebuilt.                                                                                              |
+| Docker agent unreachable        | Its target is not a candidate; existing sessions there keep running; no moves to or from it.                                                                                                                                                                          |
+| Destination fails during a move | The old session serves the retried call; the move is retried after the cooldown.                                                                                                                                                                                      |
+| Server lost                     | `ServerLostError`; re-placing the robot through the front is not built yet.                                                                                                                                                                                           |
+| Metrics missing                 | A trigger with no data neither moves robots nor admits them to that server.                                                                                                                                                                                           |
 
 ## Configuration example
 
