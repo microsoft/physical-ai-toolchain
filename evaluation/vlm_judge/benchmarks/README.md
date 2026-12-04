@@ -31,7 +31,9 @@ to 61. Peak allocated memory rose by 0.82 GiB.
 Fused RMSNorm, on top of vote batching, cut a further 16.4% and 15.3%, with 29 of 30
 episodes faster in each round. Binary outcomes and vote splits were unchanged. GVL
 progress arrays changed on episodes 130 and 188, two of the nine episodes whose
-arrays were not all zeros. Memory was unchanged.
+arrays were not all zeros. Memory was unchanged. The fused gain depends on GPU
+architecture and memory bandwidth: a reviewer measured about 3% on an A10, with
+larger progress drift there (mean absolute deviation up to 57 points).
 
 Together, both optimizations run an episode in about 3.0 s against 6.5 s; the
 default, vote batching alone, runs it in about 3.6 s.
@@ -302,8 +304,9 @@ left-padded multimodal batching and a drift check, so it is left as a follow-up.
 
 Keep vote batching on by default for the `qwen3-vl` backend: it nearly halves episode
 latency without changing any structured judgment. Keep decode-only fused RMSNorm
-opt-in. It is about 15% faster on top of vote batching, but it shifts some GVL
-progress arrays slightly, and opting in recomputes cached judgments once and requires
-resubmitting saved jobs. Opt in on CUDA hosts with bfloat16 where that drift is
-acceptable; on CPU-only hosts or with `device_map=cpu`, an opt-in falls back to
+opt-in. It was about 15% faster on top of vote batching on the RTX 5090 but about 3%
+on an A10, and it shifts some GVL progress arrays, by up to 57 points on the A10.
+Opting in also recomputes cached judgments once and requires
+resubmitting saved jobs. Opt in on CUDA hosts with bfloat16 where the measured gain
+justifies that drift; on CPU-only hosts or with `device_map=cpu`, an opt-in falls back to
 native RMSNorm with a warning.
