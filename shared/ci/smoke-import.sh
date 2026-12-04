@@ -87,7 +87,19 @@ case "$domain" in
         # Import the heavy framework stack (the #809 ABI surface) plus the
         # first-party entrypoint. launch.py defers Isaac/skrl imports, so a bare
         # module import would not exercise the ABI the gate exists to catch.
-        probe=(-c "import numpy, torch, skrl; import training.rl.scripts.launch")
+        # tensordict and the RSL-RL runners are imported the way train.py and
+        # SIL replay import them ("import rsl_rl" alone is not enough: the
+        # package __init__ is empty). The Isaac image install uses --no-deps with
+        # torch excluded, so pip never checks tensordict's declared torch floor
+        # against the image's torch; the smoke therefore checks it explicitly,
+        # which is the only class of failure an import cannot reveal (#2199).
+        probe=(-c "import numpy, torch, skrl; from tensordict import TensorDict; from rsl_rl.runners import OnPolicyRunner; import training.rl.scripts.launch
+import importlib.metadata as md, sys
+from packaging.requirements import Requirement
+for raw in md.requires('tensordict') or ():
+    req = Requirement(raw)
+    if req.name.lower() == 'torch' and not req.specifier.contains(torch.__version__, prereleases=True):
+        sys.exit(f'tensordict {md.version(\"tensordict\")} requires {req}, but torch {torch.__version__} is installed (see #2199)')")
         ;;
     il)
         project="training/il/lerobot"
