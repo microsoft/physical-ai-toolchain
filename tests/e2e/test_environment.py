@@ -329,6 +329,43 @@ def _record_az(monkeypatch: pytest.MonkeyPatch, stdout: str, returncode: int = 0
     return calls
 
 
+def test_aml_compute_fixture_returns_compute_with_instance_types(monkeypatch: pytest.MonkeyPatch) -> None:
+    payload = {
+        "type": "kubernetes",
+        "provisioning_state": "Succeeded",
+        "resource_id": "/subscriptions/s/resourceGroups/rg/providers/Microsoft.Kubernetes/connectedClusters/k3s",
+        "properties": {
+            "instance_types": {
+                "gpu": {"resources": {"limits": {"nvidia.com/gpu": 1}}},
+                "cpu": {"resources": {"limits": {"nvidia.com/gpu": None}}},
+            }
+        },
+    }
+    monkeypatch.setattr(conftest, "_resolve_compute_name", lambda _repo_root: "compute")
+    calls = _record_az(monkeypatch, json.dumps(payload))
+    workspace = _aml.AzureMLWorkspace("sub", "rg", "workspace")
+
+    compute = conftest.aml_compute_target.__wrapped__(Path("."), workspace)
+
+    assert compute == _aml.AzureMLCompute("compute", frozenset({"gpu", "cpu"}), frozenset({"gpu"}))
+    assert len(calls) == 1
+
+
+def test_aml_compute_fixture_skips_stopped_attached_aks(monkeypatch: pytest.MonkeyPatch) -> None:
+    payload = {"type": "kubernetes", "provisioning_state": "Succeeded", "resource_id": _AKS_ID}
+    monkeypatch.setattr(conftest, "_resolve_compute_name", lambda _repo_root: "compute")
+
+    def fake_run(args: list[str], *, cwd: Path, input_text: str | None = None) -> subprocess.CompletedProcess[str]:
+        output = "Stopped\n" if args[1] == "aks" else json.dumps(payload)
+        return subprocess.CompletedProcess(args, 0, stdout=output, stderr="")
+
+    monkeypatch.setattr(conftest, "run_command", fake_run)
+    workspace = _aml.AzureMLWorkspace("sub", "rg", "workspace")
+
+    with pytest.raises(pytest.skip.Exception, match="AKS cluster that is Stopped"):
+        conftest.aml_compute_target.__wrapped__(Path("."), workspace)
+
+
 def test_stopped_aks_cluster_behind_a_kubernetes_compute_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _record_az(monkeypatch, "Stopped\n")
 
