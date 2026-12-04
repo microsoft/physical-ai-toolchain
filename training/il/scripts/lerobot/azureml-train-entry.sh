@@ -58,12 +58,23 @@ fi
 #
 # `--policy.push_to_hub=false` because we register checkpoints to Azure ML, not
 # HuggingFace Hub; without it lerobot-train requires `policy.repo_id`.
-# `--wandb.enable=false` because logging goes through MLflow / Azure ML; we do
-# not use Weights & Biases.
+# Disable framework tracking because metrics go through MLflow / Azure ML.
+# LeRobot 0.7.0 replaced Weights & Biases with Trackio.
 train_args=(
   --policy.push_to_hub=false
-  --wandb.enable=false
 )
+lerobot_uses_wandb="$(python3 -c '
+from importlib.metadata import version
+
+from packaging.version import Version
+
+print(str(Version(version("lerobot")) < Version("0.7.0")).lower())
+')"
+if [[ "${lerobot_uses_wandb}" == "true" ]]; then
+  train_args+=(--wandb.enable=false)
+else
+  train_args+=(--trackio.enable=false)
+fi
 
 # Warm-start from a previously registered policy model: load weights only;
 # optimizer, scheduler, and step counter all start fresh. Setting --policy.path

@@ -96,9 +96,22 @@ uv sync --active --frozen --no-config --no-install-project --project "${LEROBOT_
 # Build training command arguments
 TRAIN_ARGS=(
   "--policy.push_to_hub=false"
-  "--wandb.enable=false"
   "--dataset.video_backend=pyav"
 )
+
+# LeRobot 0.7.0 replaced Weights & Biases with Trackio.
+lerobot_uses_wandb="$(python -c '
+from importlib.metadata import version
+
+from packaging.version import Version
+
+print(str(Version(version("lerobot")) < Version("0.7.0")).lower())
+')"
+if [[ "${lerobot_uses_wandb}" == "true" ]]; then
+  TRAIN_ARGS+=("--wandb.enable=false")
+else
+  TRAIN_ARGS+=("--trackio.enable=false")
+fi
 
 # A local dataset is complete on disk, so LeRobot loads it from its root without the Hub.
 if [[ "${DATASET_SOURCE}" == "local" ]]; then
