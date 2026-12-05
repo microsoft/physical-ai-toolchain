@@ -3,7 +3,7 @@ sidebar_position: 6
 title: Migrate LeRobot Checkpoints
 description: Convert LeRobot checkpoints trained before 0.6 to the processor-based checkpoint format
 author: Microsoft Robotics-AI Team
-ms.date: 2026-10-13
+ms.date: 2026-12-04
 ms.topic: how-to
 keywords:
   - lerobot
@@ -26,6 +26,13 @@ Convert checkpoints trained with LeRobot versions before 0.6 before using them f
 | Output storage    | A new writable directory; never overwrite the only copy of the checkpoint |
 
 `train_config.json` is optional. Retain it when present to preserve training and dataset metadata.
+
+Check the installed LeRobot version in the frozen project environment from the repository root:
+
+```bash
+uv run --project training/il/lerobot --frozen \
+  python -c "from importlib.metadata import version; print(version('lerobot'))"
+```
 
 ## 🔍 Check Checkpoint Format
 
@@ -159,6 +166,20 @@ Investigate material differences before changing tolerances. Torch, CUDA, and co
 
 Use `--policy.path` without `--policy.type`. LeRobot reconstructs the policy type from the migrated `config.json`.
 
+> [!NOTE]
+> Select the tracking flag for the LeRobot version installed in the target environment:
+>
+> | Installed LeRobot version | Flag to disable experiment tracking |
+> |---------------------------|-------------------------------------|
+> | Earlier than `0.7.0`       | `--wandb.enable=false`               |
+> | `0.7.0` or later           | `--trackio.enable=false`             |
+>
+> The example below uses the repository's frozen LeRobot `0.6.1` environment.
+> For `0.7.0` or later, replace its final flag with `--trackio.enable=false`.
+>
+> The repository's training wrapper and Azure ML/OSMO entrypoints select the default flag automatically.
+> Direct `lerobot-train` commands, including this example, require the correct flag explicitly.
+
 ```bash
 uv run --project training/il/lerobot --frozen lerobot-train \
   --dataset.repo_id=<dataset-id> \
@@ -211,15 +232,19 @@ Register the migrated output as a new immutable model version. Keep its source i
 
 ## 🔧 Troubleshooting
 
-| Symptom                                     | Action                                                                                      |
-|---------------------------------------------|---------------------------------------------------------------------------------------------|
-| `ProcessorMigrationError`                   | Migrate the checkpoint and load the generated processor artifacts                           |
-| No normalization statistics found           | Verify the source model contains legacy normalization tensors and uses a supported policy   |
-| Unexpected missing or unexpected model keys | Stop and inspect architecture differences between the source and target LeRobot versions    |
-| Processor configuration not found           | Verify both processor JSON files exist in the same directory as `model.safetensors`         |
-| Dataset video dependency import fails       | Sync from `training/il/lerobot/uv.lock`; the project requires `lerobot[dataset]`            |
-| Warm-start rejects policy arguments         | Remove `--policy.type` when using `--policy.path`                                           |
-| Actions differ materially after migration   | Confirm both paths apply equivalent normalization and compare the same unnormalized actions |
+LeRobot 0.7.0 can migrate legacy `wandb` sections when loading saved JSON training configurations.
+This does not translate command-line flags and is separate from checkpoint normalization migration.
+
+| Symptom                                      | Action                                                                                      |
+|----------------------------------------------|---------------------------------------------------------------------------------------------|
+| `ProcessorMigrationError`                    | Migrate the checkpoint and load the generated processor artifacts                           |
+| No normalization statistics found            | Verify the source model contains legacy normalization tensors and uses a supported policy   |
+| Unexpected missing or unexpected model keys  | Stop and inspect architecture differences between the source and target LeRobot versions    |
+| Processor configuration not found            | Verify both processor JSON files exist in the same directory as `model.safetensors`         |
+| Dataset video dependency import fails        | Sync from `training/il/lerobot/uv.lock`; the project requires `lerobot[dataset]`            |
+| Warm-start rejects policy arguments          | Remove `--policy.type` when using `--policy.path`                                           |
+| unrecognized arguments: --wandb.enable=false | Check the installed LeRobot version. For `0.7.0` or later, use `--trackio.enable=false`.    |
+| Actions differ materially after migration    | Confirm both paths apply equivalent normalization and compare the same unnormalized actions |
 
 ## 🔗 Related Documentation
 

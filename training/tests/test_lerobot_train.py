@@ -5,12 +5,14 @@ from __future__ import annotations
 import contextlib
 import json
 import sys
+from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 from conftest import load_training_module
+from pytest_mock import MockerFixture
 
 _MOD = load_training_module(
     "training_il_scripts_lerobot_train",
@@ -571,14 +573,111 @@ class TestRunLerobotDirect:
 
 
 class TestMain:
-    def _setup(self, monkeypatch, tmp_path, fake_mlflow, fake_checkpoints, fake_bootstrap):
+    def _setup(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        fake_mlflow: ModuleType,
+        fake_checkpoints: ModuleType,
+        fake_bootstrap: ModuleType,
+    ) -> None:
         monkeypatch.setenv("OUTPUT_DIR", str(tmp_path))
         monkeypatch.setenv("SYSTEM_METRICS", "false")
         monkeypatch.delenv("REGISTER_CHECKPOINT", raising=False)
         monkeypatch.setattr(_MOD, "_detect_num_gpus", lambda: 1)
+        monkeypatch.setattr(_MOD, "version", lambda _name: "0.6.1")
         _FakePopen.lines = []
         monkeypatch.setattr(_MOD.subprocess, "Popen", _FakePopen)
         monkeypatch.setattr(_MOD.signal, "signal", lambda *a, **k: None)
+
+    @pytest.mark.parametrize(
+        ("lerobot_version", "expected_flag"),
+        [
+            ("0.6.1", "--wandb.enable=false"),
+            ("0.6.10", "--wandb.enable=false"),
+            ("0.7.0rc1", "--wandb.enable=false"),
+            ("0.7.0", "--trackio.enable=false"),
+            ("0.7.0.post1", "--trackio.enable=false"),
+            ("0.7.1", "--trackio.enable=false"),
+            ("0.10.0", "--trackio.enable=false"),
+            ("1.0.0", "--trackio.enable=false"),
+        ],
+    )
+    def test_given_lerobot_version_when_building_command_then_selects_tracking_default(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        fake_mlflow: ModuleType,
+        fake_checkpoints: ModuleType,
+        fake_bootstrap: ModuleType,
+        mocker: MockerFixture,
+        lerobot_version: str,
+        expected_flag: str,
+    ) -> None:
+        self._setup(monkeypatch, tmp_path, fake_mlflow, fake_checkpoints, fake_bootstrap)
+        monkeypatch.setattr(_MOD.sys, "argv", ["train.py"])
+        package_version = mocker.patch.object(_MOD, "version", return_value=lerobot_version)
+        run = mocker.patch.object(_MOD, "run_training", return_value=0)
+
+        assert _MOD.main() == 0
+
+        cmd = run.call_args.args[0]
+        assert [arg for arg in cmd if arg.startswith(("--wandb", "--trackio"))] == [expected_flag]
+        package_version.assert_called_once_with("lerobot")
+
+    @pytest.mark.parametrize(
+        ("lerobot_version", "tracking_args"),
+        [
+            ("0.6.1", ("--wandb.enable=true",)),
+            ("0.6.1", ("--wandb.enable", "false")),
+            ("0.7.0", ("--wandb.enable=true",)),
+            ("0.7.0", ("--trackio.enable=true",)),
+            ("0.7.0", ("--trackio.enable=false",)),
+            ("0.7.0", ("--trackio.enable", "true")),
+        ],
+    )
+    def test_given_tracking_override_when_building_command_then_preserves_explicit_flags(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        fake_mlflow: ModuleType,
+        fake_checkpoints: ModuleType,
+        fake_bootstrap: ModuleType,
+        mocker: MockerFixture,
+        lerobot_version: str,
+        tracking_args: tuple[str, ...],
+    ) -> None:
+        self._setup(monkeypatch, tmp_path, fake_mlflow, fake_checkpoints, fake_bootstrap)
+        monkeypatch.setattr(_MOD.sys, "argv", ["train.py", *tracking_args])
+        mocker.patch.object(_MOD, "version", return_value=lerobot_version)
+        run = mocker.patch.object(_MOD, "run_training", return_value=0)
+
+        assert _MOD.main() == 0
+
+        cmd = run.call_args.args[0]
+        assert cmd[1 : 1 + len(tracking_args)] == list(tracking_args)
+        assert [arg for arg in cmd if arg.startswith(("--wandb", "--trackio"))] == [
+            arg for arg in tracking_args if arg.startswith(("--wandb", "--trackio"))
+        ]
+
+    def test_given_missing_lerobot_metadata_when_building_command_then_raises(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        fake_mlflow: ModuleType,
+        fake_checkpoints: ModuleType,
+        fake_bootstrap: ModuleType,
+        mocker: MockerFixture,
+    ) -> None:
+        self._setup(monkeypatch, tmp_path, fake_mlflow, fake_checkpoints, fake_bootstrap)
+        monkeypatch.setattr(_MOD.sys, "argv", ["train.py"])
+        mocker.patch.object(_MOD, "version", side_effect=PackageNotFoundError("lerobot"))
+        run = mocker.patch.object(_MOD, "run_training", return_value=0)
+
+        with pytest.raises(PackageNotFoundError, match="lerobot"):
+            _MOD.main()
+
+        run.assert_not_called()
 
     def test_basic_invocation(self, monkeypatch, tmp_path, fake_mlflow, fake_checkpoints, fake_bootstrap):
         self._setup(monkeypatch, tmp_path, fake_mlflow, fake_checkpoints, fake_bootstrap)

@@ -151,6 +151,20 @@ if [[ "${BUILTIN_POLICY:-false}" == "true" ]]; then
     MINT_DEVICE=cuda
   fi
 
+  # LeRobot 0.7.0 replaced Weights & Biases with Trackio.
+  lerobot_uses_wandb="$(python3 -c '
+from importlib.metadata import version
+
+from packaging.version import Version
+
+print(str(Version(version("lerobot")) < Version("0.7.0")).lower())
+')"
+  if [[ "${lerobot_uses_wandb}" == "true" ]]; then
+    tracking_arg="--wandb.enable=false"
+  else
+    tracking_arg="--trackio.enable=false"
+  fi
+
   # A single optimizer step is the minimum that triggers a checkpoint save
   # (lerobot writes the checkpoint inside the step loop, so 0 steps saves
   # nothing). pretrained_backbone_weights=null keeps the mint fully offline
@@ -172,7 +186,7 @@ if [[ "${BUILTIN_POLICY:-false}" == "true" ]]; then
     --save_freq=1 \
     --batch_size=1 \
     --num_workers=0 \
-    --wandb.enable=false
+    "${tracking_arg}"
 
   POLICY_REPO_ID="${BASE_POLICY_OUTPUT}/checkpoints/last/pretrained_model"
   export POLICY_REPO_ID
