@@ -2,7 +2,7 @@
 title: Platform Module
 description: "Deploys shared Azure infrastructure services for robotics ML workloads. Resources include: networking, DNS zones, security, observability, ACR, storage, ML workspace. Optional: PostgreSQL and Redis for OSMO workloads."
 author: Microsoft Robotics-AI Team
-ms.date: 2026-10-13
+ms.date: 2026-12-05
 ms.topic: reference
 ---
 
@@ -18,7 +18,7 @@ Optional: PostgreSQL and Redis for OSMO workloads.
 | terraform | >= 1.9.8, < 2.0   |
 | azapi     | >= 2.3.0          |
 | azuread   | >= 3.0.2          |
-| azurerm   | >= 5.1.0, < 5.8.1 |
+| azurerm   | >= 5.1.0, < 5.9.1 |
 | random    | >= 3.6.0          |
 
 ## Providers
@@ -26,7 +26,7 @@ Optional: PostgreSQL and Redis for OSMO workloads.
 | Name    | Version           |
 |---------|-------------------|
 | azapi   | >= 2.3.0          |
-| azurerm | >= 5.1.0, < 5.8.1 |
+| azurerm | >= 5.1.0, < 5.9.1 |
 | random  | >= 3.6.0          |
 
 ## Resources
@@ -170,37 +170,39 @@ Optional: PostgreSQL and Redis for OSMO workloads.
 
 ## Outputs
 
-| Name                                 | Description                                                                                                                      |
-|--------------------------------------|----------------------------------------------------------------------------------------------------------------------------------|
-| aml\_compute\_clusters               | AzureML managed compute clusters keyed by cluster name. Empty when no clusters are configured                                    |
-| application\_insights                | Application Insights for telemetry                                                                                               |
-| azureml\_workspace                   | ML workspace for AKS extension.                                                                                                  |
-| container\_registry                  | Container registry for SiL workloads                                                                                             |
-| data\_collection\_endpoint           | Data Collection Endpoint for observability. Null when DCE is disabled                                                            |
-| data\_lake\_storage\_account         | Data lake storage account for domain data. Null when data lake is disabled                                                       |
-| data\_lake\_storage\_account\_access | Data lake storage account access credentials. Null when data lake is disabled                                                    |
-| datasets\_container                  | Datasets container on the data lake storage account. Null when data lake is disabled                                             |
-| dns\_server\_ip                      | The IP address to use as DNS server for VPN clients or on-premises DNS forwarding. Null when resolver not configured             |
-| grafana                              | Azure Managed Grafana dashboard. Null when Grafana is disabled                                                                   |
-| key\_vault                           | Key Vault for secrets management                                                                                                 |
-| log\_analytics\_workspace            | Log Analytics workspace for AKS monitoring                                                                                       |
-| ml\_workload\_identity               | ML workload identity for FICs                                                                                                    |
-| monitor\_workspace                   | Azure Monitor workspace for Prometheus metrics. Null when monitor workspace is disabled                                          |
-| nat\_gateway                         | NAT Gateway for outbound connectivity. Null when NAT Gateway is disabled                                                         |
-| network\_security\_group             | NSG for SiL subnets                                                                                                              |
-| osmo\_admin\_password                | OSMO admin password (sensitive). Used as fallback when Key Vault is not reachable from the deploy host.                          |
-| osmo\_admin\_secret\_name            | Key Vault secret name containing OSMO admin password                                                                             |
-| osmo\_workload\_identity             | OSMO workload identity for federated credentials                                                                                 |
-| postgresql                           | PostgreSQL Flexible Server for OSMO (if deployed)                                                                                |
-| postgresql\_secret\_name             | Key Vault secret name containing PostgreSQL admin password                                                                       |
-| private\_dns\_resolver               | Private DNS Resolver for resolving private DNS zones. Null when private endpoints are disabled or resolver subnet not configured |
-| private\_dns\_zones                  | Private DNS zones for private endpoints                                                                                          |
-| redis                                | Azure Managed Redis for OSMO (if deployed).                                                                                      |
-| redis\_secret\_name                  | Key Vault secret name containing Redis primary access key                                                                        |
-| storage\_account                     | Storage account for ML workspace                                                                                                 |
-| storage\_account\_access             | Storage account access credentials. Only populated when shared\_access\_key\_enabled is true                                     |
-| subnets                              | Subnets for SiL resources. Private endpoints subnet is null when private endpoints are disabled                                  |
-| virtual\_network                     | Virtual network for SiL AKS cluster                                                                                              |
+| Name                                 | Description                                                                                                                                     |
+|--------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------|
+| aml\_compute\_clusters               | AzureML managed compute clusters keyed by cluster name. Empty when no clusters are configured                                                   |
+| application\_insights                | Application Insights for telemetry                                                                                                              |
+| azureml\_workspace                   | ML workspace for AKS extension.                                                                                                                 |
+| container\_registry                  | Container registry for SiL workloads                                                                                                            |
+| data\_collection\_endpoint           | Data Collection Endpoint for observability. Null when DCE is disabled                                                                           |
+| data\_lake\_storage\_account         | Data lake storage account for domain data. Null when data lake is disabled                                                                      |
+| data\_lake\_storage\_account\_access | Data lake storage account access credentials. Null when data lake is disabled                                                                   |
+| datasets\_container                  | Datasets container on the data lake storage account. Null when data lake is disabled                                                            |
+| dns\_server\_ip                      | The IP address to use as DNS server for VPN clients or on-premises DNS forwarding. Null when resolver not configured                            |
+| grafana                              | Azure Managed Grafana dashboard. Null when Grafana is disabled                                                                                  |
+| key\_vault                           | Key Vault for secrets management                                                                                                                |
+| log\_analytics\_workspace            | Log Analytics workspace for AKS monitoring                                                                                                      |
+| ml\_workload\_identity               | ML workload identity for FICs                                                                                                                   |
+| monitor\_workspace                   | Azure Monitor workspace for Prometheus metrics. Null when monitor workspace is disabled                                                         |
+| nat\_gateway                         | NAT Gateway for outbound connectivity. Null when NAT Gateway is disabled                                                                        |
+| network\_security\_group             | NSG for SiL subnets                                                                                                                             |
+| osmo\_admin\_password                | OSMO admin password (sensitive). Used as fallback when Key Vault is not reachable from the deploy host.                                         |
+| osmo\_admin\_secret\_name            | Key Vault secret name containing OSMO admin password                                                                                            |
+| osmo\_workload\_identity             | OSMO workload identity for federated credentials                                                                                                |
+| postgresql                           | PostgreSQL Flexible Server for OSMO (if deployed)                                                                                               |
+| postgresql\_admin\_password          | PostgreSQL admin password (sensitive). Used as fallback when Key Vault is not reachable from the deploy host. Null when PostgreSQL is disabled. |
+| postgresql\_secret\_name             | Key Vault secret name containing PostgreSQL admin password                                                                                      |
+| private\_dns\_resolver               | Private DNS Resolver for resolving private DNS zones. Null when private endpoints are disabled or resolver subnet not configured                |
+| private\_dns\_zones                  | Private DNS zones for private endpoints                                                                                                         |
+| redis                                | Azure Managed Redis for OSMO (if deployed).                                                                                                     |
+| redis\_primary\_key                  | Redis primary access key (sensitive). Used as fallback when Key Vault is not reachable from the deploy host. Null when Redis is disabled.       |
+| redis\_secret\_name                  | Key Vault secret name containing Redis primary access key                                                                                       |
+| storage\_account                     | Storage account for ML workspace                                                                                                                |
+| storage\_account\_access             | Storage account access credentials. Only populated when shared\_access\_key\_enabled is true                                                    |
+| subnets                              | Subnets for SiL resources. Private endpoints subnet is null when private endpoints are disabled                                                 |
+| virtual\_network                     | Virtual network for SiL AKS cluster                                                                                                             |
 <!-- END_TF_DOCS -->
 
 <!-- markdownlint-disable MD036 -->

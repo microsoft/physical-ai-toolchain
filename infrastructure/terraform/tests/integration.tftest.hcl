@@ -223,3 +223,54 @@ run "msgraph_user_lookup_conditional" {
     error_message = "Microsoft Graph user lookup should exist when key vault admin flag is true"
   }
 }
+
+run "operator_principal_id_skips_msgraph_lookup" {
+  command = plan
+
+  variables {
+    resource_prefix              = run.setup.resource_prefix
+    environment                  = run.setup.environment
+    instance                     = run.setup.instance
+    location                     = run.setup.location
+    should_create_resource_group = true
+    should_deploy_aks            = true
+    operator_principal_id        = "11111111-2222-3333-4444-555555555555"
+  }
+
+  assert {
+    condition     = length(msgraph_resource_action.current_user) == 0
+    error_message = "Microsoft Graph user lookup should be skipped when operator_principal_id is set"
+  }
+
+  assert {
+    condition     = local.current_user_oid == "11111111-2222-3333-4444-555555555555"
+    error_message = "operator_principal_id should be used as the operator principal for role assignments"
+  }
+}
+
+run "no_operator_roles_skips_msgraph_lookup" {
+  command = plan
+
+  variables {
+    resource_prefix                         = run.setup.resource_prefix
+    environment                             = run.setup.environment
+    instance                                = run.setup.instance
+    location                                = run.setup.location
+    should_create_resource_group            = true
+    should_deploy_aks                       = true
+    should_assign_cluster_admin             = false
+    should_add_current_user_key_vault_admin = false
+    should_add_current_user_storage_blob    = false
+    should_deploy_grafana                   = false
+  }
+
+  assert {
+    condition     = length(msgraph_resource_action.current_user) == 0
+    error_message = "Microsoft Graph user lookup should be skipped when no operator role assignment is requested"
+  }
+
+  assert {
+    condition     = local.current_user_oid == null
+    error_message = "Operator principal should be null when no operator role assignment is requested"
+  }
+}

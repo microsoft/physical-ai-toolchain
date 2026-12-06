@@ -250,6 +250,12 @@ output "postgresql_secret_name" {
   value       = try(azapi_resource.postgresql_password[0].name, null)
 }
 
+output "postgresql_admin_password" {
+  description = "PostgreSQL admin password (sensitive). Used as fallback when Key Vault is not reachable from the deploy host. Null when PostgreSQL is disabled."
+  value       = try(random_password.postgresql[0].result, null)
+  sensitive   = true
+}
+
 output "osmo_admin_secret_name" {
   description = "Key Vault secret name containing OSMO admin password"
   value       = try(azapi_resource.osmo_admin_password[0].name, null)
@@ -274,6 +280,12 @@ output "redis" {
 output "redis_secret_name" {
   description = "Key Vault secret name containing Redis primary access key"
   value       = try(azurerm_key_vault_secret.redis_primary_key[0].name, null)
+}
+
+output "redis_primary_key" {
+  description = "Redis primary access key (sensitive). Used as fallback when Key Vault is not reachable from the deploy host. Null when Redis is disabled."
+  value       = try(azurerm_managed_redis.main[0].default_database[0].primary_access_key, null)
+  sensitive   = true
 }
 
 output "osmo_workload_identity" {

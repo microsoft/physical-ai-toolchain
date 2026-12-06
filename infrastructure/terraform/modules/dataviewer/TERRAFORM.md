@@ -2,7 +2,7 @@
 title: Dataviewer Module
 description: "Deploys the dataviewer application on Azure Container Apps with networking, identity, and app-level resources."
 author: Microsoft Robotics-AI Team
-ms.date: 2026-10-19
+ms.date: 2026-12-05
 ms.topic: reference
 ---
 
@@ -23,23 +23,27 @@ Supports internal (VNet/VPN) and external (public) deployment modes.
 | Name      | Version           |
 |-----------|-------------------|
 | terraform | >= 1.9.8, < 2.0   |
+| azapi     | >= 2.4.1, < 3.0   |
 | azuread   | >= 3.0.2          |
-| azurerm   | >= 5.1.0, < 5.8.1 |
+| azurerm   | >= 5.1.0, < 5.9.1 |
 | random    | >= 3.6.0          |
 
 ## Providers
 
 | Name    | Version           |
 |---------|-------------------|
+| azapi   | >= 2.4.1, < 3.0   |
 | azuread | >= 3.0.2          |
-| azurerm | >= 5.1.0, < 5.8.1 |
+| azurerm | >= 5.1.0, < 5.9.1 |
 | random  | >= 3.6.0          |
 
 ## Resources
 
 | Name                                                                                                                                                                                          | Type        |
 |-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------|
+| [azapi_resource.frontend_auth](https://registry.terraform.io/providers/Azure/azapi/latest/docs/resources/resource)                                                                            | resource    |
 | [azuread_application.dataviewer](https://registry.terraform.io/providers/hashicorp/azuread/latest/docs/resources/application)                                                                 | resource    |
+| [azuread_application_identifier_uri.dataviewer](https://registry.terraform.io/providers/hashicorp/azuread/latest/docs/resources/application_identifier_uri)                                   | resource    |
 | [azuread_application_password.dataviewer_easy_auth](https://registry.terraform.io/providers/hashicorp/azuread/latest/docs/resources/application_password)                                     | resource    |
 | [azuread_service_principal.dataviewer](https://registry.terraform.io/providers/hashicorp/azuread/latest/docs/resources/service_principal)                                                     | resource    |
 | [azurerm_container_app.backend](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/container_app)                                                                | resource    |
@@ -54,6 +58,7 @@ Supports internal (VNet/VPN) and external (public) deployment modes.
 | [azurerm_subnet.container_apps](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/subnet)                                                                       | resource    |
 | [azurerm_subnet_nat_gateway_association.container_apps](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/subnet_nat_gateway_association)                       | resource    |
 | [azurerm_subnet_network_security_group_association.container_apps](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/subnet_network_security_group_association) | resource    |
+| [azurerm_user_assigned_identity.caller](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/user_assigned_identity)                                               | resource    |
 | [azurerm_user_assigned_identity.dataviewer](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/user_assigned_identity)                                           | resource    |
 | [random_password.dataviewer_proxy_key](https://registry.terraform.io/providers/hashicorp/random/latest/docs/resources/password)                                                               | resource    |
 | [random_uuid.dataviewer_role_admin](https://registry.terraform.io/providers/hashicorp/random/latest/docs/resources/uuid)                                                                      | resource    |
@@ -94,13 +99,14 @@ Supports internal (VNet/VPN) and external (public) deployment modes.
 
 ## Outputs
 
-| Name                        | Description                                                   |
-|-----------------------------|---------------------------------------------------------------|
-| backend                     | Backend Container App details                                 |
-| container\_app\_environment | Container Apps Environment details                            |
-| dataviewer\_identity        | Dataviewer managed identity for external role assignments     |
-| entra\_id                   | Entra ID app registration details. Null when auth is disabled |
-| frontend                    | Frontend Container App details                                |
+| Name                        | Description                                                                                 |
+|-----------------------------|---------------------------------------------------------------------------------------------|
+| backend                     | Backend Container App details                                                               |
+| caller\_auth                | Frontend-only managed identity caller contract, null when hosted authentication is disabled |
+| container\_app\_environment | Container Apps Environment details                                                          |
+| dataviewer\_identity        | Dataviewer managed identity for external role assignments                                   |
+| entra\_id                   | Entra ID app registration details. Null when auth is disabled                               |
+| frontend                    | Frontend Container App details                                                              |
 <!-- END_TF_DOCS -->
 
 <!-- markdownlint-disable MD036 -->
