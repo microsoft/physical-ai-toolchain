@@ -260,7 +260,7 @@
     },
     "gpu_offload": {
       "patterns": [
-        "^gpu-offload/(controller|runtime)/"
+        "^gpu-offload/(controller|runtime|examples/ur10e-single)/"
       ],
       "groups": [
         "python",
@@ -278,6 +278,8 @@
     },
     "shared_ci": {
       "patterns": [
+        "^\\.bestpractices\\.json$",
+        "^\\.github/skills/openssf-badge-audit/",
         "^shared/ci/",
         "^scripts/security/zap-to-sarif\\.py$"
       ],
@@ -1505,15 +1507,41 @@
               }
             ]
           }
+        },
+        "pytest-gpu-offload-ur10e-single": {
+          "producer": "outcome",
+          "required-steps": [
+            "install",
+            "test"
+          ],
+          "reports": [
+            {
+              "path": "logs/pytest-gpu-offload-{shard}-results.xml",
+              "kind": "junit"
+            }
+          ],
+          "shards": [
+            "ur10e-single"
+          ],
+          "bindings": {
+            "install": {
+              "run-sha256": "bdad651685dd88187b0bfcb38ae85755c6e45544c99a4e8eabef48dbb20a4a68"
+            },
+            "test": {
+              "run-sha256": "bb6209ca646723f5cd108a65261896fee928c46cd5936550981f961de3060191"
+            }
+          },
+          "shard-input": "ur10e-single"
         }
       },
       "aggregate": {
         "job": "aggregate",
         "producer": "outcome",
         "needs": [
-          "pytest-gpu-offload"
+          "pytest-gpu-offload",
+          "pytest-gpu-offload-ur10e-single"
         ],
-        "expected-shards": "{\"pytest-gpu-offload\":[\"controller\",\"runtime\"]}"
+        "expected-shards": "{\"pytest-gpu-offload\":[\"controller\",\"runtime\"],\"pytest-gpu-offload-ur10e-single\":[\"ur10e-single\"]}"
       }
     },
     "gpu-offload-kind-smoke": {
@@ -1568,7 +1596,7 @@
               "run-sha256": "b6d97cb13a4f408615d82df3f0d09c83a640ae5c1efbeda70ee0c908bff15d4b"
             },
             "test": {
-              "run-sha256": "3bb501818546f384f41753d57065eb624ec4b8351a7d5eb50b5367bd54c2c7dd"
+              "run-sha256": "082c5cf62a0bdd41a8e45f0cffc4fb91cd4248cd863d1b23e833b54dd35410f7"
             }
           }
         }
@@ -1585,7 +1613,9 @@
             "test",
             "judge_unit",
             "backend_coverage_gate",
-            "judge_backend_coverage_gate"
+            "judge_backend_coverage_gate",
+            "curation_coverage_gate",
+            "dataset_io_coverage_gate"
           ],
           "reports": [
             {
@@ -1595,6 +1625,14 @@
             {
               "path": "logs/pytest-vlm-judge-results.xml",
               "kind": "junit"
+            },
+            {
+              "path": "logs/coverage-curation.xml",
+              "kind": "file"
+            },
+            {
+              "path": "logs/coverage-dataset-io.xml",
+              "kind": "file"
             }
           ],
           "shards": [
@@ -1608,7 +1646,7 @@
               "run-sha256": "7f2a52cd7b34123ac5f7dac9ae2d70546a3193b9ab7c0f00684f6f6ea5f1a2cb"
             },
             "test": {
-              "run-sha256": "3e34d539de1f384e58b36e0a15d7e7716962b8acafc4c408014d518ea844353d"
+              "run-sha256": "404a8a328a02d51b9ede504e639b81cdfb4d323f9be7e0a893631614435f42a8"
             },
             "judge_unit": {
               "run-sha256": "fb9ad8b81e9fe71d8b4d8b964f73246f4e5dc2aef6cb0e808d3a05e991497769"
@@ -1619,6 +1657,14 @@
             },
             "judge_backend_coverage_gate": {
               "run-sha256": "715aaff67148e4a88206e6de14295780b82d07e9587fdcc32fc33d5991b5d547",
+              "if": "${{ !cancelled() && steps.install.outcome == 'success' }}"
+            },
+            "curation_coverage_gate": {
+              "run-sha256": "39ffaef6dc0ceb685dc53ab90b8882eced3ce762c48a28c5ee68861136c27328",
+              "if": "${{ !cancelled() && steps.install.outcome == 'success' }}"
+            },
+            "dataset_io_coverage_gate": {
+              "run-sha256": "fed45d771090d70aa295a108fa3472743818ba6341e1aa95d60071fb6386bba0",
               "if": "${{ !cancelled() && steps.install.outcome == 'success' }}"
             }
           }

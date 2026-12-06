@@ -52,8 +52,10 @@ dependencies = [
     # lerobot.datasets imports pandas and jsonlines eagerly, but both ship in the
     # `dataset` extra we no longer select. Runtime installs use `--no-deps`, so
     # they must be declared here to enter the lock and the build-time export.
-    # Held below 3 because lerobot==0.6.1 requires pandas<3.0.0.
-    "pandas==2.3.3",
+    # lerobot==0.6.1's unselected `dataset` extra declares pandas<3.0.0; pandas 3.1.2
+    # is runtime-validated against LeRobot dataset/Parquet/stats/merge and SIL paths
+    # (see training/il/lerobot/tests/validate_dataset_runtime.py).
+    "pandas==3.1.2",
     "jsonlines==4.0.0",
     "torch==2.14.0",
     "torchvision==0.29.0",

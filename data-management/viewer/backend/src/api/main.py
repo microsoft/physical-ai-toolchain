@@ -12,12 +12,16 @@ from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, Request, Response
+from fastapi import APIRouter, Depends, FastAPI, Request, Response
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.routing import iter_route_contexts
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.routing import Match
 
 from .auth import (
     HostedAuthMiddleware,
@@ -26,33 +30,25 @@ from .auth import (
     issue_media_session,
     require_auth,
     require_principal_context,
-    validate_hosted_auth_configuration,
+    validate_auth_configuration,
 )
 from .csrf import CSRF_COOKIE_NAME, generate_csrf_token, require_csrf_token
+from .logging_config import configure_logging
 from .middleware import ContentSizeLimitMiddleware, EpisodeCompressionMiddleware, SecurityHeadersMiddleware
+from .models.errors import error_responses
 from .rate_limiter import limiter
-from .routers import analysis, annotations, datasets, detection, export, joint_config, labels, vlm_judge
+from .routers import analysis, annotations, datasets, detection, export, joint_config, labels, releases, vlm_judge
 from .routes import ai_analysis
 from .services.dataset_service import EpisodeLoadError
+from .services.release_service import close_release_offload
 from .storage import RevisionConflictError
 from .swagger_ui import install_responsive_swagger_ui
-
-# Match application verbosity to uvicorn's effective CLI level without replacing its handlers.
-_log_level = logging.getLogger("uvicorn.error").level or logging.INFO
-logging.basicConfig(
-    level=_log_level,
-    format="%(asctime)s - %(levelname)s %(name)s - %(message)s",
-)
-logging.getLogger("src.api").setLevel(_log_level)
-
-# Suppress verbose Azure SDK HTTP request logging
-logging.getLogger("azure").setLevel(logging.WARNING)
-logging.getLogger("azure.core.pipeline.policies.http_logging_policy").setLevel(logging.WARNING)
 
 # Load .env before any config or service singletons are initialized so that
 # all env vars are available to get_app_config() on first access.
 env_path = Path(__file__).parent.parent.parent / ".env"
 load_dotenv(env_path)
+configure_logging(logging.getLogger("uvicorn.error").level or logging.INFO)
 
 # Read config once at module load. CORS origins must be known before the app object
 # is created, and all service singletons share this same config instance.
@@ -108,7 +104,7 @@ def _validate_local_storage_writable(data_path: str) -> None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
     """Validate local storage and clean up blob sync directories."""
-    validate_hosted_auth_configuration()
+    validate_auth_configuration()
     if _config.storage_backend == "local":
         await asyncio.to_thread(_validate_local_storage_writable, _config.data_path)
 
@@ -123,6 +119,11 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
         _app.state.judge_jobs = jobs
         workers = [asyncio.create_task(jobs.run_forever()) for _ in range(_config.vlm_judge_capacity)]
     try:
+        from .release_worker import start_release_worker
+
+        release_worker = start_release_worker()
+        if release_worker is not None:
+            workers.append(release_worker)
         yield
     finally:
         for worker in workers:
@@ -130,6 +131,7 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
         for worker in workers:
             with suppress(asyncio.CancelledError):
                 _ = await worker
+        await asyncio.to_thread(close_release_offload)
 
     try:
         service = get_dataset_service()
@@ -145,6 +147,7 @@ app = FastAPI(
     version="0.1.0",
     docs_url=None,
     lifespan=lifespan,
+    responses=error_responses(413),
     openapi_tags=[
         {"name": "auth", "description": "Authentication utilities"},
     ],
@@ -153,6 +156,25 @@ install_responsive_swagger_ui(app)
 
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+
+@app.exception_handler(StarletteHTTPException)
+async def api_http_exception_handler(request: Request, exc: StarletteHTTPException) -> Response:
+    """Describe all matching routes when a method is not supported."""
+    if exc.status_code == 405:
+        methods = {
+            method
+            for route in iter_route_contexts(request.app.routes)
+            if route.matches(request.scope)[0] != Match.NONE
+            for method in route.methods or ()
+        }
+        if methods:
+            exc = StarletteHTTPException(
+                status_code=405,
+                detail=exc.detail,
+                headers={**(exc.headers or {}), "Allow": ", ".join(sorted(methods))},
+            )
+    return await http_exception_handler(request, exc)
 
 
 @app.exception_handler(RevisionConflictError)
@@ -199,33 +221,37 @@ app.add_middleware(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_config.cors_origins,
+    allow_origin_regex=_config.cors_origin_regex,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-CSRF-Token", "X-API-Key", "X-Request-ID"],
+    allow_headers=["Authorization", "Content-Type", "X-CSRF-Token", "X-API-Key", "X-Request-ID", "Idempotency-Key"],
+    expose_headers=["Location", "Retry-After", "ETag"],
 )
 app.add_middleware(HostedAuthMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 
 # All /api/* routes require authentication (health and csrf-token are on app directly)
 api_auth = [Depends(require_auth)]
-app.include_router(export.router, prefix="/api/datasets", tags=["export"], dependencies=api_auth)
-app.include_router(detection.router, prefix="/api/datasets", tags=["detection"], dependencies=api_auth)
-app.include_router(datasets.router, prefix="/api/datasets", tags=["datasets"], dependencies=api_auth)
-app.include_router(annotations.router, prefix="/api", tags=["annotations"], dependencies=api_auth)
-app.include_router(analysis.router, prefix="/api/analysis", tags=["analysis"], dependencies=api_auth)
-app.include_router(ai_analysis.router, prefix="/api", tags=["ai"], dependencies=api_auth)
-app.include_router(labels.router, prefix="/api/datasets", tags=["labels"], dependencies=api_auth)
-app.include_router(joint_config.router, prefix="/api/datasets", tags=["joint-config"], dependencies=api_auth)
-app.include_router(joint_config.defaults_router, prefix="/api", tags=["joint-config"], dependencies=api_auth)
+api_router = APIRouter(dependencies=api_auth, responses=error_responses(401, 403))
+api_router.include_router(export.router, prefix="/api/datasets", tags=["export"])
+api_router.include_router(detection.router, prefix="/api/datasets", tags=["detection"])
+api_router.include_router(datasets.router, prefix="/api/datasets", tags=["datasets"])
+api_router.include_router(annotations.router, prefix="/api", tags=["annotations"])
+api_router.include_router(analysis.router, prefix="/api/analysis", tags=["analysis"])
+api_router.include_router(ai_analysis.router, prefix="/api", tags=["ai"])
+api_router.include_router(labels.router, prefix="/api/datasets", tags=["labels"])
+api_router.include_router(joint_config.router, prefix="/api/datasets", tags=["joint-config"])
+api_router.include_router(joint_config.defaults_router, prefix="/api", tags=["joint-config"])
+api_router.include_router(releases.router, prefix="/api/releases/v1", tags=["releases"])
 if _config.vlm_judge_enabled:
     if _job_router is not None:
-        app.include_router(_job_router, prefix="/api/judge", dependencies=api_auth)
-    app.include_router(
+        api_router.include_router(_job_router, prefix="/api/judge")
+    api_router.include_router(
         vlm_judge.router,
         prefix="/api/datasets",
         tags=["vlm-judge"],
-        dependencies=api_auth,
     )
+app.include_router(api_router)
 
 
 @app.get("/health")
@@ -255,7 +281,7 @@ async def health_check():
     return JSONResponse(content={"status": overall, "checks": checks}, status_code=status_code)
 
 
-@app.get("/api/csrf-token", tags=["auth"])
+@app.get("/api/csrf-token", tags=["auth"], responses=error_responses(401, 403))
 async def get_csrf_token() -> JSONResponse:
     """Return a CSRF token and set it as a ``csrf_token`` cookie.
 
@@ -281,7 +307,7 @@ async def get_csrf_token() -> JSONResponse:
     return response
 
 
-@app.get("/api/auth/context", response_model=PrincipalContext, tags=["auth"])
+@app.get("/api/auth/context", response_model=PrincipalContext, tags=["auth"], responses=error_responses(401, 403))
 async def get_auth_context(
     principal: PrincipalContext = Depends(require_principal_context),
 ) -> PrincipalContext:
@@ -293,6 +319,7 @@ async def get_auth_context(
     "/api/auth/media-session",
     response_model=MediaSession,
     tags=["auth"],
+    responses=error_responses(400, 401, 403),
     dependencies=[Depends(require_csrf_token)],
 )
 async def create_media_session(

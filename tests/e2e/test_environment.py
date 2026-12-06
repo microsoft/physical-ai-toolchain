@@ -329,6 +329,43 @@ def _record_az(monkeypatch: pytest.MonkeyPatch, stdout: str, returncode: int = 0
     return calls
 
 
+def test_aml_compute_fixture_returns_compute_with_instance_types(monkeypatch: pytest.MonkeyPatch) -> None:
+    payload = {
+        "type": "kubernetes",
+        "provisioning_state": "Succeeded",
+        "resource_id": "/subscriptions/s/resourceGroups/rg/providers/Microsoft.Kubernetes/connectedClusters/k3s",
+        "properties": {
+            "instance_types": {
+                "gpu": {"resources": {"limits": {"nvidia.com/gpu": 1}}},
+                "cpu": {"resources": {"limits": {"nvidia.com/gpu": None}}},
+            }
+        },
+    }
+    monkeypatch.setattr(conftest, "_resolve_compute_name", lambda _repo_root: "compute")
+    calls = _record_az(monkeypatch, json.dumps(payload))
+    workspace = _aml.AzureMLWorkspace("sub", "rg", "workspace")
+
+    compute = conftest.aml_compute_target.__wrapped__(Path("."), workspace)
+
+    assert compute == _aml.AzureMLCompute("compute", frozenset({"gpu", "cpu"}), frozenset({"gpu"}))
+    assert len(calls) == 1
+
+
+def test_aml_compute_fixture_skips_stopped_attached_aks(monkeypatch: pytest.MonkeyPatch) -> None:
+    payload = {"type": "kubernetes", "provisioning_state": "Succeeded", "resource_id": _AKS_ID}
+    monkeypatch.setattr(conftest, "_resolve_compute_name", lambda _repo_root: "compute")
+
+    def fake_run(args: list[str], *, cwd: Path, input_text: str | None = None) -> subprocess.CompletedProcess[str]:
+        output = "Stopped\n" if args[1] == "aks" else json.dumps(payload)
+        return subprocess.CompletedProcess(args, 0, stdout=output, stderr="")
+
+    monkeypatch.setattr(conftest, "run_command", fake_run)
+    workspace = _aml.AzureMLWorkspace("sub", "rg", "workspace")
+
+    with pytest.raises(pytest.skip.Exception, match="AKS cluster that is Stopped"):
+        conftest.aml_compute_target.__wrapped__(Path("."), workspace)
+
+
 def test_stopped_aks_cluster_behind_a_kubernetes_compute_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _record_az(monkeypatch, "Stopped\n")
 
@@ -644,6 +681,27 @@ def test_child_jobs_and_archive_use_the_job_workspace(tmp_path: Path, monkeypatc
     assert commands[1][:4] == ["az", "ml", "job", "archive"]
     assert all("rg-sample" in command and "mlw-sample" in command for command in commands)
     assert "Could not archive AzureML job sample-job" in messages[0]
+
+
+@pytest.mark.parametrize(
+    ("statuses", "error"),
+    [
+        ([], "found 0"),
+        (["Completed", "Failed"], "found 2"),
+        (["Running"], "status='Running'"),
+    ],
+)
+def test_pipeline_step_rejects_missing_ambiguous_or_unfinished_children(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, statuses: list[str], error: str
+) -> None:
+    children = [{"step": "preflight_step", "name": "other", "status": "Completed"}]
+    children.extend(
+        {"step": "training_step", "name": f"child-{i}", "status": status} for i, status in enumerate(statuses)
+    )
+    monkeypatch.setattr(_aml, "_query_aml_child_jobs", lambda *_: children)
+
+    with pytest.raises(AssertionError, match=error):
+        _aml.resolve_aml_pipeline_step(_sample_job(), tmp_path, "training_step")
 
 
 def _retired_orphan(

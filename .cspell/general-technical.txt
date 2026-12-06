@@ -878,6 +878,7 @@ nvjitlink
 nvme
 nvml
 nvshmem
+nvtop
 nvtx
 nygard
 nzlua
@@ -1149,6 +1150,7 @@ Remotable
 renumbered
 reoccur
 reorganising
+reparsing
 replication
 repoint
 repointed
