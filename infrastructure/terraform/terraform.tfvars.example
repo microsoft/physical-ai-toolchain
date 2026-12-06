@@ -140,6 +140,12 @@ should_enable_public_network_access     = true
 should_add_current_user_key_vault_admin = true
 should_enable_microsoft_defender        = true
 
+// Operator identity for non-interactive deployments (service principal or managed identity).
+// Operator roles go to the signed-in user via Microsoft Graph /me unless operator_principal_id is set.
+// See README.md "Non-interactive deployments and remote state".
+// operator_principal_id       = "00000000-0000-0000-0000-000000000000"
+// should_assign_cluster_admin = true
+
 // Storage Lifecycle Management
 // Configure automatic deletion and tiering policies for blob storage
 
