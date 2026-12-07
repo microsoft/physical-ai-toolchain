@@ -2,8 +2,10 @@
 
 Single-token text forwards (generation decode steps) dispatch every
 ``Qwen3VLTextRMSNorm`` to PyTorch's fused ``torch.nn.functional.rms_norm``,
-which replaces several small eager kernels with one. Norms that ``device_map``
-offloads to CPU use the same function on CPU. Prefill, vision,
+which replaces several small eager kernels with one. For norms that Accelerate
+hooks (``device_map`` placement or CPU offload), the dispatch replaces the
+hook's inner ``_old_forward``, so the hook still loads offloaded weights before
+the call and releases them after. Prefill, vision,
 weights, epsilon and dtype stay native. The fused kernel rounds differently
 from the native float32 path, so outputs are close but not bitwise equal.
 
@@ -41,10 +43,13 @@ class FusedDecodeRMSNorm:
                 raise RuntimeError(
                     f"Fused decode RMSNorm requires BF16 text norm weights, found {module.weight.dtype}; {DISABLE_HINT}"
                 )
-        self._originals: list[tuple[Any, Any]] = []
+        self._originals: list[tuple[Any, str, Any]] = []
         for module in targets:
-            self._originals.append((module, module.__dict__.get("forward")))
-            module.forward = MethodType(self._make_forward(module.forward), module)
+            hooked = hasattr(module, "_hf_hook") and hasattr(module, "_old_forward")
+            attribute = "_old_forward" if hooked else "forward"
+            native = getattr(module, attribute)
+            self._originals.append((module, attribute, module.__dict__.get(attribute)))
+            setattr(module, attribute, MethodType(self._make_forward(native), module))
         self._handles = [
             model.register_forward_pre_hook(self._before, with_kwargs=True),
             model.register_forward_hook(self._after, with_kwargs=True, always_call=True),
@@ -76,11 +81,11 @@ class FusedDecodeRMSNorm:
         """Restore native normalization and remove the dispatch hooks."""
         for handle in self._handles:
             handle.remove()
-        for module, previous in self._originals:
+        for module, attribute, previous in self._originals:
             if previous is None:
-                del module.forward
+                delattr(module, attribute)
             else:
-                module.forward = previous
+                setattr(module, attribute, previous)
         self._handles = []
         self._originals = []
         self._state.single_token = False

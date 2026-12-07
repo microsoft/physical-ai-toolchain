@@ -346,7 +346,43 @@ class TestFusedDecodeRMSNorm:
         assert (backend.fused_rmsnorm is not None) is installed
         assert ("native RMSNorm is used" in caplog.text) is not installed
 
-    def test_given_offloaded_norm_when_decoding_then_cpu_norm_uses_fused_kernel(self, mocker: Any) -> None:
+    def test_given_accelerate_offloaded_norms_when_decoding_then_hook_materializes_weights_around_fused_call(
+        self, mocker: Any
+    ) -> None:
+        from accelerate.hooks import AlignDevicesHook, add_hook_to_module
+
+        model = TinyText()
+        hooks = []
+        for norm in model.norms:
+            hook = AlignDevicesHook(
+                execution_device="cpu", offload=True, weights_map={"weight": norm.weight.detach().clone()}
+            )
+            add_hook_to_module(norm, hook)
+            hooks.append((mocker.spy(hook, "pre_forward"), mocker.spy(hook, "post_forward")))
+        public = [norm.forward for norm in model.norms]
+        inner = [norm._old_forward for norm in model.norms]
+        assert all(norm.weight.device.type == "meta" for norm in model.norms)
+        adapter = FusedDecodeRMSNorm(model)
+        fused = mocker.spy(torch.nn.functional, "rms_norm")
+
+        prefill = model(input_ids=torch.ones(1, 5, dtype=torch.long))
+        assert fused.call_count == 0
+        decode = model(input_ids=torch.ones(1, 1, dtype=torch.long))
+
+        assert fused.call_count == 2
+        assert all(call.args[2].device.type == "cpu" for call in fused.call_args_list)
+        assert prefill.isfinite().all() and decode.isfinite().all()
+        assert all(pre.call_count == post.call_count == 2 for pre, post in hooks)
+        assert all(norm.weight.device.type == "meta" for norm in model.norms)
+        assert [norm.forward for norm in model.norms] == public
+
+        adapter.remove()
+        model(input_ids=torch.ones(1, 1, dtype=torch.long))
+        assert fused.call_count == 2
+        assert [norm._old_forward for norm in model.norms] == inner
+        assert [norm.forward for norm in model.norms] == public
+
+    def test_given_cpu_resident_norm_when_decoding_then_uses_fused_kernel(self, mocker: Any) -> None:
         model = TinyText()
         FusedDecodeRMSNorm(model)
         fused = mocker.spy(torch.nn.functional, "rms_norm")

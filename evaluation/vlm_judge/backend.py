@@ -243,9 +243,10 @@ _VISION_KEYS = ("pixel_values", "image_grid_thw", "pixel_values_videos", "video_
 def fused_decode_rmsnorm_active(*, enabled: bool, dtype: str, device_map: str) -> bool:
     """Whether opted-in decode-only fused RMSNorm takes effect, decided before the model loads.
 
-    It needs bfloat16 and a CUDA host without an all-CPU device map. Layers that
-    ``device_map="auto"`` offloads to CPU still use it, because PyTorch's fused
-    ``rms_norm`` also runs on CPU tensors. The result keys the cache identity.
+    It needs bfloat16 and a CUDA host without an all-CPU device map. Norms that
+    ``device_map="auto"`` places or offloads through Accelerate hooks still use
+    it: the fused call runs inside the hook, after offloaded weights are loaded
+    onto their execution device. The result keys the cache identity.
     """
     if not enabled or dtype != "bfloat16" or device_map == "cpu":
         return False
