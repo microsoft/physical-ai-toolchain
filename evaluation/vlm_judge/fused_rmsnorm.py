@@ -51,13 +51,14 @@ class FusedDecodeRMSNorm:
                 raise RuntimeError(
                     f"Fused decode RMSNorm requires BF16 text norm weights, found {module.weight.dtype}; {DISABLE_HINT}"
                 )
-        self._originals: list[tuple[Any, str, Any]] = []
+        self._originals: list[tuple[Any, str, Any, Any]] = []
         for module in targets:
             hooked = hasattr(module, "_hf_hook") and hasattr(module, "_old_forward")
             attribute = "_old_forward" if hooked else "forward"
             native = getattr(module, attribute)
-            self._originals.append((module, attribute, module.__dict__.get(attribute)))
-            setattr(module, attribute, MethodType(self._make_forward(native), module))
+            dispatcher = MethodType(self._make_forward(native), module)
+            self._originals.append((module, attribute, module.__dict__.get(attribute), dispatcher))
+            setattr(module, attribute, dispatcher)
         self._handles = [
             model.register_forward_pre_hook(self._before, with_kwargs=True),
             model.register_forward_hook(self._after, with_kwargs=True, always_call=True),
@@ -86,14 +87,25 @@ class FusedDecodeRMSNorm:
         self._state.single_token = False
 
     def remove(self) -> None:
-        """Restore native normalization and remove the dispatch hooks."""
+        """Restore native normalization and remove the dispatch hooks.
+
+        The dispatcher is restored wherever it now sits: removing Accelerate's
+        hook first moves ``_old_forward`` back to ``forward``, so the original
+        callable goes there and ``_old_forward`` is not recreated.
+        """
         for handle in self._handles:
             handle.remove()
-        for module, attribute, previous in self._originals:
+        for module, attribute, previous, dispatcher in self._originals:
+            location = next(
+                (name for name in (attribute, "forward", "_old_forward") if module.__dict__.get(name) is dispatcher),
+                None,
+            )
+            if location is None:
+                continue
             if previous is None:
-                delattr(module, attribute)
+                delattr(module, location)
             else:
-                setattr(module, attribute, previous)
+                setattr(module, location, previous)
         self._handles = []
         self._originals = []
         self._state.single_token = False

@@ -399,6 +399,28 @@ class TestFusedDecodeRMSNorm:
         assert [norm._old_forward for norm in model.norms] == inner
         assert [norm.forward for norm in model.norms] == public
 
+    def test_given_accelerate_hook_removed_first_when_adapter_removed_then_dispatcher_is_gone(
+        self, mocker: Any
+    ) -> None:
+        from accelerate.hooks import AlignDevicesHook, add_hook_to_module, remove_hook_from_module
+
+        model = TinyText()
+        for norm in model.norms:
+            add_hook_to_module(norm, AlignDevicesHook(execution_device="cpu"))
+        adapter = FusedDecodeRMSNorm(model)
+        dispatchers = [norm._old_forward for norm in model.norms]
+        for norm in model.norms:
+            remove_hook_from_module(norm)
+        assert [norm.forward for norm in model.norms] == dispatchers
+
+        adapter.remove()
+        fused = mocker.spy(torch.nn.functional, "rms_norm")
+        model(input_ids=torch.ones(1, 1, dtype=torch.long))
+
+        assert fused.call_count == 0
+        assert all("_old_forward" not in norm.__dict__ for norm in model.norms)
+        assert all(norm.forward not in dispatchers for norm in model.norms)
+
     def test_given_cpu_resident_norm_when_decoding_then_uses_fused_kernel(self, mocker: Any) -> None:
         model = TinyText()
         FusedDecodeRMSNorm(model)
