@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import collections
 import json
 from functools import partial
 from types import SimpleNamespace
@@ -55,8 +56,11 @@ def _fake_runtime(plan):
         registerFactoryCreation=lambda result, result_loc, *rest: result,
         moveSessions=lambda source, destination: moves.append((source, destination)) or True,
         movedAway=lambda source: True,
+        background_moves=[],
     )
+    fake.startMoveSessions = lambda source, destination: fake.background_moves.append((source, destination)) or True
     fake._nextHop = partial(remoter.Remoter._nextHop, fake)
+    fake.followMove = partial(remoter.Remoter.followMove, fake)
 
     async def run_async_once(taskname, functype, nowait, timeout, loc, func, *args, _remote_callable_key=None, **kw):
         return run_once(taskname, functype, nowait, timeout, loc, func, *args, **kw)
@@ -95,7 +99,12 @@ def test_plain_remote_errors_still_propagate():
         remoter.Remoter.runSyncFunction(fake, "load", "threadpooltask", False, 5, None, load, "cfg")
 
 
-def test_a_moved_session_is_followed_and_the_call_repeated():
+@pytest.fixture
+def blocking_moves(monkeypatch):
+    monkeypatch.setenv(remoter.MOVE_IN_BACKGROUND_ENV, "0")
+
+
+def test_a_moved_session_is_followed_and_the_call_repeated(blocking_moves):
     moved = remoter.SessionMoved("zenoh://xavier/xo-1", "tcp://10.0.0.1:30001")
     fake = _fake_runtime([remoter.RemoteExecutionError(_descriptor(moved)), "chunk"])
     # a call pinned to the old server follows its objects to the new one
@@ -108,7 +117,7 @@ def test_a_moved_session_is_followed_and_the_call_repeated():
     assert fake.recorded == ["chunk"]  # objects it created can move later
 
 
-def test_moves_within_one_call_are_cut_off():
+def test_moves_within_one_call_are_cut_off(blocking_moves):
     moved = remoter.SessionMoved("tcp://10.0.0.2:30001", "tcp://10.0.0.1:30001")
     fake = _fake_runtime([remoter.RemoteExecutionError(_descriptor(moved))] * (remoter.MAX_MOVES_PER_CALL + 1))
     with pytest.raises(remoter.RemoteExecutionError, match="SessionMoved"):
@@ -121,12 +130,45 @@ def test_a_move_names_a_reachable_location():
         remoter.SessionMoved("http://elsewhere", "tcp://10.0.0.1:30001")
 
 
-def test_a_server_can_only_move_the_objects_it_holds():
+def test_a_server_can_only_move_the_objects_it_holds(blocking_moves):
     # server tcp://10.0.0.9 answers, but names another server's objects as the ones to move
     moved = remoter.SessionMoved("tcp://10.0.0.66:30001", "tcp://10.0.0.1:30001")
     fake = _fake_runtime([remoter.RemoteExecutionError(_descriptor(moved)), "chunk"])
     remoter.Remoter.runSyncFunction(fake, "step", "threadpooltask", False, 5, "tcp://10.0.0.9:30001", load, "cfg")
     assert fake.moves == [("tcp://10.0.0.9:30001", "tcp://10.0.0.66:30001")]
+
+
+def test_by_default_the_old_server_serves_the_call_while_the_objects_move(monkeypatch):
+    monkeypatch.delenv(remoter.MOVE_IN_BACKGROUND_ENV, raising=False)
+    moved = remoter.SessionMoved("zenoh://xavier/xo-1", "tcp://10.0.0.1:30001")
+    fake = _fake_runtime([remoter.RemoteExecutionError(_descriptor(moved)), "chunk"])
+    result = remoter.Remoter.runSyncFunction(fake, "step", "threadpooltask", False, 5, None, load, "cfg")
+    assert result == "chunk"
+    # repeated where it went (the mark is used once), not after waiting for the new server
+    assert [loc for loc, _ in fake.calls] == [None, None]
+    assert fake.background_moves == [("tcp://10.0.0.1:30001", "zenoh://xavier/xo-1")]
+    assert fake.moves == []
+
+
+def test_an_async_call_starts_the_move_and_is_served_where_it_was(monkeypatch):
+    monkeypatch.delenv(remoter.MOVE_IN_BACKGROUND_ENV, raising=False)
+    moved = remoter.SessionMoved("zenoh://xavier/xo-1", "tcp://10.0.0.1:30001")
+    fake = _fake_runtime([remoter.RemoteExecutionError(_descriptor(moved)), "chunk"])
+    assert _run_async(fake, "tcp://10.0.0.1:30001", "cfg") == "chunk"
+    assert [loc for loc, _ in fake.calls] == ["tcp://10.0.0.1:30001", "tcp://10.0.0.1:30001"]
+    assert fake.background_moves == [("tcp://10.0.0.1:30001", "zenoh://xavier/xo-1")]
+
+
+def test_proxies_in_replayed_arguments_are_replaced_by_their_new_objects():
+    old, other = object(), object()
+    new = object()
+    Point = collections.namedtuple("Point", "x y")
+    args = (old, [old, 1], {"policy": old, "n": 2}, Point(old, 3), other)
+    out = remoter._substitute_proxies(args, {id(old): new})
+    assert out == (new, [new, 1], {"policy": new, "n": 2}, Point(new, 3), other)
+    assert type(out[3]) is Point
+    untouched = ([1, 2], {"a": other})
+    assert remoter._substitute_proxies(untouched, {id(old): new}) is untouched
 
 
 def test_redirect_hints_never_replace_the_callers_arguments():
@@ -163,7 +205,7 @@ def _run_async(fake, loc, *args, **kwargs):
     )
 
 
-def test_an_async_call_follows_a_moved_session():
+def test_an_async_call_follows_a_moved_session(blocking_moves):
     # the move mark is used up by whichever call comes next; an async one must follow it too
     moved = remoter.SessionMoved("zenoh://xavier/xo-1", "tcp://10.0.0.1:30001")
     fake = _fake_runtime([remoter.RemoteExecutionError(_descriptor(moved)), "chunk"])

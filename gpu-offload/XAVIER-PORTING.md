@@ -367,18 +367,25 @@ or bind it to `127.0.0.1`.
 **Session moves.** `POST /move {"connection": ..., "location": ...}`, with the
 admin token, marks a client connection. Without `REMOTER_ADMIN_TOKEN` there is
 no `/move`. The next call from that connection does not run. Instead, it is
-answered with `remoter.SessionMoved`, and the client's runtime moves its
-objects:
+answered with `remoter.SessionMoved`. The client's runtime retries the call on
+the old server, which serves it because a mark is used once, and moves its
+objects on a thread of its own:
 
 1. It repeats, in order, the calls that created its objects on that server, at
-   the new location.
-2. It points each proxy at its new object. A proxy keeps its identity, so an
-   engine built around a moved policy follows it.
-3. It releases the old objects and retries the call.
+   the new location. A call that took an earlier object as an argument (an
+   engine built around a policy) is given that object's new copy, found in
+   lists, tuples, and dicts.
+2. Once every object exists there, it points each proxy at its new object, all
+   at once. A proxy keeps its identity, so the application holds the same
+   objects. Until then, every call still goes to the old server.
+3. It releases the old objects 10 seconds later (`MOVE_RELEASE_DELAY_S`), so
+   calls already sent to them finish.
 
-If recreating fails, the new objects are released, the proxies stay put, and
-the call is retried on the old server. That server serves it, because a mark
-is used once. Other rules:
+The robot never waits for the new server, which may first have to load a
+model. If recreating fails, or the client creates an object on the old server
+meanwhile, the new objects are released and the proxies stay put. With
+`REMOTER_MOVE_IN_BACKGROUND=0`, the objects are recreated inside the call that
+met the move, which is then repeated at the new location. Other rules:
 
 - **Expiry.** A mark expires after 120 seconds (`MOVE_MARK_TTL_S`).
 - **Move limit.** A call follows at most 2 moves (`MAX_MOVES_PER_CALL`).

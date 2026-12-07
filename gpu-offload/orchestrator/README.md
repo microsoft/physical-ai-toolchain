@@ -66,10 +66,12 @@ How a running robot moves:
 - The orchestrator marks the connection on its server (`POST /move` on the
   metrics port with the server's `REMOTER_ADMIN_TOKEN`; a Docker agent does it
   on its host). The robot's next call, synchronous or async, is answered with
-  `SessionMoved`; its runtime recreates its objects on the destination (those
+  `SessionMoved`; its runtime repeats the call on the old server, which serves
+  it, and recreates its objects on the destination in the background (those
   made by constructors, factories, and methods of other objects), in creation
-  order, points its proxies at them, releases the old ones, and repeats the
-  call there. If that fails, it stays where it was.
+  order. Once all exist, it points its proxies at them together and releases
+  the old ones, so the robot never waits for the destination to load its model.
+  If that fails, it stays where it was.
 
 Metrics:
 

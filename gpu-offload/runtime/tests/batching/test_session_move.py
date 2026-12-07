@@ -2,9 +2,9 @@
 
 Server A holds a client's policy session and a holder object built around it.
 The test, standing in for the orchestrator, marks the client's connection on A
-to move to server B through A's admin endpoint. The client's next call must
-come back answered from B, with both objects recreated there (the holder around
-B's policy session) and A's session released. A move to a server that is not
+to move to server B through A's admin endpoint. Both objects must end up on B
+(the holder around B's policy session), whether moved in the background, the
+default, or before the call is repeated, and A's session must be released. A move to a server that is not
 there must leave the client on A, still served.
 """
 
@@ -21,6 +21,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
 from tests.batching.move_client import RESULT_PREFIX
@@ -92,7 +93,9 @@ def _wait(predicate, timeout_s: float = 30.0) -> None:
         time.sleep(0.1)
 
 
-def _run(tmp_path: Path, destination_up: bool) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], int, int]:
+def _run(
+    tmp_path: Path, destination_up: bool, background: bool = True
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], int, int]:
     port_a, port_b, metrics_a, metrics_b, client_port = (_free_port() for _ in range(5))
     config_path = tmp_path / "remote.yaml"
     key_path = tmp_path / "remoter.key"
@@ -120,6 +123,7 @@ def _run(tmp_path: Path, destination_up: bool) -> tuple[dict[str, Any], dict[str
         env = {
             **_subprocess_env(config_path, key_path, client_port),
             **{f"MOVE_{name.upper()}_FILE": str(path) for name, path in files.items()},
+            "REMOTER_MOVE_IN_BACKGROUND": "1" if background else "0",
         }
         client = subprocess.Popen(
             [sys.executable, "-m", "tests.batching.move_client"],
@@ -157,8 +161,9 @@ def _run(tmp_path: Path, destination_up: bool) -> tuple[dict[str, Any], dict[str
                 _stop_process(process)
 
 
-def test_sessions_move_to_the_marked_server_and_the_old_ones_are_released(tmp_path: Path) -> None:
-    loaded, before, after, sessions_a, sessions_b = _run(tmp_path, destination_up=True)
+@pytest.mark.parametrize("background", [True, False], ids=["background", "blocking"])
+def test_sessions_move_to_the_marked_server_and_the_old_ones_are_released(tmp_path: Path, background: bool) -> None:
+    loaded, before, after, sessions_a, sessions_b = _run(tmp_path, destination_up=True, background=background)
     assert loaded == before
     assert before["policy_location"].endswith(before["server_location"])
     assert after["policy_location"] == after["holder_location"] != before["policy_location"]
@@ -173,8 +178,9 @@ def test_sessions_move_to_the_marked_server_and_the_old_ones_are_released(tmp_pa
     assert (sessions_a, sessions_b) == (0, 1)
 
 
-def test_a_failed_move_leaves_the_client_where_it_was(tmp_path: Path) -> None:
-    _, before, after, sessions_a, _ = _run(tmp_path, destination_up=False)
+@pytest.mark.parametrize("background", [True, False], ids=["background", "blocking"])
+def test_a_failed_move_leaves_the_client_where_it_was(tmp_path: Path, background: bool) -> None:
+    _, before, after, sessions_a, _ = _run(tmp_path, destination_up=False, background=background)
     assert after["policy_location"] == before["policy_location"]
     assert after["session_id"] == before["session_id"] == after["holder_session_id"] == after["child_session_id"]
     assert sessions_a == 1

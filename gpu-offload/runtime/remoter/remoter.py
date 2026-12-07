@@ -244,6 +244,16 @@ class SessionMoved(Exception):
 # a call keeps following moves only this often: each move is ordered by the orchestrator
 MAX_MOVES_PER_CALL = 2
 MOVE_MARK_TTL_S = 120.0
+# "0" makes a client rebuild its objects inside the call that met the move, which then
+# waits for it (a model loading on the new server); by default the old server serves
+# that call and the next ones while the objects are rebuilt (see Remoter.followMove)
+MOVE_IN_BACKGROUND_ENV = "REMOTER_MOVE_IN_BACKGROUND"
+# after a background move, calls already sent to the old objects finish before they go
+MOVE_RELEASE_DELAY_S = 10.0
+
+
+def _move_in_background() -> bool:
+    return os.environ.get(MOVE_IN_BACKGROUND_ENV, "1").strip().lower() not in ("0", "false", "no", "off")
 
 
 class _ProxyLock:
@@ -330,6 +340,27 @@ def _collect_proxies(value: Any, path: tuple = ()) -> dict[tuple, Any]:
         for key, item in value.items():
             found.update(_collect_proxies(item, (*path, key)))
     return found
+
+
+def _substitute_proxies(value: Any, replicas: dict[int, Any]) -> Any:
+    """``value`` with each proxy in ``replicas`` (by id) replaced by its replica, through
+    lists, tuples, and dicts; containers without one are returned as they are."""
+    replica = replicas.get(id(value))
+    if replica is not None:
+        return replica
+    if isinstance(value, (list, tuple)):
+        items = [_substitute_proxies(item, replicas) for item in value]
+        if all(new is old for new, old in zip(items, value, strict=True)):
+            return value
+        if isinstance(value, list):
+            return items
+        return type(value)(*items) if hasattr(value, "_fields") else type(value)(items)
+    if isinstance(value, dict):
+        pairs = {key: _substitute_proxies(item, replicas) for key, item in value.items()}
+        if all(pairs[key] is item for key, item in value.items()):
+            return value
+        return type(value)(pairs)
+    return value
 
 
 @dataclass
@@ -1356,6 +1387,8 @@ class Remoter:
         self.creations: list[CreationRecord] = []
         self.creationsLock = threading.Lock()
         self.moveLock = threading.Lock()
+        self.backgroundMoves: set[str] = set()  # servers this client's objects are leaving
+        self.backgroundMovesLock = threading.Lock()
         self.proxyLock = _ProxyLock()  # a move's proxy rewrite against calls reading proxies
         # server: client connection -> (where its sessions go, mark expiry), set by the orchestrator
         self.moveMarks: dict[str, tuple[str, float]] = {}
@@ -2561,9 +2594,7 @@ class Remoter:
                 if step[0] == "move":
                     _, answered, destination = step
                     # recreating the objects makes blocking calls: off the event loop
-                    await asyncio.to_thread(self.moveSessions, answered, destination)
-                    if loc == answered and self.movedAway(answered):
-                        loc = destination
+                    loc = await asyncio.to_thread(self.followMove, answered, destination, loc)
                 else:
                     _, loc, kwargs = step
         self.recordCreation(taskname, functype, nowait, timeout, func, func_name, args, kwargs, result)
@@ -2735,9 +2766,7 @@ class Remoter:
                 step = self._nextHop(error, taskname, caller_kwargs, hops)
                 if step[0] == "move":
                     _, answered, destination = step
-                    self.moveSessions(answered, destination)
-                    if loc == answered and self.movedAway(answered):
-                        loc = destination
+                    loc = self.followMove(answered, destination, loc)
                 else:
                     _, loc, kwargs = step
         result = self.registerFactoryCreation(
@@ -2817,14 +2846,53 @@ class Remoter:
         with self.creationsLock:
             return not any(obj.rmtloc_rmt0bf == source for r in self.creations for obj in r.objects.values())
 
-    def moveSessions(self, source: str, destination: str) -> bool:
+    def followMove(self, source: str, destination: str, loc: str | None) -> str | None:
+        """Act on a move from ``source`` to ``destination`` met by a call to ``loc``; where it goes next.
+
+        In the background (the default), the call goes back to ``source``, which serves
+        it since a move mark is used once, and so do later calls until every object is
+        ready on ``destination``; the proxies then switch together. The caller never
+        waits for the new server, which may first have to load a model. Otherwise the
+        objects are recreated before the call is repeated, at ``destination`` once moved.
+        """
+        if _move_in_background():
+            self.startMoveSessions(source, destination)
+            return loc
+        self.moveSessions(source, destination)
+        if loc == source and self.movedAway(source):
+            return destination
+        return loc
+
+    def startMoveSessions(self, source: str, destination: str) -> bool:
+        """Move this client's objects off ``source`` on a thread of its own; False when a move
+        off ``source`` is running already."""
+        with self.backgroundMovesLock:
+            if source in self.backgroundMoves:
+                return False
+            self.backgroundMoves.add(source)
+
+        def run() -> None:
+            try:
+                self.moveSessions(source, destination, release_delay_s=MOVE_RELEASE_DELAY_S)
+            except Exception:
+                logger.exception(f"Moving sessions from {source} to {destination} failed")
+            finally:
+                with self.backgroundMovesLock:
+                    self.backgroundMoves.discard(source)
+
+        logger.info(f"Moving sessions from {source} to {destination} while {source} keeps serving", color="cyan")
+        threading.Thread(target=run, name="remoter-move", daemon=True).start()
+        return True
+
+    def moveSessions(self, source: str, destination: str, release_delay_s: float = 0.0) -> bool:
         """Recreate every object this client holds at ``source`` on ``destination``, in creation order.
 
-        Each proxy keeps its identity and is pointed at its new object, so later
-        calls, and replays that take an earlier proxy as an argument (an engine
-        built around a policy), reach the new server. On success the old objects
-        are released; on any failure the new ones are, and every proxy points at
-        ``source`` again.
+        The objects are all made on ``destination`` first: a replay that takes an earlier
+        object as an argument (an engine built around a policy) is given its new copy,
+        found in lists, tuples, and dicts. Only then is each proxy pointed at its new
+        object, all at once, so calls meanwhile still reach ``source`` with every object
+        there. On success the old objects are released, after ``release_delay_s`` (calls
+        sent to them finish first); on any failure the new ones are, and nothing moved.
         """
         with self.moveLock:
             with self.creationsLock:
@@ -2836,14 +2904,17 @@ class Remoter:
             if not records:
                 return False  # moved already, by another call of this client
             started = time.monotonic()
+            replicas: dict[int, Any] = {}  # id(proxy) -> its object on destination
+            made: list[tuple[CreationRecord, dict[tuple, Any]]] = []
             previous: list[tuple[Any, uuid.UUID, str]] = []  # proxy, its old object, its old server
-            created: list[tuple[uuid.UUID, str]] = []
             try:
                 for record in records:
+                    args = _substitute_proxies(record.args, replicas)
+                    kwargs = _substitute_proxies(record.kwargs, replicas)
                     if record.constructor:
-                        canonical = record.objects[()]
-                        instance = object.__new__(type(canonical))
+                        instance = object.__new__(type(record.objects[()]))
                         initfields(instance)
+                        made.append((record, {(): instance}))
                         self.runSyncFunctionOnce(
                             record.taskname,
                             record.functype,
@@ -2852,12 +2923,11 @@ class Remoter:
                             destination,
                             record.func,
                             instance,
-                            *record.args,
-                            **record.kwargs,
+                            *args,
+                            **kwargs,
                         )
-                        replicas = {(): instance}
                     else:
-                        parent = record.args[0] if record.args and localhasattr(record.args[0], "uuid_rmt0bf") else None
+                        parent = args[0] if args and localhasattr(args[0], "uuid_rmt0bf") else None
                         if parent is not None and parent.rmtloc_rmt0bf != destination:
                             # made by a method of an object that is not moving with it
                             raise RuntimeError(f"{record.taskname}: its object stays on {parent.rmtloc_rmt0bf}")
@@ -2868,18 +2938,30 @@ class Remoter:
                             record.timeout,
                             destination,
                             record.func,
-                            *record.args,
+                            *args,
                             return_location=True,
-                            **record.kwargs,
+                            **kwargs,
                         )
-                        replicas = _collect_proxies(replica)
-                    created.extend((obj.uuid_rmt0bf, destination) for obj in replicas.values())
-                    if replicas.keys() != record.objects.keys():
+                        made.append((record, _collect_proxies(replica)))
+                    if made[-1][1].keys() != record.objects.keys():
                         raise RuntimeError(f"{record.taskname} returned a different set of objects on {destination}")
-                    # no call may read a proxy halfway through (new id, old server)
-                    with self.proxyLock.writing():
-                        for path, obj in record.objects.items():
-                            new = replicas[path]
+                    replicas.update((id(obj), made[-1][1][path]) for path, obj in record.objects.items())
+                with self.creationsLock:
+                    moving = {id(record) for record in records}
+                    late = [
+                        record
+                        for record in self.creations
+                        if id(record) not in moving
+                        and any(obj.rmtloc_rmt0bf == source for obj in record.objects.values())
+                    ]
+                if late:
+                    # they may hold the old objects: try again at the next mark
+                    raise RuntimeError(f"{late[0].taskname} made an object on {source} during the move")
+                # no call may read a proxy halfway through (new id, old server)
+                with self.proxyLock.writing():
+                    for record, replicas_made in made:
+                        for path, obj in record.objects.items():  # without any the client dropped meanwhile
+                            new = replicas_made[path]
                             previous.append((obj, obj.uuid_rmt0bf, obj.rmtloc_rmt0bf))
                             obj.uuid_rmt0bf = new.uuid_rmt0bf
                             obj.rmtloc_rmt0bf = destination
@@ -2892,19 +2974,32 @@ class Remoter:
                 with self.proxyLock.writing():
                     for obj, old_uuid, old_loc in previous:
                         obj.uuid_rmt0bf, obj.rmtloc_rmt0bf = old_uuid, old_loc
-                for new_uuid, loc in created:
-                    with contextlib.suppress(Exception):
-                        self.deallocateClassStub(_ObjectRef(new_uuid, loc))
+                for _, replicas_made in made:
+                    for new in replicas_made.values():
+                        with contextlib.suppress(Exception):
+                            self.deallocateClassStub(_ObjectRef(new.uuid_rmt0bf, destination))
                 logger.warning(f"Moving sessions from {source} to {destination} failed, staying: {error}")
                 return False
-            for _, old_uuid, old_loc in reversed(previous):
-                with contextlib.suppress(Exception):  # the old server may be gone already
-                    self.deallocateClassStub(_ObjectRef(old_uuid, old_loc))
+            moved = {id(obj) for obj, _, _ in previous}
+            dropped = [  # objects the client let go of while the move ran
+                new
+                for record, replicas_made in made
+                for path, new in replicas_made.items()
+                if id(record.objects.get(path)) not in moved
+            ]
             logger.info(
                 f"Moved {len(previous)} object(s) from {source} to {destination} in {time.monotonic() - started:.1f} s",
                 color="cyan",
             )
-            return True
+        if release_delay_s > 0:
+            time.sleep(release_delay_s)
+        for _, old_uuid, old_loc in reversed(previous):
+            with contextlib.suppress(Exception):  # the old server may be gone already
+                self.deallocateClassStub(_ObjectRef(old_uuid, old_loc))
+        for new in dropped:
+            with contextlib.suppress(Exception):
+                self.deallocateClassStub(_ObjectRef(new.uuid_rmt0bf, destination))
+        return True
 
     def runfunctionrmt(self, taskname, functype, nowait, timeout, fixedloc, func, *args, **kwargs):
         # run a function on a remote server

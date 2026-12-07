@@ -353,15 +353,19 @@ A move is make-before-break, switched at a chunk boundary:
 3. The next call from that robot that starts a new chunk (its action queue is
    empty; in the sim fleet every `predict_action_chunk` qualifies) is not run. The
    server answers with a new error, `SessionMoved(location)`.
-4. The client's runtime replays the calls that created the robot's sessions at the
-   new location, rebinds its proxies to the new objects, and retries the call.
-5. The old sessions are released (`deallocateClass`) and the server reports the
-   move complete.
+4. The client's runtime retries the call on the old server, which serves it (a
+   mark is used once), and on a thread of its own replays the calls that created
+   the robot's sessions at the new location. Once all exist, it rebinds its
+   proxies to the new objects together.
+5. The old sessions are released (`deallocateClass`) shortly after, and the server
+   reports the move complete.
 
-The robot sees one chunk delayed by a session creation and a round trip, not a
-stop. If the move fails (destination refuses or is lost), the runtime keeps the old
-proxies and the old server serves the retried call; the move is reported failed and
-retried after the cooldown.
+The robot sees one extra round trip to its old server, not a stop: a new server
+that loads its model when the first session arrives (about 15 s for GR00T) does
+so while the old server keeps serving. Replaying inside the call instead
+(`REMOTER_MOVE_IN_BACKGROUND=0`) stalls the robot for that load. If the move fails
+(destination refuses or is lost), the runtime keeps the old proxies and stays on
+the old server; the move is reported failed and retried after the cooldown.
 
 ### Runtime work
 

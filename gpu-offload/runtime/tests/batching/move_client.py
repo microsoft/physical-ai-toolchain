@@ -4,7 +4,8 @@ Loads a policy (a factory call) and a holder built around it (a constructor
 taking the policy), drives both, reports through ``MOVE_LOADED_FILE``, waits for
 ``MOVE_GO_FILE`` (the test marks this client's connection to move in between),
 then drives them again: the first call meets ``SessionMoved`` and the runtime
-recreates both objects on the other server before answering it.
+recreates the objects on the other server (in the background by default) and
+waits for the move to settle before describing them.
 """
 
 # cspell:ignore rmtloc
@@ -62,8 +63,15 @@ def main() -> None:
     Path(os.environ["MOVE_LOADED_FILE"]).write_text(json.dumps(before), encoding="utf-8")
     _wait_for(Path(os.environ["MOVE_GO_FILE"]))
 
-    # the first call after the mark is answered with SessionMoved and repeated elsewhere
+    # the first call after the mark meets SessionMoved: by default the old server serves
+    # it and the objects move in the background; with REMOTER_MOVE_IN_BACKGROUND=0 they
+    # move first and the call is repeated on the new server
     action = policy.select_action({fake_policy.STATE_KEY: state.clone(), "task": "move"})
+    deadline = time.monotonic() + 60
+    while remoter.remoter.backgroundMoves:
+        if time.monotonic() > deadline:
+            raise TimeoutError("the background move did not finish")
+        time.sleep(0.05)
     after = _describe(policy, holder, child)
     result = {"before": before, "after": after, "action_shape": list(action.shape)}
     Path(os.environ["MOVE_DONE_FILE"]).write_text(json.dumps(result), encoding="utf-8")
