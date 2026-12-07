@@ -8,7 +8,7 @@ dependencies = [
     "azure-core==1.41.0",
     "azure-identity==1.27.0",
     "azure-ai-ml==1.35.2",
-    "azureml-mlflow==1.62.0.post6",
+    "azureml-mlflow==1.62.0.post7",
     "azure-storage-blob==12.31.1",
     "mlflow-skinny==3.18.0",
     "idna==3.20",
