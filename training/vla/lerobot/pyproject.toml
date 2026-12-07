@@ -27,7 +27,7 @@ dependencies = [
     "azure-identity==1.27.0",
     "azure-keyvault-secrets==4.10.0",
     "azure-ai-ml==1.35.2",
-    "azureml-mlflow==1.62.0.post6",
+    "azureml-mlflow==1.62.0.post7",
     # azure-ai-ml allows newer prerelease storage clients when prerelease
     # resolution is enabled for telemetry; keep storage clients on stable rails.
     "azure-storage-file-datalake==12.26.1",
