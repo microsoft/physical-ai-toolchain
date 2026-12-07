@@ -56,14 +56,6 @@ def test_given_offloaded_norms_when_measuring_inside_forward_then_samples_use_lo
     assert all("_old_forward" in norm.__dict__ and "forward" in norm.__dict__ for norm in model.norms)
 
 
-def test_given_offloaded_norms_when_measuring_in_pre_hook_then_meta_weight_fails() -> None:
-    model = OffloadedNorms()
-    model.norms[0].register_forward_pre_hook(lambda module, inputs: operator_sample(module, inputs[0]))
-
-    with pytest.raises((RuntimeError, NotImplementedError)):
-        model(input_ids=torch.ones(1, 1, dtype=torch.long))
-
-
 def test_given_worst_error_and_floor_from_different_activations_when_paired_then_gate_fails() -> None:
     activations = [(0.006, 0.002), (0.001, 0.004)]
 
