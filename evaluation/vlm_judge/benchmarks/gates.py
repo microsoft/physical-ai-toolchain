@@ -32,7 +32,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -50,6 +50,51 @@ def floor_ratio(error: float, floor: float) -> float:
     if floor > 0.0:
         return error / floor
     return 0.0 if error == 0.0 else float("inf")
+
+
+def operator_sample(module: Any, hidden: Any, rms_norm: Callable[..., Any] | None = None) -> tuple[float, float]:
+    """Fused error and bfloat16 rounding floor, both relative L2, for one norm input.
+
+    The error compares fused ``rms_norm`` with the module's native forward; the
+    floor compares native with an exact float32 computation. Call it only where
+    the module's weight is materialized.
+    """
+    import torch
+
+    fused_kernel = rms_norm or torch.nn.functional.rms_norm
+    reference = type(module).forward(module, hidden).float()
+    fused = fused_kernel(hidden, (module.weight.numel(),), module.weight, module.variance_epsilon).float()
+    values = hidden.float()
+    exact = module.weight.float() * values * torch.rsqrt(values.pow(2).mean(-1, keepdim=True) + module.variance_epsilon)
+    error = float(torch.linalg.vector_norm(fused - reference) / torch.linalg.vector_norm(reference))
+    floor = float(torch.linalg.vector_norm(reference - exact) / torch.linalg.vector_norm(exact))
+    return error, floor
+
+
+def observe_inner_forward(module: Any, observer: Callable[[Any, Any], None]) -> Callable[[], None]:
+    """Call ``observer(module, hidden)`` inside the norm's forward and return an undo.
+
+    Accelerate-hooked norms are observed in ``_old_forward``, after the hook has
+    loaded offloaded weights; others in ``forward``. Install after the fused
+    adapter and undo before removing it.
+    """
+    attribute = "_old_forward" if hasattr(module, "_hf_hook") and hasattr(module, "_old_forward") else "forward"
+    inner = getattr(module, attribute)
+    previous = module.__dict__.get(attribute)
+
+    def observed(hidden: Any, *args: Any, **kwargs: Any) -> Any:
+        observer(module, hidden)
+        return inner(hidden, *args, **kwargs)
+
+    setattr(module, attribute, observed)
+
+    def undo() -> None:
+        if previous is None:
+            delattr(module, attribute)
+        else:
+            setattr(module, attribute, previous)
+
+    return undo
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -202,25 +247,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         single = tokens is not None and tokens.shape[1] == 1
         counts["single_token_forwards" if single else "other_forwards"] += 1
 
-    def measure(module: Any, inputs: tuple[Any, ...]) -> None:
-        hidden = inputs[0]
+    def measure(module: Any, hidden: Any) -> None:
         if hidden.shape[1] != 1:
             return
-        reference = type(module).forward(module, hidden).float()
-        fused = native_rms_norm(hidden, (module.weight.numel(),), module.weight, module.variance_epsilon).float()
-        values = hidden.float()
-        exact = (
-            module.weight.float() * values * torch.rsqrt(values.pow(2).mean(-1, keepdim=True) + module.variance_epsilon)
-        )
-        error = float(torch.linalg.vector_norm(fused - reference) / torch.linalg.vector_norm(reference))
-        floor = float(torch.linalg.vector_norm(reference - exact) / torch.linalg.vector_norm(exact))
+        error, floor = operator_sample(module, hidden, native_rms_norm)
         worst_by_module[names[module]] = max(worst_by_module[names[module]], error)
         floor_by_module[names[module]] = max(floor_by_module[names[module]], floor)
         ratio_by_module[names[module]] = max(ratio_by_module[names[module]], floor_ratio(error, floor))
         samples_by_module[names[module]] += 1
 
-    handles = [module.register_forward_pre_hook(measure) for module in names]
-    handles.append(model.register_forward_pre_hook(count_forward, with_kwargs=True))
+    undo_observers = [observe_inner_forward(module, measure) for module in names]
+    handles = [model.register_forward_pre_hook(count_forward, with_kwargs=True)]
     torch.nn.functional.rms_norm = counting_rms_norm
     try:
         backend.generate_samples(**prompt, config=GenerationConfig(max_new_tokens=16, temperature=0.0), n=3)
@@ -228,6 +265,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         torch.nn.functional.rms_norm = native_rms_norm
         for handle in handles:
             handle.remove()
+        for undo in undo_observers:
+            undo()
         adapter.remove()
     gates["fused_dispatch"] = {
         "passed": counts["fused"] == len(names) * counts["single_token_forwards"] and counts["other_forwards"] >= 1,

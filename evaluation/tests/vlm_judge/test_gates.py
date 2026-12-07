@@ -5,8 +5,61 @@ from __future__ import annotations
 import math
 
 import pytest
+import torch
+from accelerate.hooks import AlignDevicesHook, add_hook_to_module
+from transformers.models.qwen3_vl.modeling_qwen3_vl import Qwen3VLTextRMSNorm
 
-from evaluation.vlm_judge.benchmarks.gates import NOISE_FLOOR_FACTOR, floor_ratio
+from evaluation.vlm_judge.benchmarks.gates import (
+    NOISE_FLOOR_FACTOR,
+    floor_ratio,
+    observe_inner_forward,
+    operator_sample,
+)
+from evaluation.vlm_judge.fused_rmsnorm import FusedDecodeRMSNorm
+
+
+class OffloadedNorms(torch.nn.Module):
+    def __init__(self) -> None:
+        super().__init__()
+        self.norms = torch.nn.ModuleList(Qwen3VLTextRMSNorm(8, eps=1e-6) for _ in range(2)).to(torch.bfloat16)
+        for norm in self.norms:
+            torch.nn.init.uniform_(norm.weight, 0.5, 1.5)
+            weights = {"weight": norm.weight.detach().clone()}
+            add_hook_to_module(norm, AlignDevicesHook(execution_device="cpu", offload=True, weights_map=weights))
+
+    def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
+        hidden = torch.randn(*input_ids.shape, 8, dtype=torch.bfloat16)
+        for norm in self.norms:
+            hidden = norm(hidden)
+        return hidden
+
+
+def test_given_offloaded_norms_when_measuring_inside_forward_then_samples_use_loaded_weights() -> None:
+    model = OffloadedNorms()
+    adapter = FusedDecodeRMSNorm(model)
+    samples = []
+    undo = [
+        observe_inner_forward(norm, lambda module, hidden: samples.append(operator_sample(module, hidden)))
+        for norm in model.norms
+    ]
+
+    model(input_ids=torch.ones(3, 1, dtype=torch.long))
+    for step in undo:
+        step()
+    adapter.remove()
+
+    assert len(samples) == 2
+    assert all(math.isfinite(error) and 0.0 < floor < 0.05 for error, floor in samples)
+    assert all(norm.weight.device.type == "meta" for norm in model.norms)
+    assert all("_old_forward" in norm.__dict__ and "forward" in norm.__dict__ for norm in model.norms)
+
+
+def test_given_offloaded_norms_when_measuring_in_pre_hook_then_meta_weight_fails() -> None:
+    model = OffloadedNorms()
+    model.norms[0].register_forward_pre_hook(lambda module, inputs: operator_sample(module, inputs[0]))
+
+    with pytest.raises((RuntimeError, NotImplementedError)):
+        model(input_ids=torch.ones(1, 1, dtype=torch.long))
 
 
 def test_given_worst_error_and_floor_from_different_activations_when_paired_then_gate_fails() -> None:
