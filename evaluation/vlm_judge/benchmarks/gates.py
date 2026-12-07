@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -45,11 +46,35 @@ def floor_ratio(error: float, floor: float) -> float:
     """Ratio of one activation's fused error to its own bfloat16 rounding floor.
 
     A zero floor passes only with zero error; positive error over a zero floor is
-    unbounded so the gate fails.
+    unbounded so the gate fails. A non-finite error or floor also fails.
     """
+    if not (math.isfinite(error) and math.isfinite(floor)):
+        return math.inf
     if floor > 0.0:
         return error / floor
-    return 0.0 if error == 0.0 else float("inf")
+    return 0.0 if error == 0.0 else math.inf
+
+
+def relative_l2(difference: Any, base: Any) -> float:
+    """``||difference|| / ||base||``, with 0 for 0/0 and infinity for a positive difference over 0."""
+    import torch
+
+    numerator = float(torch.linalg.vector_norm(difference))
+    denominator = float(torch.linalg.vector_norm(base))
+    if denominator == 0.0:
+        return 0.0 if numerator == 0.0 else math.inf
+    return numerator / denominator
+
+
+def json_safe(value: Any) -> Any:
+    """Replace non-finite floats with ``"inf"``, ``"-inf"`` or ``"nan"`` so output stays standard JSON."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if isinstance(value, dict):
+        return {key: json_safe(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [json_safe(item) for item in value]
+    return value
 
 
 def operator_sample(module: Any, hidden: Any, rms_norm: Callable[..., Any] | None = None) -> tuple[float, float]:
@@ -66,8 +91,8 @@ def operator_sample(module: Any, hidden: Any, rms_norm: Callable[..., Any] | Non
     fused = fused_kernel(hidden, (module.weight.numel(),), module.weight, module.variance_epsilon).float()
     values = hidden.float()
     exact = module.weight.float() * values * torch.rsqrt(values.pow(2).mean(-1, keepdim=True) + module.variance_epsilon)
-    error = float(torch.linalg.vector_norm(fused - reference) / torch.linalg.vector_norm(reference))
-    floor = float(torch.linalg.vector_norm(reference - exact) / torch.linalg.vector_norm(exact))
+    error = relative_l2(fused - reference, reference)
+    floor = relative_l2(reference - exact, exact)
     return error, floor
 
 
@@ -236,6 +261,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     samples_by_module = dict.fromkeys(names.values(), 0)
     floor_by_module = dict.fromkeys(names.values(), 0.0)
     ratio_by_module = dict.fromkeys(names.values(), 0.0)
+    nonfinite_by_module = dict.fromkeys(names.values(), 0)
     native_rms_norm = torch.nn.functional.rms_norm
 
     def counting_rms_norm(*args: Any, **kwargs: Any) -> Any:
@@ -251,6 +277,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if hidden.shape[1] != 1:
             return
         error, floor = operator_sample(module, hidden, native_rms_norm)
+        if not (math.isfinite(error) and math.isfinite(floor)):
+            nonfinite_by_module[names[module]] += 1
         worst_by_module[names[module]] = max(worst_by_module[names[module]], error)
         floor_by_module[names[module]] = max(floor_by_module[names[module]], floor)
         ratio_by_module[names[module]] = max(ratio_by_module[names[module]], floor_ratio(error, floor))
@@ -278,8 +306,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         kind = name.rsplit(".", 1)[-1]
         worst_by_kind[kind] = max(worst_by_kind.get(kind, 0.0), error)
     measured = all(samples > 0 for samples in samples_by_module.values())
+    nonfinite = sorted(name for name, count in nonfinite_by_module.items() if count)
     gates["operator_relative_l2"] = {
-        "passed": measured and max(ratio_by_module.values()) <= NOISE_FLOOR_FACTOR,
+        "passed": measured and not nonfinite and max(ratio_by_module.values()) <= NOISE_FLOOR_FACTOR,
+        "non_finite_samples": {name: nonfinite_by_module[name] for name in nonfinite},
         "worst": max(worst_by_module.values()),
         "worst_ratio_to_floor": max(ratio_by_module.values()),
         "floor_range": [min(floor_by_module.values()), max(floor_by_module.values())],
@@ -298,7 +328,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "passed": all(item["passed"] for item in gates.values()),
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(summary, indent=1) + "\n")
+    args.output.write_text(json.dumps(json_safe(summary), indent=1, allow_nan=False) + "\n")
     print(json.dumps({name: item["passed"] for name, item in gates.items()}))
     return 0 if summary["passed"] else 1
 

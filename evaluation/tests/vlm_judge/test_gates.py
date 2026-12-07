@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 
 import pytest
@@ -12,6 +13,7 @@ from transformers.models.qwen3_vl.modeling_qwen3_vl import Qwen3VLTextRMSNorm
 from evaluation.vlm_judge.benchmarks.gates import (
     NOISE_FLOOR_FACTOR,
     floor_ratio,
+    json_safe,
     observe_inner_forward,
     operator_sample,
 )
@@ -84,3 +86,25 @@ def test_given_floor_edge_cases_when_rated_then_only_bounded_ratios_pass(
 
     assert (ratio <= NOISE_FLOOR_FACTOR) is passes
     assert math.isinf(ratio) is (floor == 0.0 and error > 0.0)
+
+
+def test_given_zero_activation_when_sampled_then_zero_error_over_zero_floor_passes() -> None:
+    norm = Qwen3VLTextRMSNorm(8, eps=1e-6).to(torch.bfloat16)
+
+    error, floor = operator_sample(norm, torch.zeros(1, 1, 8, dtype=torch.bfloat16))
+
+    assert (error, floor) == (0.0, 0.0)
+    assert floor_ratio(error, floor) == 0.0
+
+
+def test_given_nan_sample_when_rated_then_worst_ratio_fails_instead_of_being_dropped() -> None:
+    worst = max(floor_ratio(error, floor) for error, floor in [(0.001, 0.004), (math.nan, 0.003), (0.002, math.nan)])
+
+    assert math.isinf(worst)
+    assert worst > NOISE_FLOOR_FACTOR
+
+
+def test_given_failure_diagnostics_when_serialized_then_output_is_standard_json() -> None:
+    text = json.dumps(json_safe({"worst": math.inf, "rows": [math.nan, 0.5], "floor": -math.inf}), allow_nan=False)
+
+    assert json.loads(text) == {"worst": "inf", "rows": ["nan", 0.5], "floor": "-inf"}
