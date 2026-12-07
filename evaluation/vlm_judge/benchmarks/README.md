@@ -156,15 +156,15 @@ any other absolute path, with placeholders.
 Run on episode 0 through the production `Qwen3VLBackend` and
 `FusedDecodeRMSNorm`, with no experiment code:
 
-| Check                                                                                                         | Result                         |
-|---------------------------------------------------------------------------------------------------------------|--------------------------------|
-| Batched rows identical: three greedy rows from one batched call match each other exactly                      | Passed                         |
-| Teacher-forced scores: forced along native greedy tokens, top token matches unless native's top-2 gap ≤ 0.5   | Passed (46 steps, max Δ 0.45)  |
-| Parsed decision: `parse_outcome_response` gives native's decision for every batched row                       | Passed (success, 3 of 3)       |
-| No retained state: allocated memory returns to its level before the batched call                              | Passed (0.0 MiB left over)     |
-| Row independence: five seeds, each batch with three distinct, parseable rows                                  | Passed (5 of 5)                |
-| Fused dispatch: fused calls equal 145 norms × 16 single-token forwards, prefill native                        | Passed (2,320 fused calls)     |
-| Operator accuracy: fused against native relative L2 on every text norm, within 2× its bfloat16 rounding floor | Passed (worst 1.72× the floor) |
+| Check                                                                                                         | Result                        |
+|---------------------------------------------------------------------------------------------------------------|-------------------------------|
+| Batched rows identical: three greedy rows from one batched call match each other exactly                      | Passed                        |
+| Teacher-forced scores: forced along native greedy tokens, top token matches unless native's top-2 gap ≤ 0.5   | Passed (46 steps, max Δ 0.45) |
+| Parsed decision: `parse_outcome_response` gives native's decision for every batched row                       | Passed (success, 3 of 3)      |
+| No retained state: allocated memory returns to its level before the batched call                              | Passed (0.0 MiB left over)    |
+| Row independence: five seeds, each batch with three distinct, parseable rows                                  | Passed (5 of 5)               |
+| Fused dispatch: fused calls equal 145 norms × 16 single-token forwards, prefill native                        | Passed (2,320 fused calls)    |
+| Operator accuracy: fused against native relative L2 on every text norm, within 2× its bfloat16 rounding floor | Passed (worst paired 1.83×)   |
 
 Batched decode runs bfloat16 kernels with a different batch shape from native
 batch-one generation, so greedy tokens can differ at near-ties; exact token equality
@@ -185,7 +185,10 @@ the worst values were 0.35% for `q_norm`, 0.49% for `k_norm`, 0.50% for
 (`layers.2.post_attention_layernorm`, `layers.4.post_attention_layernorm` and
 `layers.18.input_layernorm`). That reference was set when the check sampled only
 the first norm, which measured 0.30%. Because it sits near bfloat16's own rounding,
-the check now compares each norm with its measured rounding floor.
+the check now compares each decode activation's fused error with that same
+activation's rounding floor and gates on the worst paired ratio per norm. The worst
+was 1.83×, on `layers.6.post_attention_layernorm`. A zero floor passes only with
+zero error.
 
 ### Campaign gates
 

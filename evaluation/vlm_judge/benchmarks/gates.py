@@ -15,9 +15,10 @@ Runs on a CUDA GPU against the production classes only:
 * no retained state: batched calls release their cache rows;
 * fused dispatch: fused RMSNorm runs only in single-token forwards, once per
   target norm per decode step;
-* operator accuracy: for every text norm on real decode activations, the fused
-  output's relative L2 difference from native stays within twice the norm's
-  bfloat16 rounding floor (native against an exact float32 computation).
+* operator accuracy: for every text norm and every decode activation, the fused
+  output's relative L2 difference from native stays within twice that same
+  activation's bfloat16 rounding floor (native against an exact float32
+  computation); the worst paired ratio per norm decides the gate.
   Results are reported per module and per norm kind, with the 0.5% reference.
 
 Example::
@@ -38,6 +39,17 @@ from typing import Any
 NOISE_FLOOR_FACTOR = 2.0
 REFERENCE_L2 = 0.005
 NEAR_TIE_GAP = 0.5
+
+
+def floor_ratio(error: float, floor: float) -> float:
+    """Ratio of one activation's fused error to its own bfloat16 rounding floor.
+
+    A zero floor passes only with zero error; positive error over a zero floor is
+    unbounded so the gate fails.
+    """
+    if floor > 0.0:
+        return error / floor
+    return 0.0 if error == 0.0 else float("inf")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -178,6 +190,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     worst_by_module = dict.fromkeys(names.values(), 0.0)
     samples_by_module = dict.fromkeys(names.values(), 0)
     floor_by_module = dict.fromkeys(names.values(), 0.0)
+    ratio_by_module = dict.fromkeys(names.values(), 0.0)
     native_rms_norm = torch.nn.functional.rms_norm
 
     def counting_rms_norm(*args: Any, **kwargs: Any) -> Any:
@@ -203,6 +216,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         floor = float(torch.linalg.vector_norm(reference - exact) / torch.linalg.vector_norm(exact))
         worst_by_module[names[module]] = max(worst_by_module[names[module]], error)
         floor_by_module[names[module]] = max(floor_by_module[names[module]], floor)
+        ratio_by_module[names[module]] = max(ratio_by_module[names[module]], floor_ratio(error, floor))
         samples_by_module[names[module]] += 1
 
     handles = [module.register_forward_pre_hook(measure) for module in names]
@@ -225,7 +239,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         kind = name.rsplit(".", 1)[-1]
         worst_by_kind[kind] = max(worst_by_kind.get(kind, 0.0), error)
     measured = all(samples > 0 for samples in samples_by_module.values())
-    ratio_by_module = {name: worst_by_module[name] / floor_by_module[name] for name in names.values()}
     gates["operator_relative_l2"] = {
         "passed": measured and max(ratio_by_module.values()) <= NOISE_FLOOR_FACTOR,
         "worst": max(worst_by_module.values()),
@@ -236,6 +249,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "worst_by_kind": worst_by_kind,
         "worst_by_module": worst_by_module,
         "floor_by_module": floor_by_module,
+        "worst_ratio_by_module": ratio_by_module,
     }
 
     summary = {
