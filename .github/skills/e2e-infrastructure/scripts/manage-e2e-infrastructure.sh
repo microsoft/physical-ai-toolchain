@@ -1003,7 +1003,7 @@ deploy() {
 undeploy() {
     local state_count outputs environment_name instance location key_vault_name resource_group_id aks_id
     local destroy_context kubeconfig resource_group_name deleted_vault_count attempt
-    local context_environment context_instance context_subscription_id
+    local context_environment context_instance context_subscription_id=""
     local captured_subscription_id active_subscription_id live_resource_group_id group_exists
     local resource_group_id_lower context_subscription_id_lower captured_subscription_id_lower
     local active_subscription_id_lower live_resource_group_id_lower
