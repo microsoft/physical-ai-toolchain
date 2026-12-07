@@ -3,7 +3,7 @@ sidebar_position: 6
 title: Migrate LeRobot Checkpoints
 description: Convert LeRobot checkpoints trained before 0.6 to the processor-based checkpoint format
 author: Microsoft Robotics-AI Team
-ms.date: 2026-12-04
+ms.date: 2026-12-07
 ms.topic: how-to
 keywords:
   - lerobot
@@ -178,6 +178,10 @@ Use `--policy.path` without `--policy.type`. LeRobot reconstructs the policy typ
 > For `0.7.0` or later, replace its final flag with `--trackio.enable=false`.
 >
 > The repository's training wrapper and Azure ML/OSMO entrypoints select the default flag automatically.
+> They share `default_tracking_flag()` in [`_env.py`](../../training/il/scripts/lerobot/_env.py).
+> The training wrapper and VLA calibration probes preserve explicit `--wandb.*` and `--trackio.*` options without looking up the installed version.
+> With neither option present, both select the default from the training runtime, not from the machine that resolves the model adapter.
+> The shell entrypoints stop before training if detection fails or returns an empty or unexpected flag.
 > Direct `lerobot-train` commands, including this example, require the correct flag explicitly.
 
 ```bash

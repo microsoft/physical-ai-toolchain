@@ -175,7 +175,7 @@ class LeRobotPiAdapter:
             requires_hf_token=True,
             use_imagenet_stats=False,
             environment=environment,
-            training_arguments=("--policy.push_to_hub=false", "--wandb.enable=false"),
+            training_arguments=("--policy.push_to_hub=false",),
             config_sha256=config_sha256,
         )
 
@@ -238,7 +238,7 @@ class SmolVLAAdapter:
             requires_hf_token=False,
             use_imagenet_stats=False,
             environment=environment,
-            training_arguments=("--policy.push_to_hub=false", "--wandb.enable=false"),
+            training_arguments=("--policy.push_to_hub=false",),
             config_sha256=config_sha256,
         )
 

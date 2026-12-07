@@ -31,8 +31,15 @@ def _write_executable(path: Path, content: str) -> None:
 
 
 def _run_tracking_command(
-    tmp_path: Path, *, entrypoint: str, lerobot_version: str, builtin_policy: bool = True
+    tmp_path: Path,
+    *,
+    entrypoint: str,
+    lerobot_version: str,
+    builtin_policy: bool = True,
+    tracking_stdout: str | None = None,
+    tracking_exit_code: int = 0,
 ) -> subprocess.CompletedProcess[str]:
+    """Run the command block with a real or explicitly stubbed tracking probe."""
     relative_path, start_marker, end_marker = _ENTRYPOINTS[entrypoint]
     source = (_REPO_ROOT / relative_path).read_text(encoding="utf-8")
     start = source.index(start_marker)
@@ -45,6 +52,13 @@ def _run_tracking_command(
 set -euo pipefail
 if [[ "${1:-}" == "-c" && "${2:-}" == *"torch.cuda.is_available()"* ]]; then
   exit 1
+fi
+if [[ "${1:-}" == "-c" && "${2:-}" == *"default_tracking_flag"* && "${TRACKING_PROBE_STDOUT+x}" == "x" ]]; then
+  printf '%s' "${TRACKING_PROBE_STDOUT}"
+  if [[ "${TRACKING_PROBE_EXIT_CODE:-0}" != "0" ]]; then
+    echo "ERROR: tracking probe failed" >&2
+  fi
+  exit "${TRACKING_PROBE_EXIT_CODE:-0}"
 fi
 if [[ "${1:-}" == "-m" ]]; then
   printf '%s\\n' "$@" >"$CAPTURE_TRAIN_ARGS"
@@ -80,8 +94,12 @@ exit 97
             "POLICY_TYPE": "diffusion",
             "OUTPUT_DIR": str(tmp_path / "output"),
             "BUILTIN_POLICY": str(builtin_policy).lower(),
+            "TRACKING_PROBE_EXIT_CODE": str(tracking_exit_code),
         }
     )
+    env.pop("TRACKING_PROBE_STDOUT", None)
+    if tracking_stdout is not None:
+        env["TRACKING_PROBE_STDOUT"] = tracking_stdout
     return subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, cwd=_REPO_ROOT, timeout=30)
 
 
@@ -119,6 +137,49 @@ def test_given_invalid_lerobot_version_when_running_osmo_command_then_fails_befo
 
     assert proc.returncode not in (0, _CAPTURE_EXIT_CODE)
     assert "InvalidVersion" in proc.stderr
+    assert not (tmp_path / "train-args.txt").exists()
+
+
+@pytest.mark.parametrize("entrypoint", ["training", "evaluation"])
+@pytest.mark.parametrize(
+    "tracking_stdout",
+    [
+        "",
+        " \t",
+        "true",
+        "false",
+        "unexpected",
+        "--wandb.enable=true",
+        "--wandb.enable=false ",
+        "--wandb.enable=false\n--trackio.enable=false",
+    ],
+)
+def test_given_invalid_tracking_output_when_running_osmo_command_then_fails_before_training(
+    tmp_path: Path, entrypoint: str, tracking_stdout: str
+) -> None:
+    proc = _run_tracking_command(
+        tmp_path, entrypoint=entrypoint, lerobot_version="0.6.1", tracking_stdout=tracking_stdout
+    )
+
+    assert proc.returncode == 1
+    assert "ERROR: invalid tracking flag from LeRobot probe:" in proc.stderr
+    assert not (tmp_path / "train-args.txt").exists()
+
+
+@pytest.mark.parametrize("entrypoint", ["training", "evaluation"])
+def test_given_failed_tracking_probe_when_running_osmo_command_then_propagates_failure(
+    tmp_path: Path, entrypoint: str
+) -> None:
+    proc = _run_tracking_command(
+        tmp_path,
+        entrypoint=entrypoint,
+        lerobot_version="0.6.1",
+        tracking_stdout="--wandb.enable=false",
+        tracking_exit_code=37,
+    )
+
+    assert proc.returncode == 37
+    assert "ERROR: tracking probe failed" in proc.stderr
     assert not (tmp_path / "train-args.txt").exists()
 
 

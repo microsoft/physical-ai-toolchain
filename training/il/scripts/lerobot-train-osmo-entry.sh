@@ -99,19 +99,16 @@ TRAIN_ARGS=(
   "--dataset.video_backend=pyav"
 )
 
-# LeRobot 0.7.0 replaced Weights & Biases with Trackio.
-lerobot_uses_wandb="$(python -c '
-from importlib.metadata import version
-
-from packaging.version import Version
-
-print(str(Version(version("lerobot")) < Version("0.7.0")).lower())
-')"
-if [[ "${lerobot_uses_wandb}" == "true" ]]; then
-  TRAIN_ARGS+=("--wandb.enable=false")
-else
-  TRAIN_ARGS+=("--trackio.enable=false")
-fi
+tracking_arg="$(python -c 'from training.il.scripts.lerobot._env import default_tracking_flag; print(default_tracking_flag())')"
+case "${tracking_arg}" in
+  --wandb.enable=false|--trackio.enable=false)
+    ;;
+  *)
+    printf 'ERROR: invalid tracking flag from LeRobot probe: %q\n' "${tracking_arg}" >&2
+    exit 1
+    ;;
+esac
+TRAIN_ARGS+=("${tracking_arg}")
 
 # A local dataset is complete on disk, so LeRobot loads it from its root without the Hub.
 if [[ "${DATASET_SOURCE}" == "local" ]]; then

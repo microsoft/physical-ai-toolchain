@@ -151,19 +151,15 @@ if [[ "${BUILTIN_POLICY:-false}" == "true" ]]; then
     MINT_DEVICE=cuda
   fi
 
-  # LeRobot 0.7.0 replaced Weights & Biases with Trackio.
-  lerobot_uses_wandb="$(python3 -c '
-from importlib.metadata import version
-
-from packaging.version import Version
-
-print(str(Version(version("lerobot")) < Version("0.7.0")).lower())
-')"
-  if [[ "${lerobot_uses_wandb}" == "true" ]]; then
-    tracking_arg="--wandb.enable=false"
-  else
-    tracking_arg="--trackio.enable=false"
-  fi
+  tracking_arg="$(python3 -c 'from training.il.scripts.lerobot._env import default_tracking_flag; print(default_tracking_flag())')"
+  case "${tracking_arg}" in
+    --wandb.enable=false|--trackio.enable=false)
+      ;;
+    *)
+      printf 'ERROR: invalid tracking flag from LeRobot probe: %q\n' "${tracking_arg}" >&2
+      exit 1
+      ;;
+  esac
 
   # A single optimizer step is the minimum that triggers a checkpoint save
   # (lerobot writes the checkpoint inside the step loop, so 0 steps saves

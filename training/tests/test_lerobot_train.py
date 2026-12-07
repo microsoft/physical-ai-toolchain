@@ -18,6 +18,7 @@ _MOD = load_training_module(
     "training_il_scripts_lerobot_train",
     "training/il/scripts/lerobot/train.py",
 )
+_ENV = sys.modules[_MOD.append_default_tracking_flag.__module__]
 
 
 @pytest.fixture
@@ -585,7 +586,7 @@ class TestMain:
         monkeypatch.setenv("SYSTEM_METRICS", "false")
         monkeypatch.delenv("REGISTER_CHECKPOINT", raising=False)
         monkeypatch.setattr(_MOD, "_detect_num_gpus", lambda: 1)
-        monkeypatch.setattr(_MOD, "version", lambda _name: "0.6.1")
+        monkeypatch.setattr(_ENV, "version", lambda _name: "0.6.1")
         _FakePopen.lines = []
         monkeypatch.setattr(_MOD.subprocess, "Popen", _FakePopen)
         monkeypatch.setattr(_MOD.signal, "signal", lambda *a, **k: None)
@@ -615,8 +616,8 @@ class TestMain:
         expected_flag: str,
     ) -> None:
         self._setup(monkeypatch, tmp_path, fake_mlflow, fake_checkpoints, fake_bootstrap)
-        monkeypatch.setattr(_MOD.sys, "argv", ["train.py"])
-        package_version = mocker.patch.object(_MOD, "version", return_value=lerobot_version)
+        monkeypatch.setattr(_MOD.sys, "argv", ["train.py", "--job_name=test--wandb--trackio"])
+        package_version = mocker.patch.object(_ENV, "version", return_value=lerobot_version)
         run = mocker.patch.object(_MOD, "run_training", return_value=0)
 
         assert _MOD.main() == 0
@@ -626,14 +627,15 @@ class TestMain:
         package_version.assert_called_once_with("lerobot")
 
     @pytest.mark.parametrize(
-        ("lerobot_version", "tracking_args"),
+        "tracking_args",
         [
-            ("0.6.1", ("--wandb.enable=true",)),
-            ("0.6.1", ("--wandb.enable", "false")),
-            ("0.7.0", ("--wandb.enable=true",)),
-            ("0.7.0", ("--trackio.enable=true",)),
-            ("0.7.0", ("--trackio.enable=false",)),
-            ("0.7.0", ("--trackio.enable", "true")),
+            ("--wandb.enable=true",),
+            ("--wandb.enable", "false"),
+            ("--wandb.project=explicit-project",),
+            ("--trackio.enable=true",),
+            ("--trackio.enable=false",),
+            ("--trackio.enable", "true"),
+            ("--trackio.project=explicit-project",),
         ],
     )
     def test_given_tracking_override_when_building_command_then_preserves_explicit_flags(
@@ -644,16 +646,16 @@ class TestMain:
         fake_checkpoints: ModuleType,
         fake_bootstrap: ModuleType,
         mocker: MockerFixture,
-        lerobot_version: str,
         tracking_args: tuple[str, ...],
     ) -> None:
         self._setup(monkeypatch, tmp_path, fake_mlflow, fake_checkpoints, fake_bootstrap)
         monkeypatch.setattr(_MOD.sys, "argv", ["train.py", *tracking_args])
-        mocker.patch.object(_MOD, "version", return_value=lerobot_version)
+        default_flag = mocker.patch.object(_ENV, "default_tracking_flag", side_effect=PackageNotFoundError("lerobot"))
         run = mocker.patch.object(_MOD, "run_training", return_value=0)
 
         assert _MOD.main() == 0
 
+        default_flag.assert_not_called()
         cmd = run.call_args.args[0]
         assert cmd[1 : 1 + len(tracking_args)] == list(tracking_args)
         assert [arg for arg in cmd if arg.startswith(("--wandb", "--trackio"))] == [
@@ -671,7 +673,7 @@ class TestMain:
     ) -> None:
         self._setup(monkeypatch, tmp_path, fake_mlflow, fake_checkpoints, fake_bootstrap)
         monkeypatch.setattr(_MOD.sys, "argv", ["train.py"])
-        mocker.patch.object(_MOD, "version", side_effect=PackageNotFoundError("lerobot"))
+        mocker.patch.object(_ENV, "version", side_effect=PackageNotFoundError("lerobot"))
         run = mocker.patch.object(_MOD, "run_training", return_value=0)
 
         with pytest.raises(PackageNotFoundError, match="lerobot"):

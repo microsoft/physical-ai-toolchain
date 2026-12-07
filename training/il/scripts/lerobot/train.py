@@ -49,13 +49,10 @@ import signal
 import subprocess
 import sys
 import time
-from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
-from packaging.version import Version
-
-from training.il.scripts.lerobot._env import dataset_source
+from training.il.scripts.lerobot._env import append_default_tracking_flag, dataset_source
 from training.utils.tracking import mlflow_module_for, resolve_tracking_backend_name
 
 EXIT_SUCCESS = 0
@@ -705,11 +702,7 @@ def main() -> int:
     if "--policy.device" not in cli_text:
         cmd.append("--policy.device=cuda")
 
-    if "--wandb" not in cli_text:
-        if Version(version("lerobot")) < Version("0.7.0"):
-            cmd.append("--wandb.enable=false")
-        elif "--trackio" not in cli_text:
-            cmd.append("--trackio.enable=false")
+    append_default_tracking_flag(cmd)
 
     # Policy repo ID
     if "--policy.repo_id" not in cli_text:

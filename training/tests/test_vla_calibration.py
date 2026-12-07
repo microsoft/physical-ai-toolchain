@@ -18,10 +18,42 @@ import yaml
 
 from tests.e2e._lerobot_dataset import _info_json as e2e_fixture_info
 from tests.e2e.test_e2e_aml_vla_training import _RENAME_MAP as E2E_RENAME_MAP
+from training.il.scripts.lerobot import _env
 from training.vla.scripts import calibrate_vla
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _CALIBRATION_SWEEP = _REPO_ROOT / "training/vla/workflows/azureml/vla-calibration-sweep.yaml"
+
+
+@pytest.fixture(autouse=True)
+def _installed_lerobot_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_env, "version", lambda name: "0.6.1")
+
+
+@pytest.mark.parametrize("override", [("--trackio.enable=false",), ("--wandb.enable", "true")])
+def test_probe_preserves_tracking_override_without_version_lookup(
+    mocker: pytest.MockFixture, tmp_path: Path, override: tuple[str, ...]
+) -> None:
+    lookup = mocker.patch.object(_env, "version", side_effect=AssertionError("unexpected LeRobot lookup"))
+    supplied = ("--dataset.repo_id=org/dataset", "--policy.type=pi0", *override)
+    arguments = calibrate_vla._build_probe_arguments(supplied, 2, tmp_path, False)
+
+    assert arguments[: len(supplied)] == list(supplied)
+    assert [arg for arg in arguments if arg.startswith(("--wandb.", "--trackio."))] == [override[0]]
+    lookup.assert_not_called()
+
+
+@pytest.mark.parametrize(("version", "flag"), [("0.6.1", "--wandb.enable=false"), ("0.7.0", "--trackio.enable=false")])
+def test_probe_selects_tracking_default_from_installed_version(
+    mocker: pytest.MockFixture, tmp_path: Path, version: str, flag: str
+) -> None:
+    lookup = mocker.patch.object(_env, "version", return_value=version)
+    arguments = calibrate_vla._build_probe_arguments(
+        ("--dataset.repo_id=org/dataset", "--policy.type=pi0"), 2, tmp_path, False
+    )
+
+    assert [arg for arg in arguments if arg.startswith(("--wandb.", "--trackio."))] == [flag]
+    lookup.assert_called_once_with("lerobot")
 
 
 def test_given_self_check_when_calibration_runs_then_contract_checks_pass(

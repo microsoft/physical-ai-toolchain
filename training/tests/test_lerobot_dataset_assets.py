@@ -448,6 +448,13 @@ exit 0
         """#!/usr/bin/env bash
 set -euo pipefail
 if [[ "${1:-}" == "-c" ]]; then
+  if [[ "${2:-}" == *"default_tracking_flag"* && "${TRACKING_PROBE_STDOUT+x}" == "x" ]]; then
+    printf '%s' "${TRACKING_PROBE_STDOUT}"
+    if [[ "${TRACKING_PROBE_EXIT_CODE:-0}" != "0" ]]; then
+      echo "ERROR: tracking probe failed" >&2
+    fi
+    exit "${TRACKING_PROBE_EXIT_CODE:-0}"
+  fi
   exec "$REAL_PYTHON" "$@"
 fi
 if [[ "${1:-}" == "-m" ]]; then
@@ -505,6 +512,8 @@ esac
             "CAPTURE_TRAIN_ARGS": str(tmp_path / "train-args.txt"),
         }
     )
+    env.pop("TRACKING_PROBE_STDOUT", None)
+    env.pop("TRACKING_PROBE_EXIT_CODE", None)
     if extra:
         env.update(extra)
     dist_info = tmp_path / "lerobot-0.0.0.dist-info"
@@ -750,6 +759,40 @@ def test_given_invalid_lerobot_version_when_running_entrypoint_then_fails_before
 
     assert proc.returncode != 0
     assert "InvalidVersion" in proc.stderr
+    assert not (tmp_path / "train-args.txt").exists()
+
+
+@pytest.mark.parametrize(
+    "tracking_stdout",
+    [
+        "",
+        " \t",
+        "true",
+        "false",
+        "unexpected",
+        "--wandb.enable=true",
+        "--wandb.enable=false ",
+        "--wandb.enable=false\n--trackio.enable=false",
+    ],
+)
+def test_given_invalid_tracking_output_when_running_entrypoint_then_fails_before_training(
+    tmp_path: Path, tracking_stdout: str
+) -> None:
+    proc = _run_entrypoint(tmp_path, extra={"TRACKING_PROBE_STDOUT": tracking_stdout})
+
+    assert proc.returncode == 1
+    assert "ERROR: invalid tracking flag from LeRobot probe:" in proc.stderr
+    assert not (tmp_path / "train-args.txt").exists()
+
+
+def test_given_failed_tracking_probe_when_running_entrypoint_then_propagates_failure(tmp_path: Path) -> None:
+    proc = _run_entrypoint(
+        tmp_path,
+        extra={"TRACKING_PROBE_STDOUT": "--wandb.enable=false", "TRACKING_PROBE_EXIT_CODE": "37"},
+    )
+
+    assert proc.returncode == 37
+    assert "ERROR: tracking probe failed" in proc.stderr
     assert not (tmp_path / "train-args.txt").exists()
 
 
