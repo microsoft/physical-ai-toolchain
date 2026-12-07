@@ -365,11 +365,12 @@ pull_and_verify_chart() {
   echo "$tgz"
 }
 
-# Read terraform outputs from state file
+# Read terraform outputs from local state or an initialized (possibly remote) backend
 read_terraform_outputs() {
   local tf_dir="${1:?terraform directory required}"
   [[ -d "$tf_dir" ]] || fatal "Terraform directory not found: $tf_dir"
-  [[ -f "$tf_dir/terraform.tfstate" ]] || fatal "terraform.tfstate not found in $tf_dir"
+  [[ -f "$tf_dir/terraform.tfstate" || -d "$tf_dir/.terraform" ]] \
+    || fatal "terraform.tfstate not found in $tf_dir and no initialized backend (.terraform); run terraform init"
   (cd "$tf_dir" && terraform output -json) || fatal "Unable to read terraform outputs"
 }
 
@@ -394,6 +395,22 @@ tf_require() {
   val=$(tf_get "$json" "$key")
   [[ -n "$val" ]] || fatal "$description not found in terraform outputs"
   echo "$val"
+}
+
+# Read a Key Vault secret, falling back to a sensitive Terraform output when the
+# deploy host cannot reach the Key Vault data plane (for example, private-endpoint-only vaults).
+# Usage: kv_secret_or_tf_output <vault-name> <secret-name> <tf-json> <tf-key> [description]
+kv_secret_or_tf_output() {
+  local vault="${1:?vault name required}" secret="${2:?secret name required}"
+  local tf_json="${3:?terraform output json required}" tf_key="${4:?terraform output key required}"
+  local description="${5:-$secret}" value
+  if value=$(az keyvault secret show --vault-name "$vault" --name "$secret" --query value -o tsv 2>/dev/null) && [[ -n "$value" ]]; then
+    info "Read $description from Key Vault" >&2
+  else
+    warn "Key Vault unreachable; falling back to terraform output for $description"
+    value=$(tf_require "$tf_json" "$tf_key" "$description") || return 1
+  fi
+  printf '%s' "$value"
 }
 
 # Run kubectl against an explicit kubeconfig and context.
@@ -674,6 +691,9 @@ connect_aks() {
   local kubeconfig="${3:?isolated kubeconfig required}" context="${4:-$name}"
   local kubeconfig_dir
 
+  command -v kubelogin >/dev/null 2>&1 \
+    || fatal "kubelogin is required for AKS clusters with Microsoft Entra ID authentication (local accounts disabled). Install it with 'az aks install-cli' or from https://github.com/Azure/kubelogin/releases"
+
   kubeconfig_dir=$(dirname "$kubeconfig")
   require_no_symlink_path "$kubeconfig"
   [[ ! -L "$kubeconfig" ]] || fatal "Kubeconfig must not be a symlink: $kubeconfig"
@@ -685,9 +705,7 @@ connect_aks() {
     --context "$context" --overwrite-existing >/dev/null
   chmod 600 "$kubeconfig"
 
-  if command -v kubelogin >/dev/null 2>&1; then
-    kubelogin convert-kubeconfig --kubeconfig "$kubeconfig" --context "$context" -l azurecli >/dev/null
-  fi
+  kubelogin convert-kubeconfig --kubeconfig "$kubeconfig" --context "$context" -l azurecli >/dev/null
   verify_kube_target "$kubeconfig" "$context" aks
   activate_kube_target "$kubeconfig" "$context"
 }

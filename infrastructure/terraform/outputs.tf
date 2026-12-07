@@ -208,6 +208,18 @@ output "osmo_admin_password" {
   sensitive   = true
 }
 
+output "postgresql_admin_password" {
+  description = "PostgreSQL admin password (sensitive). Fallback when Key Vault is unreachable from the deploy host. Null when PostgreSQL is disabled."
+  value       = module.platform.postgresql_admin_password
+  sensitive   = true
+}
+
+output "redis_primary_key" {
+  description = "Redis primary access key (sensitive). Fallback when Key Vault is unreachable from the deploy host. Null when Redis is disabled."
+  value       = module.platform.redis_primary_key
+  sensitive   = true
+}
+
 // ============================================================
 // Conversion Pipeline Outputs (Optional)
 // ============================================================
