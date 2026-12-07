@@ -2,7 +2,7 @@
 title: CI Smoke Scripts
 description: GPU-free import smoke scripts for training and evaluation domains, runnable locally and in CI.
 author: Microsoft Robotics-AI Team
-ms.date: 2026-10-04
+ms.date: 2026-12-03
 ---
 
 GPU-free import smoke checks that catch syntax, import, dependency-resolution, and interpreter/ABI regressions before they reach a GPU job. The same scripts run in CI (`.github/workflows/smoke-cpu.yml`) and locally.
@@ -77,6 +77,8 @@ Image references come from their source of truth: `scripts/lib/common.sh` for `r
 CPU import smoke installs exported locked versions with CPU torch wheels and omits GPU-only packages. It catches import, installation, and interpreter-syntax errors, not the production CUDA wheel set.
 
 The runtime-image smoke installs the committed lock exactly as production does and imports the domain on the real interpreter. It catches the interpreter and ABI-at-import class. It does not prove CUDA, Vulkan, MIG, or a real training loop.
+
+For the `il` domain, both the CPU and runtime-image probes also run `training/il/lerobot/tests/validate_dataset_runtime.py` on synthetic datasets to verify LeRobot task indexing, Parquet round-trips, multi-dataset merges, episode stats unpacking, batched video metadata merges, and SIL `pyarrow.parquet` readers.
 
 ## 🔧 CI integration
 
