@@ -280,6 +280,9 @@
       "patterns": [
         "^\\.bestpractices\\.json$",
         "^\\.github/skills/openssf-badge-audit/",
+        "^\\.github/skills/e2e-(infrastructure|tests)/",
+        "^tests/test_e2e_skills\\.py$",
+        "^infrastructure/terraform/(main|variables)\\.tf$",
         "^shared/ci/",
         "^scripts/security/zap-to-sarif\\.py$"
       ],
@@ -1596,7 +1599,7 @@
               "run-sha256": "b6d97cb13a4f408615d82df3f0d09c83a640ae5c1efbeda70ee0c908bff15d4b"
             },
             "test": {
-              "run-sha256": "082c5cf62a0bdd41a8e45f0cffc4fb91cd4248cd863d1b23e833b54dd35410f7"
+              "run-sha256": "bcdda91e464dee6553fcd96647d408628b5c1702212eccd3b50ca942c0b5f398"
             }
           }
         }

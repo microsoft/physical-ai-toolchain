@@ -466,7 +466,7 @@ cd gpu-offload/runtime && uv sync --extra test && uv run pytest -o addopts="" te
 uv run pytest tests/ -v
 ```
 
-The `pytest-shared-ci` component tests the collector through `shared/ci/tests` and measures source coverage for `.github/skills/openssf-badge-audit/scripts`.
+The `pytest-shared-ci` component tests the collector through `shared/ci/tests` and measures source coverage for `.github/skills/openssf-badge-audit/scripts`. It also runs `tests/test_e2e_skills.py`, which exercises the E2E infrastructure and test skill scripts against stubbed Azure, Terraform, and Kubernetes commands.
 
 Run the five root-discovered suites (`tests`, `training/tests`,
 `data-management/tools/tests`, `fleet-deployment/inference/tests`,
