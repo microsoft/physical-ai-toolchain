@@ -12,6 +12,7 @@ import pytest
 import torch
 from transformers import DynamicCache
 from transformers.models.qwen3_vl.modeling_qwen3_vl import Qwen3VLTextRMSNorm
+from transformers.models.qwen3_vl_moe.modeling_qwen3_vl_moe import Qwen3VLMoeTextRMSNorm
 
 from evaluation.vlm_judge.backend import GenerationConfig, JudgeBackend, Qwen3VLBackend, _batched_sample_generate
 from evaluation.vlm_judge.fused_rmsnorm import FusedDecodeRMSNorm
@@ -241,9 +242,9 @@ class TestQwenBatchedSamples:
 
 
 class TinyText(torch.nn.Module):
-    def __init__(self) -> None:
+    def __init__(self, norm_class: type = Qwen3VLTextRMSNorm) -> None:
         super().__init__()
-        self.norms = torch.nn.ModuleList(Qwen3VLTextRMSNorm(8, eps=1e-6) for _ in range(2))
+        self.norms = torch.nn.ModuleList(norm_class(8, eps=1e-6) for _ in range(2))
         self.to(torch.bfloat16)
         for norm in self.norms:
             torch.nn.init.uniform_(norm.weight, 0.5, 1.5)
@@ -270,6 +271,22 @@ class TestFusedDecodeRMSNorm:
         assert fused.call_count == 0
         model(input_ids=torch.ones(3, 1, dtype=torch.long))
         assert fused.call_count == 2
+
+    def test_given_moe_text_norms_when_decoding_then_fused_dispatch_installs_and_removes(self, mocker: Any) -> None:
+        model = TinyText(Qwen3VLMoeTextRMSNorm)
+        assert not isinstance(model.norms[0], Qwen3VLTextRMSNorm)
+        adapter = FusedDecodeRMSNorm(model)
+        fused = mocker.spy(torch.nn.functional, "rms_norm")
+
+        model(input_ids=torch.ones(1, 5, dtype=torch.long))
+        assert fused.call_count == 0
+        model(input_ids=torch.ones(3, 1, dtype=torch.long))
+        assert fused.call_count == 2
+
+        adapter.remove()
+        model(input_ids=torch.ones(1, 1, dtype=torch.long))
+        assert fused.call_count == 2
+        assert "forward" not in model.norms[0].__dict__
 
     def test_given_bf16_inputs_when_fused_then_matches_native_within_tolerance(self, mocker: Any) -> None:
         model = TinyText()

@@ -57,7 +57,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     from transformers import LogitsProcessor, LogitsProcessorList
 
     from evaluation.vlm_judge.backend import GenerationConfig, _batched_sample_generate
-    from evaluation.vlm_judge.fused_rmsnorm import FusedDecodeRMSNorm
+    from evaluation.vlm_judge.fused_rmsnorm import FusedDecodeRMSNorm, text_norm_classes
     from evaluation.vlm_judge.prompts import OUTCOME_SYSTEM_PROMPT, parse_outcome_response, render_outcome_prompt
     from evaluation.vlm_judge.service import BackendConfig, JudgeService, ServiceConfig
 
@@ -172,7 +172,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     }
 
     model = backend._model
-    names = {module: name for name, module in model.named_modules() if type(module).__name__ == "Qwen3VLTextRMSNorm"}
+    names = {module: name for name, module in model.named_modules() if isinstance(module, text_norm_classes())}
     adapter = FusedDecodeRMSNorm(model)
     counts = {"fused": 0, "single_token_forwards": 0, "other_forwards": 0}
     worst_by_module = dict.fromkeys(names.values(), 0.0)

@@ -1,7 +1,8 @@
 """Decode-only fused RMSNorm for the in-process Qwen3-VL judge.
 
-Single-token text forwards (generation decode steps) dispatch every
-``Qwen3VLTextRMSNorm`` to PyTorch's fused ``torch.nn.functional.rms_norm``,
+Single-token text forwards (generation decode steps) dispatch every dense
+(``Qwen3VLTextRMSNorm``) or MoE (``Qwen3VLMoeTextRMSNorm``) text norm to PyTorch's
+fused ``torch.nn.functional.rms_norm``,
 which replaces several small eager kernels with one. For norms that Accelerate
 hooks (``device_map`` placement or CPU offload), the dispatch replaces the
 hook's inner ``_old_forward``, so the hook still loads offloaded weights before
@@ -25,17 +26,24 @@ DISABLE_HINT = (
 )
 
 
+def text_norm_classes() -> tuple[type, ...]:
+    """Qwen3-VL text RMSNorm classes; the MoE class does not subclass the dense one."""
+    from transformers.models.qwen3_vl.modeling_qwen3_vl import Qwen3VLTextRMSNorm
+    from transformers.models.qwen3_vl_moe.modeling_qwen3_vl_moe import Qwen3VLMoeTextRMSNorm
+
+    return (Qwen3VLTextRMSNorm, Qwen3VLMoeTextRMSNorm)
+
+
 class FusedDecodeRMSNorm:
     """Install decode-only fused RMSNorm on a loaded Qwen3-VL model."""
 
     def __init__(self, model: Any) -> None:
         import torch
         import torch.nn.functional as functional
-        from transformers.models.qwen3_vl.modeling_qwen3_vl import Qwen3VLTextRMSNorm
 
         self._functional = functional
         self._state = threading.local()
-        targets = [module for module in model.modules() if isinstance(module, Qwen3VLTextRMSNorm)]
+        targets = [module for module in model.modules() if isinstance(module, text_norm_classes())]
         if not targets:
             raise RuntimeError(f"Model exposes no Qwen3-VL text RMSNorm modules; {DISABLE_HINT}")
         for module in targets:
