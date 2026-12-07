@@ -190,6 +190,22 @@ activation's rounding floor and gates on the worst paired ratio per norm. The wo
 was 1.83×, on `layers.6.post_attention_layernorm`. A zero floor passes only with
 zero error.
 
+### MoE text norm check
+
+Fused RMSNorm also targets `Qwen3VLMoeTextRMSNorm`, the text norm class of the
+Qwen3-VL MoE models. A module-level check ran on the same RTX 5090 in bfloat16,
+with 17 real MoE norm modules in the 30B-A3B text layout (hidden size 2048, head
+dimension 128) and synthetic heavy-tailed activations. It used the same
+measurement and paired floor rule as the operator check above, and ran once with
+every norm on the GPU and once with eight norms offloaded through Accelerate.
+
+Both runs passed. Prefill stayed native, decode made all 272 expected fused calls
+(17 norms over 16 steps), and the worst paired error was 1.67× its rounding floor,
+within the 2× limit. After teardown, outputs were bitwise equal to native.
+
+This covers dispatch, teardown and operator accuracy only. Full-model
+Qwen3-VL-30B-A3B accuracy and speedup were not tested.
+
 ### Campaign gates
 
 | Gate                                      | Condition                                                                                           | Result                                                                                                |
