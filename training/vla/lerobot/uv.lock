@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "platform_machine == 'x86_64' and sys_platform == 'linux'",
@@ -315,7 +315,7 @@ wheels = [
 
 [[package]]
 name = "azureml-mlflow"
-version = "1.62.0.post6"
+version = "1.62.0.post7"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "azure-common" },
@@ -331,7 +331,7 @@ dependencies = [
     { name = "pytz" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/9c/fa/bf95d6321e8a4493a67a840b271cfa32ab261f8faed9bd8c0bb867439748/azureml_mlflow-1.62.0.post6-py3-none-any.whl", hash = "sha256:5d610be27a41d85177565fb9474386ca5e0ced3e300cc9eb23bd79915d1ee510", size = 1020087, upload-time = "2026-09-02T09:57:33.711Z" },
+    { url = "https://files.pythonhosted.org/packages/46/28/95a49941165a7bfe93c07cd2362dc0ba5a11f8accfaf0bef5043462ebc30/azureml_mlflow-1.62.0.post7-py3-none-any.whl", hash = "sha256:8f0acef3224b4fecf5a7fc45ced08e4c45d7fd6f50bacf73e97f7cb9f9f2d78f", size = 1020086, upload-time = "2026-11-18T01:50:55.493Z" },
 ]
 
 [[package]]
@@ -2307,7 +2307,7 @@ requires-dist = [
     { name = "azure-storage-blob", specifier = "==12.31.1" },
     { name = "azure-storage-file-datalake", specifier = "==12.26.1" },
     { name = "azure-storage-file-share", specifier = "==12.27.1" },
-    { name = "azureml-mlflow", specifier = "==1.62.0.post6" },
+    { name = "azureml-mlflow", specifier = "==1.62.0.post7" },
     { name = "cryptography", specifier = "==50.0.2" },
     { name = "datasets", specifier = "==5.2.0" },
     { name = "gitpython", specifier = "==3.2.1" },
