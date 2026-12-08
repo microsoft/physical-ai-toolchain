@@ -2,13 +2,111 @@
 
 from __future__ import annotations
 
+import sys
+from importlib.metadata import PackageNotFoundError
+
 import pytest
 from conftest import load_training_module
+from packaging.version import InvalidVersion
+from pytest_mock import MockerFixture
 
 _ENV = load_training_module(
     "training_il_scripts_lerobot_env",
     "training/il/scripts/lerobot/_env.py",
 )
+
+
+class TestDefaultTrackingFlag:
+    @pytest.mark.parametrize(
+        ("lerobot_version", "expected_flag"),
+        [
+            ("0.6.1", "--wandb.enable=false"),
+            ("0.6.10", "--wandb.enable=false"),
+            ("0.7.0rc1", "--wandb.enable=false"),
+            ("0.7.0", "--trackio.enable=false"),
+            ("0.7.0.post1", "--trackio.enable=false"),
+            ("0.7.1", "--trackio.enable=false"),
+            ("0.10.0", "--trackio.enable=false"),
+            ("1.0.0", "--trackio.enable=false"),
+        ],
+    )
+    def test_given_lerobot_version_when_selecting_default_then_returns_supported_flag(
+        self, mocker: MockerFixture, lerobot_version: str, expected_flag: str
+    ) -> None:
+        package_version = mocker.patch.object(_ENV, "version", return_value=lerobot_version)
+
+        assert _ENV.default_tracking_flag() == expected_flag
+        package_version.assert_called_once_with("lerobot")
+
+    def test_given_missing_metadata_when_selecting_default_then_raises(self, mocker: MockerFixture) -> None:
+        mocker.patch.object(_ENV, "version", side_effect=PackageNotFoundError("lerobot"))
+
+        with pytest.raises(PackageNotFoundError, match="lerobot"):
+            _ENV.default_tracking_flag()
+
+    def test_given_invalid_metadata_when_selecting_default_then_raises(self, mocker: MockerFixture) -> None:
+        mocker.patch.object(_ENV, "version", return_value="not-a-version")
+
+        with pytest.raises(InvalidVersion, match="not-a-version"):
+            _ENV.default_tracking_flag()
+
+    def test_given_packaging_unavailable_when_importing_env_then_dataset_helpers_remain_usable(
+        self, mocker: MockerFixture
+    ) -> None:
+        mocker.patch.dict(sys.modules, {"packaging": None, "packaging.version": None})
+
+        env = load_training_module("lerobot_env_without_packaging", "training/il/scripts/lerobot/_env.py")
+
+        assert env.parse_url_list_env("[]") == []
+
+
+class TestAppendDefaultTrackingFlag:
+    @pytest.mark.parametrize(
+        ("initial_args", "lerobot_version", "expected_flag"),
+        [
+            ([], "0.6.1", "--wandb.enable=false"),
+            (["--job_name=test--wandb--trackio"], "0.6.1", "--wandb.enable=false"),
+            (["--policy.push_to_hub=false"], "0.7.0", "--trackio.enable=false"),
+            (["--job_name=test--wandb--trackio"], "0.7.0", "--trackio.enable=false"),
+        ],
+    )
+    def test_given_no_tracking_override_when_appending_default_then_appends_version_flag(
+        self,
+        mocker: MockerFixture,
+        initial_args: list[str],
+        lerobot_version: str,
+        expected_flag: str,
+    ) -> None:
+        package_version = mocker.patch.object(_ENV, "version", return_value=lerobot_version)
+        arguments = list(initial_args)
+
+        _ENV.append_default_tracking_flag(arguments)
+
+        assert arguments == [*initial_args, expected_flag]
+        package_version.assert_called_once_with("lerobot")
+
+    @pytest.mark.parametrize(
+        "tracking_args",
+        [
+            ["--wandb.enable=true"],
+            ["--wandb.enable", "false"],
+            ["--wandb.project=explicit-project"],
+            ["--trackio.enable=true"],
+            ["--trackio.enable=false"],
+            ["--trackio.enable", "true"],
+            ["--trackio.project=explicit-project"],
+        ],
+    )
+    def test_given_tracking_override_when_appending_default_then_leaves_arguments_unchanged(
+        self, mocker: MockerFixture, tracking_args: list[str]
+    ) -> None:
+        default_flag = mocker.patch.object(_ENV, "default_tracking_flag", side_effect=PackageNotFoundError("lerobot"))
+        arguments = ["--policy.push_to_hub=false", *tracking_args]
+
+        _ENV.append_default_tracking_flag(arguments)
+
+        assert arguments == ["--policy.push_to_hub=false", *tracking_args]
+        default_flag.assert_not_called()
 
 
 class TestParseUrlListEnv:

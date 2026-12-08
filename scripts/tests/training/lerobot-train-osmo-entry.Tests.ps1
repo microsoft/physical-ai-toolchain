@@ -10,6 +10,20 @@
 BeforeDiscovery {
     $script:ToolsPresent = [bool](Get-Command bash -ErrorAction SilentlyContinue) -and
         [bool](Get-Command unzip -ErrorAction SilentlyContinue)
+    $script:TrackingCases = @(
+        @{ TrackingFlag = '--wandb.enable=false'; OtherTrackingFlag = '--trackio.enable=false' }
+        @{ TrackingFlag = '--trackio.enable=false'; OtherTrackingFlag = '--wandb.enable=false' }
+    )
+    $script:InvalidTrackingCases = @(
+        @{ Case = 'empty output'; TrackingFlag = '' }
+        @{ Case = 'whitespace'; TrackingFlag = " `t" }
+        @{ Case = 'legacy true'; TrackingFlag = 'true' }
+        @{ Case = 'legacy false'; TrackingFlag = 'false' }
+        @{ Case = 'unexpected text'; TrackingFlag = 'unexpected' }
+        @{ Case = 'tracking enabled'; TrackingFlag = '--wandb.enable=true' }
+        @{ Case = 'padded flag'; TrackingFlag = '--wandb.enable=false ' }
+        @{ Case = 'multiple flags'; TrackingFlag = "--wandb.enable=false`n--trackio.enable=false" }
+    )
 }
 
 BeforeAll {
@@ -91,10 +105,18 @@ if [[ "$1" == "-c" && "$2" == *"dataset_source"* ]]; then
   echo "${PYTHON_DATASET_SOURCE:-hf}"
   exit 0
 fi
+if [[ "$1" == "-c" && "$2" == *"default_tracking_flag"* ]]; then
+  printf '%s\n' "${PYTHON_TRACKING_FLAG---wandb.enable=false}"
+  if [[ "${PYTHON_TRACKING_EXIT_CODE:-0}" != "0" ]]; then
+    echo "ERROR: tracking probe failed" >&2
+  fi
+  exit "${PYTHON_TRACKING_EXIT_CODE:-0}"
+fi
 if [[ "$1" == "-m" ]]; then
   exit 0
 fi
-exit 0
+echo "unexpected python invocation: $*" >&2
+exit 1
 '@
         }
     }
@@ -107,6 +129,63 @@ AfterAll {
 }
 
 Describe 'lerobot-train-osmo-entry.sh' -Tag 'Unit' -Skip:(-not $script:ToolsPresent) {
+    Context 'Python stub validation' {
+        It 'rejects an unexpected Python invocation' {
+            $workspace = New-TestWorkspace -Name 'unexpected-python'
+            $probePath = Join-Path $workspace 'unexpected-python.sh'
+            Set-Content -Path $probePath -Value 'python -c "print(123)"' -NoNewline
+
+            $result = Invoke-BashEntryScript -ScriptPath $probePath -WorkDir $workspace -Stubs (New-LerobotStubSet)
+
+            $result.ExitCode | Should -Be 1
+            $result.StdErr | Should -Match 'unexpected python invocation'
+            $result.StdOut | Should -BeNullOrEmpty
+        }
+    }
+
+    Context 'tracking probe validation' {
+        BeforeEach {
+            $workspace = New-TestWorkspace -Name 'tracking-probe'
+            $inputRoot = Join-Path $workspace 'input'
+            $payloadRoot = Join-Path $workspace 'payload'
+            $outputRoot = Join-Path $workspace 'output'
+            New-Item -ItemType Directory -Path $inputRoot, $payloadRoot, $outputRoot -Force | Out-Null
+            New-PayloadArchive -Workspace $workspace -ZipPath (Join-Path $inputRoot 'payload.zip') -IncludeLockfile
+            $script:ProbeEnv = @{
+                BASH_ENV              = (New-StubBashEnv -Workspace $workspace)
+                OSMO_INPUT_0          = $inputRoot
+                PAYLOAD_ROOT          = $payloadRoot
+                DATASET_REPO_ID       = 'org/dataset'
+                POLICY_TYPE           = 'act'
+                JOB_NAME              = 'lerobot-job'
+                OUTPUT_DIR            = $outputRoot
+                DATASET_ROOT          = (Join-Path $workspace 'datasets')
+                PYTHON_DATASET_SOURCE = 'hf'
+            }
+        }
+
+        It 'rejects <Case> before training' -ForEach $script:InvalidTrackingCases {
+            $script:ProbeEnv.PYTHON_TRACKING_FLAG = $TrackingFlag
+
+            $result = Invoke-BashEntryScript -ScriptPath $script:ScriptPath -WorkDir $workspace -EnvVars $script:ProbeEnv -Stubs (New-LerobotStubSet)
+
+            $result.ExitCode | Should -Be 1
+            $result.StdErr | Should -Match 'ERROR: invalid tracking flag from LeRobot probe:'
+            @($result.Calls | Where-Object { $_ -like 'python -m*' }).Count | Should -Be 0
+        }
+
+        It 'propagates a failed tracking probe without training' {
+            $script:ProbeEnv.PYTHON_TRACKING_FLAG = '--wandb.enable=false'
+            $script:ProbeEnv.PYTHON_TRACKING_EXIT_CODE = '37'
+
+            $result = Invoke-BashEntryScript -ScriptPath $script:ScriptPath -WorkDir $workspace -EnvVars $script:ProbeEnv -Stubs (New-LerobotStubSet)
+
+            $result.ExitCode | Should -Be 37
+            $result.StdErr | Should -Match 'ERROR: tracking probe failed'
+            @($result.Calls | Where-Object { $_ -like 'python -m*' }).Count | Should -Be 0
+        }
+    }
+
     Context 'archive and lockfile validation' {
         It 'fails when no archive exists under the input mount' {
             $workspace = New-TestWorkspace -Name 'missing-archive'
@@ -159,7 +238,7 @@ Describe 'lerobot-train-osmo-entry.sh' -Tag 'Unit' -Skip:(-not $script:ToolsPres
     }
 
     Context 'datasource selection and training invocation' {
-        It 'downloads from Azure Blob URLs and adds blob-only train arguments' {
+        It 'downloads from Azure Blob URLs and adds blob-only train arguments with <TrackingFlag>' -ForEach $script:TrackingCases {
             $workspace = New-TestWorkspace -Name 'blob-datasource'
             $inputRoot = Join-Path $workspace 'input'
             $payloadRoot = Join-Path $workspace 'payload'
@@ -179,9 +258,11 @@ Describe 'lerobot-train-osmo-entry.sh' -Tag 'Unit' -Skip:(-not $script:ToolsPres
                 OUTPUT_DIR                 = $outputRoot
                 DATASET_ROOT               = $datasetRoot
                 PYTHON_DATASET_SOURCE      = 'blob'
+                PYTHON_TRACKING_FLAG       = $TrackingFlag
             } -Stubs (New-LerobotStubSet)
 
             $trainCall = $result.Calls | Where-Object { $_ -like 'python -m training.il.scripts.lerobot.train*' } | Select-Object -First 1
+            $trainArguments = $trainCall -split ' '
             $downloadCall = $result.Calls | Where-Object { $_ -eq 'python -m training.il.scripts.lerobot.download_dataset' } | Select-Object -First 1
             $expectedDatasetArg = "--dataset.root=$(Join-Path $datasetRoot 'org/dataset')"
 
@@ -189,14 +270,15 @@ Describe 'lerobot-train-osmo-entry.sh' -Tag 'Unit' -Skip:(-not $script:ToolsPres
             $result.StdOut | Should -Match 'Data Source: Azure Blob URLs'
             $downloadCall | Should -Be 'python -m training.il.scripts.lerobot.download_dataset'
             $trainCall | Should -Match '--policy\.push_to_hub=false'
-            $trainCall | Should -Match '--wandb\.enable=false'
+            $trainArguments | Should -Contain $TrackingFlag
+            $trainArguments | Should -Not -Contain $OtherTrackingFlag
             $trainCall | Should -Match '--dataset\.video_backend=pyav'
             $trainCall | Should -Match ([regex]::Escape($expectedDatasetArg))
             $trainCall | Should -Match '--dataset\.use_imagenet_stats=false'
             ([Array]::IndexOf($result.Calls, $downloadCall)) | Should -BeLessThan ([Array]::IndexOf($result.Calls, $trainCall))
         }
 
-        It 'uses the HuggingFace branch without downloading or adding blob-only train arguments' {
+        It 'uses the HuggingFace branch without downloading or adding blob-only train arguments with <TrackingFlag>' -ForEach $script:TrackingCases {
             $workspace = New-TestWorkspace -Name 'huggingface-datasource'
             $inputRoot = Join-Path $workspace 'input'
             $payloadRoot = Join-Path $workspace 'payload'
@@ -216,15 +298,18 @@ Describe 'lerobot-train-osmo-entry.sh' -Tag 'Unit' -Skip:(-not $script:ToolsPres
                 OUTPUT_DIR                 = $outputRoot
                 DATASET_ROOT               = $datasetRoot
                 PYTHON_DATASET_SOURCE      = 'hf'
+                PYTHON_TRACKING_FLAG       = $TrackingFlag
             } -Stubs (New-LerobotStubSet)
 
             $trainCall = $result.Calls | Where-Object { $_ -like 'python -m training.il.scripts.lerobot.train*' } | Select-Object -First 1
+            $trainArguments = $trainCall -split ' '
 
             $result.ExitCode | Should -Be 0
             $result.StdOut | Should -Match 'Data Source: HuggingFace Hub'
             $result.Calls | Should -Not -Contain 'python -m training.il.scripts.lerobot.download_dataset'
             $trainCall | Should -Match '--policy\.push_to_hub=false'
-            $trainCall | Should -Match '--wandb\.enable=false'
+            $trainArguments | Should -Contain $TrackingFlag
+            $trainArguments | Should -Not -Contain $OtherTrackingFlag
             $trainCall | Should -Match '--dataset\.video_backend=pyav'
             $trainCall | Should -Not -Match '--dataset\.root='
             $trainCall | Should -Not -Match '--dataset\.use_imagenet_stats=false'

@@ -14,12 +14,14 @@ def test_given_pi_trainable_scope_when_resolved_then_value_is_preserved(train_ex
     )
 
     assert resolution.environment["TRAIN_EXPERT_ONLY"] == str(train_expert_only).lower()
+    assert resolution.training_arguments == ("--policy.push_to_hub=false",)
 
 
 def test_given_smolvla_scope_omitted_when_resolved_then_expert_only_default_is_used() -> None:
     resolution = get_adapter("lerobot-smolvla").resolve(AdapterRequest(policy_type="smolvla"))
 
     assert resolution.environment["TRAIN_EXPERT_ONLY"] == "true"
+    assert resolution.training_arguments == ("--policy.push_to_hub=false",)
 
 
 def test_given_smolvla_policy_dtype_when_resolved_then_request_is_rejected() -> None:

@@ -5,6 +5,9 @@ metrics and log them to MLflow. Collects system metrics (CPU, GPU, memory, disk)
 and uploads checkpoints periodically. ``TRACKING_BACKEND`` selects the tracking
 server and model registry; ``none`` trains without tracking or registration.
 
+Default tracking flags follow the installed LeRobot version: ``--wandb.enable=false``
+before 0.7.0 and ``--trackio.enable=false`` from 0.7.0 onward.
+
 Usage:
     python -m training.il.scripts.lerobot.train [lerobot-train args...]
 
@@ -49,7 +52,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from training.il.scripts.lerobot._env import dataset_source
+from training.il.scripts.lerobot._env import append_default_tracking_flag, dataset_source
 from training.utils.tracking import mlflow_module_for, resolve_tracking_backend_name
 
 EXIT_SUCCESS = 0
@@ -699,8 +702,7 @@ def main() -> int:
     if "--policy.device" not in cli_text:
         cmd.append("--policy.device=cuda")
 
-    if "--wandb" not in cli_text:
-        cmd.append("--wandb.enable=false")
+    append_default_tracking_flag(cmd)
 
     # Policy repo ID
     if "--policy.repo_id" not in cli_text:

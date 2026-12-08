@@ -151,6 +151,16 @@ if [[ "${BUILTIN_POLICY:-false}" == "true" ]]; then
     MINT_DEVICE=cuda
   fi
 
+  tracking_arg="$(python3 -c 'from training.il.scripts.lerobot._env import default_tracking_flag; print(default_tracking_flag())')"
+  case "${tracking_arg}" in
+    --wandb.enable=false|--trackio.enable=false)
+      ;;
+    *)
+      printf 'ERROR: invalid tracking flag from LeRobot probe: %q\n' "${tracking_arg}" >&2
+      exit 1
+      ;;
+  esac
+
   # A single optimizer step is the minimum that triggers a checkpoint save
   # (lerobot writes the checkpoint inside the step loop, so 0 steps saves
   # nothing). pretrained_backbone_weights=null keeps the mint fully offline
@@ -172,7 +182,7 @@ if [[ "${BUILTIN_POLICY:-false}" == "true" ]]; then
     --save_freq=1 \
     --batch_size=1 \
     --num_workers=0 \
-    --wandb.enable=false
+    "${tracking_arg}"
 
   POLICY_REPO_ID="${BASE_POLICY_OUTPUT}/checkpoints/last/pretrained_model"
   export POLICY_REPO_ID

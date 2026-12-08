@@ -16,6 +16,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+if __package__ == "training.vla.scripts":
+    from training.il.scripts.lerobot._env import append_default_tracking_flag
+else:
+    # Direct script execution in an Azure ML snapshot rooted at training/.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from il.scripts.lerobot._env import append_default_tracking_flag
+
 try:
     from .model_adapters import AdapterError, AdapterRequest, get_adapter
     from .pretrained_load import require_complete_pretrained_load
@@ -352,11 +359,12 @@ def _build_probe_arguments(
         "--job_name": os.environ.get("JOB_NAME", "vla-calibration"),
         "--policy.device": "cuda",
         "--policy.push_to_hub": "false",
-        "--wandb.enable": "false",
     }
     for name, value in defaults.items():
         if not _has_argument(arguments, name):
             arguments.append(f"{name}={value}")
+
+    append_default_tracking_flag(arguments)
 
     policy_dtype = os.environ.get("POLICY_DTYPE", "")
     if policy_dtype and not _has_argument(arguments, "--policy.dtype"):
@@ -739,7 +747,12 @@ def _run_self_check() -> None:
     os.environ["DATASET_REVISION"] = "b" * 40
     try:
         arguments = _build_probe_arguments(
-            ("--dataset.repo_id=org/dataset", "--dataset.root=/tmp/data", "--policy.type=pi0"),
+            (
+                "--dataset.repo_id=org/dataset",
+                "--dataset.root=/tmp/data",
+                "--policy.type=pi0",
+                "--trackio.enable=false",
+            ),
             2,
             Path("/tmp/probe"),
             False,

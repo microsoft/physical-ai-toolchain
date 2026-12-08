@@ -87,12 +87,20 @@ fi
 #
 # `--policy.push_to_hub=false` because we register checkpoints to Azure ML, not
 # HuggingFace Hub; without it lerobot-train requires `policy.repo_id`.
-# `--wandb.enable=false` because logging goes through MLflow / Azure ML; we do
-# not use Weights & Biases.
+# Disable framework tracking because metrics go through MLflow / Azure ML.
 train_args=(
   --policy.push_to_hub=false
-  --wandb.enable=false
 )
+tracking_arg="$(python3 -c 'from training.il.scripts.lerobot._env import default_tracking_flag; print(default_tracking_flag())')"
+case "${tracking_arg}" in
+  --wandb.enable=false|--trackio.enable=false)
+    ;;
+  *)
+    printf 'ERROR: invalid tracking flag from LeRobot probe: %q\n' "${tracking_arg}" >&2
+    exit 1
+    ;;
+esac
+train_args+=("${tracking_arg}")
 
 # VLA adapters resolve image normalization from the policy configuration.
 use_imagenet_stats="${USE_IMAGENET_STATS:-true}"

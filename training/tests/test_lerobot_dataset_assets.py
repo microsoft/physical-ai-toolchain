@@ -448,9 +448,19 @@ exit 0
         """#!/usr/bin/env bash
 set -euo pipefail
 if [[ "${1:-}" == "-c" ]]; then
+  if [[ "${2:-}" == *"default_tracking_flag"* && "${TRACKING_PROBE_STDOUT+x}" == "x" ]]; then
+    printf '%s' "${TRACKING_PROBE_STDOUT}"
+    if [[ "${TRACKING_PROBE_EXIT_CODE:-0}" != "0" ]]; then
+      echo "ERROR: tracking probe failed" >&2
+    fi
+    exit "${TRACKING_PROBE_EXIT_CODE:-0}"
+  fi
   exec "$REAL_PYTHON" "$@"
 fi
 if [[ "${1:-}" == "-m" ]]; then
+  if [[ "${2:-}" == "training.il.scripts.lerobot.train" ]]; then
+    printf '%s\\n' "$@" >"$CAPTURE_TRAIN_ARGS"
+  fi
   exit 0
 fi
 exec "$REAL_PYTHON" "$@"
@@ -497,11 +507,21 @@ esac
             "DATASET_ROOT": str(tmp_path / "data"),
             "LEROBOT_VENV": str(venv),
             "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
+            "PYTHONPATH": f"{tmp_path}{os.pathsep}{os.environ.get('PYTHONPATH', '')}",
             "REAL_PYTHON": sys.executable,
+            "CAPTURE_TRAIN_ARGS": str(tmp_path / "train-args.txt"),
         }
     )
+    env.pop("TRACKING_PROBE_STDOUT", None)
+    env.pop("TRACKING_PROBE_EXIT_CODE", None)
     if extra:
         env.update(extra)
+    dist_info = tmp_path / "lerobot-0.0.0.dist-info"
+    dist_info.mkdir()
+    (dist_info / "METADATA").write_text(
+        f"Metadata-Version: 2.1\nName: lerobot\nVersion: {env.get('LEROBOT_TEST_VERSION', '0.6.1')}\n",
+        encoding="utf-8",
+    )
     return env
 
 
@@ -709,6 +729,71 @@ exit 2
         "mode": "download",
         "path": "azureml:model:2",
     }
+
+
+@pytest.mark.parametrize(
+    ("lerobot_version", "expected_flag"),
+    [
+        ("0.6.1", "--wandb.enable=false"),
+        ("0.6.10", "--wandb.enable=false"),
+        ("0.7.0rc1", "--wandb.enable=false"),
+        ("0.7.0", "--trackio.enable=false"),
+        ("0.7.0.post1", "--trackio.enable=false"),
+        ("0.7.1", "--trackio.enable=false"),
+        ("0.10.0", "--trackio.enable=false"),
+        ("1.0.0", "--trackio.enable=false"),
+    ],
+)
+def test_given_lerobot_version_when_running_entrypoint_then_selects_tracking_flag(
+    tmp_path: Path, lerobot_version: str, expected_flag: str
+) -> None:
+    proc = _run_entrypoint(tmp_path, extra={"LEROBOT_TEST_VERSION": lerobot_version})
+
+    assert proc.returncode == 0, proc.stderr
+    args = (tmp_path / "train-args.txt").read_text(encoding="utf-8").splitlines()
+    assert [arg for arg in args if arg.startswith(("--wandb", "--trackio"))] == [expected_flag]
+
+
+def test_given_invalid_lerobot_version_when_running_entrypoint_then_fails_before_training(tmp_path: Path) -> None:
+    proc = _run_entrypoint(tmp_path, extra={"LEROBOT_TEST_VERSION": "not-a-version"})
+
+    assert proc.returncode != 0
+    assert "InvalidVersion" in proc.stderr
+    assert not (tmp_path / "train-args.txt").exists()
+
+
+@pytest.mark.parametrize(
+    "tracking_stdout",
+    [
+        "",
+        " \t",
+        "true",
+        "false",
+        "unexpected",
+        "--wandb.enable=true",
+        "--wandb.enable=false ",
+        "--wandb.enable=false\n--trackio.enable=false",
+    ],
+)
+def test_given_invalid_tracking_output_when_running_entrypoint_then_fails_before_training(
+    tmp_path: Path, tracking_stdout: str
+) -> None:
+    proc = _run_entrypoint(tmp_path, extra={"TRACKING_PROBE_STDOUT": tracking_stdout})
+
+    assert proc.returncode == 1
+    assert "ERROR: invalid tracking flag from LeRobot probe:" in proc.stderr
+    assert not (tmp_path / "train-args.txt").exists()
+
+
+def test_given_failed_tracking_probe_when_running_entrypoint_then_propagates_failure(tmp_path: Path) -> None:
+    proc = _run_entrypoint(
+        tmp_path,
+        extra={"TRACKING_PROBE_STDOUT": "--wandb.enable=false", "TRACKING_PROBE_EXIT_CODE": "37"},
+    )
+
+    assert proc.returncode == 37
+    assert "ERROR: tracking probe failed" in proc.stderr
+    assert not (tmp_path / "train-args.txt").exists()
 
 
 def test_entrypoint_combines_sources_without_empty_array_nounset_expansion(tmp_path):

@@ -96,9 +96,19 @@ uv sync --active --frozen --no-config --no-install-project --project "${LEROBOT_
 # Build training command arguments
 TRAIN_ARGS=(
   "--policy.push_to_hub=false"
-  "--wandb.enable=false"
   "--dataset.video_backend=pyav"
 )
+
+tracking_arg="$(python -c 'from training.il.scripts.lerobot._env import default_tracking_flag; print(default_tracking_flag())')"
+case "${tracking_arg}" in
+  --wandb.enable=false|--trackio.enable=false)
+    ;;
+  *)
+    printf 'ERROR: invalid tracking flag from LeRobot probe: %q\n' "${tracking_arg}" >&2
+    exit 1
+    ;;
+esac
+TRAIN_ARGS+=("${tracking_arg}")
 
 # A local dataset is complete on disk, so LeRobot loads it from its root without the Hub.
 if [[ "${DATASET_SOURCE}" == "local" ]]; then
