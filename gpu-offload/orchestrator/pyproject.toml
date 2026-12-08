@@ -5,8 +5,8 @@ description = "Inference placement orchestrator and Docker host agent (gpu-offlo
 requires-python = ">=3.12"
 
 dependencies = [
-    "cryptography==50.0.1",
-    "eclipse-zenoh==1.10.1",
+    "cryptography==50.0.2",
+    "eclipse-zenoh==1.10.2",
     "kubernetes==35.0.0",
     "PyYAML==6.0.2",
 ]
