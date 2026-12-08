@@ -302,6 +302,34 @@ class TestFusedDecodeRMSNorm:
         model(input_ids=torch.ones(3, 1, dtype=torch.long))
         assert fused.call_count == 2
 
+    @pytest.mark.parametrize("use_embeddings", [False, True], ids=["positional-token-ids", "input-embeddings"])
+    def test_given_alternate_model_inputs_when_forwarding_then_dispatches_by_sequence_length(
+        self, mocker: MockerFixture, use_embeddings: bool
+    ) -> None:
+        class EmbeddingText(torch.nn.Sequential):
+            def forward(
+                self, input_ids: torch.Tensor | None = None, *, inputs_embeds: torch.Tensor | None = None
+            ) -> torch.Tensor:
+                if inputs_embeds is None:
+                    assert input_ids is not None
+                    inputs_embeds = torch.ones(*input_ids.shape, 8, dtype=torch.bfloat16)
+                return super().forward(inputs_embeds)
+
+        model = EmbeddingText(Qwen3VLTextRMSNorm(8, eps=1e-6)).to(torch.bfloat16)
+        FusedDecodeRMSNorm(model)
+        fused = mocker.spy(torch.nn.functional, "rms_norm")
+
+        def run(length: int) -> None:
+            if use_embeddings:
+                model(inputs_embeds=torch.ones(1, length, 8, dtype=torch.bfloat16))
+            else:
+                model(torch.ones(1, length, dtype=torch.long))
+
+        run(3)
+        fused.assert_not_called()
+        run(1)
+        fused.assert_called_once()
+
     def test_given_moe_text_norms_when_decoding_then_fused_dispatch_installs_and_removes(self, mocker: Any) -> None:
         model = TinyText(Qwen3VLMoeTextRMSNorm)
         assert not isinstance(model.norms[0], Qwen3VLTextRMSNorm)

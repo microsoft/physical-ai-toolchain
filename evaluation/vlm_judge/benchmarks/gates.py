@@ -159,6 +159,38 @@ def _teacher_forced_scores(
     }
 
 
+def _greedy_row_gates(native: str, rows: Sequence[str]) -> dict[str, dict[str, Any]]:
+    from evaluation.vlm_judge.prompts import parse_outcome_response
+
+    native_decision = parse_outcome_response(native)
+    decisions = [parse_outcome_response(row) for row in rows]
+    return {
+        "batched_rows_identical": {
+            "passed": len(set(rows)) == 1,
+            "rows": len(rows),
+            "equal_to_native": [row == native for row in rows],
+        },
+        "parsed_decision": {
+            "passed": native_decision is not None and all(decision == native_decision for decision in decisions),
+            "native": native_decision,
+            "batched": decisions,
+        },
+    }
+
+
+def _row_independence(batches: Sequence[Sequence[str]]) -> dict[str, Any]:
+    from evaluation.vlm_judge.prompts import parse_outcome_response
+
+    diagnostics = [
+        {"distinct": len(set(rows)), "parsed": [parse_outcome_response(row) is not None for row in rows]}
+        for rows in batches
+    ]
+    return {
+        "passed": all(batch["distinct"] >= 2 and all(batch["parsed"]) for batch in diagnostics),
+        "batches": diagnostics,
+    }
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Real-model gates for batching and fused RMSNorm.")
     parser.add_argument("--dataset", required=True)
@@ -176,7 +208,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     from transformers import LogitsProcessor, LogitsProcessorList
 
     from evaluation.vlm_judge.backend import GenerationConfig, _batched_sample_generate
-    from evaluation.vlm_judge.prompts import OUTCOME_SYSTEM_PROMPT, parse_outcome_response, render_outcome_prompt
+    from evaluation.vlm_judge.prompts import OUTCOME_SYSTEM_PROMPT, render_outcome_prompt
     from evaluation.vlm_judge.service import BackendConfig, JudgeService, ServiceConfig
 
     (record,) = list(iter_episodes(Path(args.dataset), indices=[args.episode]))
@@ -203,8 +235,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         "user_prompt": render_outcome_prompt(instruction=record.instruction, n_frames=len(frames)),
         "images": frames,
     }
-    gates = {}
-
     greedy = GenerationConfig(max_new_tokens=args.greedy_tokens, temperature=0.0)
     native = backend.generate(**prompt, config=greedy)
     torch.cuda.synchronize()
@@ -213,20 +243,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     rows = backend.generate_samples(**prompt, config=greedy, n=3)
     gc.collect()
     torch.cuda.synchronize()
-    gates["batched_rows_identical"] = {
-        "passed": len(set(rows)) == 1,
-        "rows": len(rows),
-        "equal_to_native": [row == native for row in rows],
-    }
     leftover = torch.cuda.memory_allocated() - resident
+    gates = _greedy_row_gates(native, rows)
     gates["no_retained_state"] = {"passed": leftover < 64 * 2**20, "leftover_mib": leftover / 2**20}
-    native_decision = parse_outcome_response(native)
-    decisions = [parse_outcome_response(row) for row in rows]
-    gates["parsed_decision"] = {
-        "passed": native_decision is not None and all(decision == native_decision for decision in decisions),
-        "native": native_decision,
-        "batched": decisions,
-    }
 
     class ForceTokens(LogitsProcessor):
         def __init__(self, tokens: Any, start: int) -> None:
@@ -259,12 +278,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     batches = []
     for seed in range(args.seeds):
         torch.manual_seed(seed)
-        texts = backend.generate_samples(**prompt, config=sampled, n=3)
-        batches.append({"distinct": len(set(texts)), "parsed": [parse_outcome_response(t) is not None for t in texts]})
-    gates["row_independence"] = {
-        "passed": all(batch["distinct"] >= 2 and all(batch["parsed"]) for batch in batches),
-        "batches": batches,
-    }
+        batches.append(backend.generate_samples(**prompt, config=sampled, n=3))
+    gates["row_independence"] = _row_independence(batches)
 
     fused_config = GenerationConfig(max_new_tokens=16, temperature=0.0)
     gates.update(

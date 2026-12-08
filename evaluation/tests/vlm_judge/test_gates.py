@@ -16,7 +16,6 @@ from evaluation.vlm_judge.benchmarks import gates
 from evaluation.vlm_judge.benchmarks.gates import (
     NOISE_FLOOR_FACTOR,
     floor_ratio,
-    json_safe,
     observe_inner_forward,
     operator_sample,
 )
@@ -104,10 +103,71 @@ def test_given_nan_sample_when_rated_then_worst_ratio_fails_instead_of_being_dro
     assert worst > NOISE_FLOOR_FACTOR
 
 
-def test_given_failure_diagnostics_when_serialized_then_output_is_standard_json() -> None:
-    text = json.dumps(json_safe({"worst": math.inf, "rows": [math.nan, 0.5], "floor": -math.inf}), allow_nan=False)
+@pytest.mark.parametrize("all_pass", [True, False], ids=["all-pass", "mixed"])
+def test_given_gate_results_when_writing_summary_then_preserves_diagnostics_and_exit_status(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], all_pass: bool
+) -> None:
+    output = tmp_path / "results" / "gates.json"
+    teacher_scores = {
+        "passed": all_pass,
+        "worst": 0.5 if all_pass else math.inf,
+        "rows": [] if all_pass else [math.nan],
+    }
+    results = {"parsed_decision": {"passed": True, "native": True}, "teacher_forced_scores": teacher_scores}
 
-    assert json.loads(text) == {"worst": "inf", "rows": ["nan", 0.5], "floor": "-inf"}
+    exit_code = gates._write_summary(output, episode_index=2, gpu="test-device", gates=results)
+
+    expected_scores = teacher_scores if all_pass else {"passed": False, "worst": "inf", "rows": ["nan"]}
+    assert exit_code == (0 if all_pass else 1)
+    assert json.loads(capsys.readouterr().out) == {"parsed_decision": True, "teacher_forced_scores": all_pass}
+    assert json.loads(output.read_text()) == {
+        "episode_index": 2,
+        "gpu": "test-device",
+        "gates": {"parsed_decision": results["parsed_decision"], "teacher_forced_scores": expected_scores},
+        "passed": all_pass,
+    }
+
+
+@pytest.mark.parametrize(
+    ("native", "rows", "identical", "decision"),
+    [
+        ("unknown", ["unknown"] * 3, True, None),
+        (
+            "<answer>A</answer>",
+            ["Picked it. <answer>A</answer>", "Placed it. <answer>A</answer>", "<answer>A</answer>"],
+            False,
+            True,
+        ),
+    ],
+    ids=["identical-unparseable", "different-wording-same-decision"],
+)
+def test_given_greedy_rows_when_scoring_then_checks_text_and_decision_independently(
+    native: str, rows: list[str], identical: bool, decision: bool | None
+) -> None:
+    result = gates._greedy_row_gates(native, rows)
+
+    assert result["batched_rows_identical"]["passed"] is identical
+    assert result["parsed_decision"] == {"passed": decision is not None, "native": decision, "batched": [decision] * 3}
+
+
+@pytest.mark.parametrize(
+    ("last_batch", "distinct", "parsed", "passed"),
+    [
+        (["<answer>A</answer>"] * 3, 1, [True, True, True], False),
+        (["<answer>A</answer>", "unknown", "<answer>B</answer>"], 3, [True, False, True], False),
+        (["<answer>A</answer>", "<answer>B</answer>", "<answer>B</answer>"], 2, [True, True, True], True),
+    ],
+    ids=["duplicate-only", "unparseable-row", "distinct-and-parseable"],
+)
+def test_given_sampled_batches_when_scoring_then_requires_variety_and_valid_decisions_in_each_batch(
+    last_batch: list[str], distinct: int, parsed: list[bool], passed: bool
+) -> None:
+    good_batch = ["<answer>A</answer>", "Done. <answer>A</answer>", "<answer>B</answer>"]
+
+    assert gates._row_independence([good_batch, last_batch]) == {
+        "passed": passed,
+        "batches": [{"distinct": 3, "parsed": [True] * 3}, {"distinct": distinct, "parsed": parsed}],
+    }
 
 
 @pytest.mark.parametrize(("gap", "passed"), [(0.5, True), (0.75, False)], ids=["at-boundary", "clear-winner"])
@@ -136,8 +196,8 @@ def test_given_incomplete_teacher_forcing_when_scoring_then_reports_lengths(step
 
 
 @pytest.mark.parametrize("decode", [True, False], ids=["nonfinite-samples", "no-samples"])
-def test_given_unusable_norm_samples_when_writing_summary_then_fails_and_names_the_norms(
-    mocker: MockerFixture, tmp_path: Path, decode: bool
+def test_given_unusable_norm_samples_when_scoring_then_fails_and_names_the_norms(
+    mocker: MockerFixture, decode: bool
 ) -> None:
     model = OffloadedNorms()
     measure = mocker.patch.object(gates, "operator_sample", return_value=(math.inf, 0.004))
@@ -145,19 +205,13 @@ def test_given_unusable_norm_samples_when_writing_summary_then_fails_and_names_t
 
     with torch.inference_mode():
         results = gates._fused_gates(model, lambda: model(input_ids=tokens))
-    output = tmp_path / "results" / "gates.json"
-    exit_code = gates._write_summary(output, episode_index=2, gpu="test-device", gates=results)
-    text = output.read_text()
-    summary = json.loads(text)
-    accuracy = summary["gates"]["operator_relative_l2"]
+    accuracy = results["operator_relative_l2"]
 
-    assert exit_code == 1
-    assert summary["passed"] is accuracy["passed"] is False
+    assert accuracy["passed"] is False
     assert measure.call_count == (2 if decode else 0)
     assert accuracy["norms_without_samples"] == ([] if decode else ["norms.0", "norms.1"])
     assert accuracy["non_finite_samples"] == ({"norms.0": 1, "norms.1": 1} if decode else {})
-    assert accuracy["worst_ratio_to_floor"] == ("inf" if decode else 0.0)
-    assert "Infinity" not in text and "NaN" not in text
+    assert accuracy["worst_ratio_to_floor"] == (math.inf if decode else 0.0)
 
 
 @pytest.mark.parametrize("fail_during_setup", [True, False], ids=["observer-setup", "generation"])
