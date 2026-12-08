@@ -4,17 +4,21 @@ from __future__ import annotations
 
 import contextlib
 import os
+import runpy
 import shutil
 import signal
 import subprocess
 import sys
 import time
+from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
 import yaml
+from packaging.version import InvalidVersion
+from pytest_mock import MockerFixture
 
 from tests.e2e._lerobot_dataset import _info_json as e2e_fixture_info
 from tests.e2e.test_e2e_aml_vla_training import _RENAME_MAP as E2E_RENAME_MAP
@@ -30,7 +34,17 @@ def _installed_lerobot_version(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_env, "version", lambda name: "0.6.1")
 
 
-@pytest.mark.parametrize("override", [("--trackio.enable=false",), ("--wandb.enable", "true")])
+@pytest.mark.parametrize(
+    "override",
+    [
+        ("--trackio.enable=false",),
+        ("--trackio.enable", "true"),
+        ("--trackio.project=explicit-project",),
+        ("--wandb.enable=false",),
+        ("--wandb.enable", "true"),
+        ("--wandb.project=explicit-project",),
+    ],
+)
 def test_probe_preserves_tracking_override_without_version_lookup(
     mocker: pytest.MockFixture, tmp_path: Path, override: tuple[str, ...]
 ) -> None:
@@ -54,6 +68,182 @@ def test_probe_selects_tracking_default_from_installed_version(
 
     assert [arg for arg in arguments if arg.startswith(("--wandb.", "--trackio."))] == [flag]
     lookup.assert_called_once_with("lerobot")
+
+
+@pytest.mark.parametrize(
+    ("installed_version", "expected_error"),
+    [(None, PackageNotFoundError), ("not-a-version", InvalidVersion)],
+)
+def test_given_unusable_metadata_when_building_probe_then_tracking_error_propagates(
+    mocker: MockerFixture,
+    tmp_path: Path,
+    installed_version: str | None,
+    expected_error: type[Exception],
+) -> None:
+    lookup = mocker.patch.object(_env, "version", return_value=installed_version)
+    if installed_version is None:
+        lookup.side_effect = PackageNotFoundError("lerobot")
+
+    with pytest.raises(expected_error, match=r"lerobot|not-a-version"):
+        calibrate_vla._build_probe_arguments(("--dataset.repo_id=org/dataset", "--policy.type=pi0"), 2, tmp_path, False)
+
+    lookup.assert_called_once_with("lerobot")
+
+
+@pytest.mark.parametrize(
+    ("supplied", "message"),
+    [
+        (("--policy.type=pi0",), "DATASET_REPO_ID is required"),
+        (("--dataset.repo_id=org/dataset",), "POLICY_TYPE is required"),
+    ],
+)
+def test_given_missing_runtime_identity_when_building_probe_then_validation_precedes_tracking_lookup(
+    mocker: MockerFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    supplied: tuple[str, ...],
+    message: str,
+) -> None:
+    monkeypatch.delenv("DATASET_REPO_ID", raising=False)
+    monkeypatch.delenv("POLICY_TYPE", raising=False)
+    lookup = mocker.patch.object(_env, "version", side_effect=AssertionError("unexpected LeRobot lookup"))
+
+    with pytest.raises(calibrate_vla.CalibrationError, match=message):
+        calibrate_vla._build_probe_arguments(supplied, 2, tmp_path, False)
+
+    lookup.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("installed_version", "expected_flag"),
+    [
+        ("0.6.10", "--wandb.enable=false"),
+        ("0.7.0rc1", "--wandb.enable=false"),
+        ("0.7.0", "--trackio.enable=false"),
+        ("0.10.0", "--trackio.enable=false"),
+    ],
+)
+def test_given_snapshot_import_when_building_probe_then_shared_helper_selects_tracking_flag(
+    mocker: MockerFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    installed_version: str,
+    expected_flag: str,
+) -> None:
+    script = Path(calibrate_vla.__file__)
+    monkeypatch.syspath_prepend(str(script.parent))
+    mocker.patch.dict(sys.modules)
+    namespace = runpy.run_path(str(script))
+    helper = namespace["append_default_tracking_flag"]
+    snapshot_env = sys.modules[helper.__module__]
+    lookup = mocker.patch.object(snapshot_env, "version", return_value=installed_version)
+
+    arguments = namespace["_build_probe_arguments"](
+        ("--dataset.repo_id=org/dataset", "--policy.type=pi0"), 2, tmp_path, False
+    )
+
+    assert helper.__module__ == "il.scripts.lerobot._env"
+    assert [arg for arg in arguments if arg.startswith(("--wandb.", "--trackio."))] == [expected_flag]
+    lookup.assert_called_once_with("lerobot")
+
+
+def test_given_direct_script_entrypoint_when_self_check_runs_then_snapshot_imports_succeed(
+    mocker: MockerFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    script = Path(calibrate_vla.__file__)
+    monkeypatch.syspath_prepend(str(script.parent))
+    monkeypatch.setattr(sys, "argv", [str(script), "--self-check"])
+    mocker.patch.dict(sys.modules)
+
+    with pytest.raises(SystemExit) as exited:
+        runpy.run_path(str(script), run_name="__main__")
+
+    assert exited.value.code == calibrate_vla.EXIT_SUCCESS
+    assert capsys.readouterr().out == "VLA calibration self-check passed\n"
+
+
+@pytest.mark.parametrize(
+    ("installed_version", "expected_flag"),
+    [("0.6.1", "--wandb.enable=false"), ("0.7.0", "--trackio.enable=false")],
+)
+def test_given_environment_defaults_when_building_probe_then_runtime_and_tracking_flags_are_combined(
+    mocker: MockerFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    installed_version: str,
+    expected_flag: str,
+) -> None:
+    mocker.patch.object(_env, "version", return_value=installed_version)
+    for name, value in {
+        "DATASET_REPO_ID": "org/dataset",
+        "DATASET_REVISION": "b" * 40,
+        "POLICY_TYPE": "pi0",
+        "JOB_NAME": "calibration-defaults",
+        "POLICY_DTYPE": "bfloat16",
+        "GRADIENT_CHECKPOINTING": "true",
+    }.items():
+        monkeypatch.setenv(name, value)
+
+    arguments = calibrate_vla._build_probe_arguments((), 2, tmp_path, True)
+
+    assert arguments == [
+        "--dataset.repo_id=org/dataset",
+        f"--dataset.revision={'b' * 40}",
+        "--policy.type=pi0",
+        "--job_name=calibration-defaults",
+        "--policy.device=cuda",
+        "--policy.push_to_hub=false",
+        expected_flag,
+        "--policy.dtype=bfloat16",
+        "--policy.train_expert_only=true",
+        "--policy.gradient_checkpointing=true",
+        "--batch_size=2",
+        "--steps=1",
+        "--save_checkpoint=false",
+        "--env_eval_freq=0",
+        "--eval_steps=0",
+        "--log_freq=1",
+        f"--output_dir={tmp_path}",
+    ]
+
+
+def test_given_explicit_runtime_options_when_building_probe_then_environment_defaults_are_not_appended(
+    mocker: MockerFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    lookup = mocker.patch.object(_env, "version", side_effect=PackageNotFoundError("lerobot"))
+    monkeypatch.setenv("DATASET_REVISION", "b" * 40)
+    monkeypatch.setenv("POLICY_DTYPE", "bfloat16")
+    monkeypatch.setenv("GRADIENT_CHECKPOINTING", "true")
+    supplied = (
+        "--dataset.repo_id=org/dataset",
+        f"--dataset.revision={'a' * 40}",
+        "--policy.path=local-model",
+        "--job_name=explicit-calibration",
+        "--policy.device=cpu",
+        "--policy.push_to_hub=false",
+        "--policy.dtype=float32",
+        "--policy.train_expert_only=false",
+        "--policy.gradient_checkpointing=false",
+        "--trackio.enable=true",
+    )
+
+    arguments = calibrate_vla._build_probe_arguments(supplied, 2, tmp_path, True)
+
+    assert arguments == [
+        *supplied,
+        "--batch_size=2",
+        "--steps=1",
+        "--save_checkpoint=false",
+        "--env_eval_freq=0",
+        "--eval_steps=0",
+        "--log_freq=1",
+        f"--output_dir={tmp_path}",
+    ]
+    lookup.assert_not_called()
 
 
 def test_given_self_check_when_calibration_runs_then_contract_checks_pass(
