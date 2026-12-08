@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 import torch
+from pytest_mock import MockerFixture
 from transformers import DynamicCache
 from transformers.models.qwen3_vl.modeling_qwen3_vl import Qwen3VLTextRMSNorm
 from transformers.models.qwen3_vl_moe.modeling_qwen3_vl_moe import Qwen3VLMoeTextRMSNorm
@@ -206,6 +207,35 @@ class TestQwenBatchedSamples:
             _sample(backend, 3)
         assert "generate" not in calls
 
+    @pytest.mark.parametrize(
+        ("token_ids", "message"),
+        [
+            ([[11, 12], [11, 12]], "requires batch-one token IDs"),
+            ([[11]], "requires at least two prompt tokens"),
+        ],
+        ids=["already-batched", "single-token"],
+    )
+    def test_given_invalid_prompt_shape_when_sampling_then_does_not_prefill(
+        self, mocker: MockerFixture, token_ids: list[list[int]], message: str
+    ) -> None:
+        model = mocker.Mock()
+
+        with pytest.raises(ValueError, match=message):
+            _batched_sample_generate(model, {"input_ids": torch.tensor(token_ids)}, {}, 3)
+
+        model.assert_not_called()
+
+    @pytest.mark.parametrize(("rows", "length"), [(2, 6), (3, 3)], ids=["missing-row", "truncated-prompt"])
+    def test_given_malformed_generated_tokens_when_sampling_then_rejects_result(
+        self, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture, rows: int, length: int
+    ) -> None:
+        _fake_qwen(monkeypatch, {})
+        backend = Qwen3VLBackend(model_id="synthetic", revision="a" * 40, device_map="cpu")
+        mocker.patch.object(backend._model, "generate", return_value=torch.zeros(rows, length, dtype=torch.long))
+
+        with pytest.raises(RuntimeError, match="Batched sample generation returned an unexpected result"):
+            _sample(backend, 3)
+
     def test_given_concurrent_callers_when_sampling_then_model_calls_never_overlap(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -330,6 +360,21 @@ class TestFusedDecodeRMSNorm:
         model(input_ids=torch.ones(1, 1, dtype=torch.long))
         assert "forward" not in model.norms[0].__dict__
         assert fused.call_count == 0
+
+    def test_given_forward_replaced_after_install_when_removing_adapter_then_preserves_replacement(self) -> None:
+        model = TinyText()
+        norm = model.norms[0]
+        adapter = FusedDecodeRMSNorm(model)
+
+        def replacement(hidden: torch.Tensor) -> torch.Tensor:
+            return hidden
+
+        norm.forward = replacement
+        adapter.remove()
+
+        hidden = torch.zeros(1, 1, 8, dtype=torch.bfloat16)
+        assert norm(hidden) is hidden
+        assert "forward" not in model.norms[1].__dict__
 
     @pytest.mark.parametrize(
         ("dtype", "device_map", "cuda", "installed"),

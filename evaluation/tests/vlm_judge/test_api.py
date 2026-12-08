@@ -116,11 +116,27 @@ def test_given_multimodal_history_when_completing_then_decodes_frames_and_return
     assert response.json()["choices"][0]["message"]["content"] == "[0, 100]"
 
 
+@pytest.mark.parametrize(
+    ("env", "flags", "fused"),
+    [
+        (None, [], False),
+        ("  ", [], False),
+        (" YeS ", [], True),
+        (" OFF ", [], False),
+        ("no", ["--fused-decode-rmsnorm"], True),
+        ("on", ["--no-fused-decode-rmsnorm"], False),
+    ],
+    ids=["unset", "blank", "enabled", "disabled", "cli-enables", "cli-disables"],
+)
 def test_given_shim_launch_arguments_when_starting_then_forwards_model_and_server_configuration(
-    monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
+    monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture, env: str | None, flags: list[str], fused: bool
 ) -> None:
     from evaluation.vlm_judge import openai_shim
 
+    if env is None:
+        monkeypatch.delenv("VLM_SHIM_FUSED_DECODE_RMSNORM", raising=False)
+    else:
+        monkeypatch.setenv("VLM_SHIM_FUSED_DECODE_RMSNORM", env)
     uvicorn = ModuleType("uvicorn")
     serve = mocker.Mock()
     uvicorn.run = serve
@@ -141,6 +157,7 @@ def test_given_shim_launch_arguments_when_starting_then_forwards_model_and_serve
             "cpu",
             "--dtype",
             "float32",
+            *flags,
         ]
     )
 
@@ -150,8 +167,22 @@ def test_given_shim_launch_arguments_when_starting_then_forwards_model_and_serve
         revision="synthetic-revision",
         device_map="cpu",
         dtype="float32",
-        fused_decode_rmsnorm=False,
+        fused_decode_rmsnorm=fused,
     )
     assert serve.call_args.kwargs == {"host": "127.0.0.1", "port": 8123, "log_level": "info"}
     with TestClient(serve.call_args.args[0]) as client:
         assert client.get("/health").json()["model"] == "echo"
+
+
+def test_given_invalid_fused_shim_setting_when_starting_then_rejects_before_loading_model(
+    monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
+) -> None:
+    from evaluation.vlm_judge import openai_shim
+
+    monkeypatch.setenv("VLM_SHIM_FUSED_DECODE_RMSNORM", "maybe")
+    model = mocker.patch.object(openai_shim, "Qwen3VLBackend")
+
+    with pytest.raises(ValueError, match="VLM_SHIM_FUSED_DECODE_RMSNORM must be true or false"):
+        openai_shim.main([])
+
+    model.assert_not_called()
