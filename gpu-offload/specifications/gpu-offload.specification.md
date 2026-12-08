@@ -1,7 +1,7 @@
 ---
 title: GPU Offload Specification
 description: Opt-in contract and behavior specification
-ms.date: 2026-09-22
+ms.date: 2026-12-03
 ms.topic: specification
 ---
 
@@ -70,6 +70,75 @@ The controller does not:
 - Modify the application container entrypoint or command
 - Add a readiness probe to application containers
 
+**Shared servers:**
+
+A server stage marked `shareable: true` (with `tls: true`) gives its server
+Deployment its own ConfigMap (a copy of the creating client's `remote.yaml`), TLS
+Secret (a copy of the creator's certificate), ServiceAccount, and a Role and
+RoleBinding granting `pods` get/list/watch for replica discovery. All of these, and
+the server's NetworkPolicy, are owned by the server Deployment, so they live
+exactly as long as it does. A client whose stage sets `sharedworkload: <name>`
+creates no server; the controller points its `SERVERLABEL` at that workload's
+server and adds the client to the server Deployment's `ownerReferences`.
+Kubernetes garbage-collects an object only after all of its owners are gone, so
+the server, and everything it owns, outlives any one client and is removed when
+the last one leaves. Reconciling the creator never removes owners other clients
+added. When the stage has a list of node selectors, the client joins every
+server Deployment of the stage. When the creator drops or renames the stage, it
+only removes itself from the owners of a server other clients still own; the
+server is deleted with its last owner. A server already being deleted is not
+joined. Joining a server that is not shareable leaves it untouched and logs a
+warning: the client still reaches it, but it goes away with its creator.
+
+The objects a shareable server owns have names derived from its Deployment
+(`<deployment>-config`, `<deployment>-tls`, and `<deployment>` for the account
+and role). If an object with such a name exists and the controller did not
+create it for that server, reconciliation fails with an error instead of
+overwriting it, reusing it, or making it depend on the server.
+
+**Orchestrated placement:**
+
+A server stage with `placement: orchestrated` (which needs `tls: true`) gets a
+placement front instead of a server. The front's Deployment keeps the
+server's image, config, identity, and routing label, so clients reach it
+exactly as they would reach the server. It runs one replica with no resources
+and no GPU: the controller removes the container's resources and the
+`NVIDIA_VISIBLE_DEVICES` and `NVIDIA_DRIVER_CAPABILITIES` variables. The
+controller sets `REMOTER_DISPATCH_HOOK=remoter.placementfront:dispatch` and
+tells the front its orchestrator URL (`XAVIER_ORCHESTRATOR_URL`, by default
+the `xavier-orchestrator` Service in the controller namespace), workload, and
+stage. The front gets a projected service-account token with the audience
+`xavier-orchestrator`, valid for one hour and refreshed by the kubelet, so the
+orchestrator can tell which pod asks. The front redirects each call to the
+server the orchestrator picks; the orchestrator creates those servers (see
+[inference-orchestrator.design.md](./inference-orchestrator.design.md)). A stage
+cannot combine `placement: orchestrated` with `shareable`, `sharedworkload`,
+`perclient`, or `noserverdeployment`.
+
+**Workload certificates:**
+
+With `tls: true`, the controller issues each workload an EC P-256 certificate
+from its CA (`xavier-offload-ca`, in the controller namespace or
+`XAVIER_TLS_CA_NAMESPACE`, the chart's `mutate.offloadCaNamespace`), valid for
+`XAVIER_TLS_CERT_DAYS` days (default 365), and creates the CA on first use. The
+client and its server Deployments mount the same certificate Secret, which
+holds `ca.crt`, `tls.crt`, and `tls.key`; the CA key never leaves the CA
+Secret. Certificates carry subject and authority key identifiers, which Python
+3.13 and later require, and a URI SAN naming the workload's namespace,
+`spiffe://xavier.offload/ns/<namespace>/workload/<name>`. One CA signs for the
+whole cluster, so the runtime accepts a peer only from its own namespace (see
+`tls` in remote-spec-schema.md). Reconciliation issues a workload a new
+certificate once less than a third of its lifetime, at most 30 days, is left,
+when the CA certificate changes, or when an older certificate lacks the
+identifiers or the namespace. The Secret is updated in place; a workload
+loads its certificate when it starts, so a restart within that window picks up
+the new one. A CA created without a subject key identifier is signed again with
+the same key, so certificates it issued stay valid. The controller does this
+when it starts and when it next uses the CA, so off-cluster identities can be
+issued on an upgraded cluster before any workload runs with TLS. Anyone who can
+read the CA Secret can issue certificates every workload in the cluster trusts:
+keep it in a namespace only the controller and cluster administrators can read.
+
 **Container filtering:**
 
 If `xavierconfig` includes `remoteableconts` list, only those named containers
@@ -109,20 +178,25 @@ server resources.
 
 The `remote.yaml` ConfigMap in `data.remote.yaml` may include these fields:
 
-| Field                | Type                  | Implemented | Notes                                                     |
-|----------------------|-----------------------|-------------|-----------------------------------------------------------|
-| `serverimage`        | string                | Implemented | Server container image; defaults to application image     |
-| `serverreplicas`     | integer               | Implemented | Server Deployment replica count                           |
-| `nodeSelector`       | map[string]string     | Implemented | Server pod node selection                                 |
-| `securityContext`    | object                | Implemented | Validated server container security context               |
-| `env`                | list of name/value    | Implemented | Environment merged into server container                  |
-| `remoteableenv`      | list of strings       | Implemented | Client env var names allowed onto the server              |
-| `encryption`         | boolean               | Implemented | AES-GCM with a controller-managed key; defaults to `true` |
-| `networkPolicy`      | boolean               | Implemented | Same-namespace RPC ingress; defaults to `true`            |
-| `noserverdeployment` | boolean               | Implemented | Skips server Deployment creation                          |
-| `serverstages`       | list of stage objects | Implemented | Shared and per-client server stages                       |
-| `remoteablecm`       | string                | Implemented | ConfigMap name (required by controller)                   |
-| `remoteableconts`    | list of strings       | Implemented | Container names to mutate (optional filter)               |
+| Field                       | Type                  | Implemented | Notes                                                                                |
+|-----------------------------|-----------------------|-------------|--------------------------------------------------------------------------------------|
+| `serverimage`               | string                | Implemented | Server container image; defaults to application image                                |
+| `serverreplicas`            | integer               | Implemented | Server Deployment replica count                                                      |
+| `nodeSelector`              | map, or list of maps  | Implemented | Server pod node selection; a list makes one server Deployment per entry              |
+| `securityContext`           | object                | Implemented | Validated server container security context                                          |
+| `env`                       | list of name/value    | Implemented | Environment merged into server container                                             |
+| `remoteableenv`             | list of strings       | Implemented | Client env var names allowed onto the server                                         |
+| `encryption`                | boolean               | Implemented | AES-GCM with a controller-managed key; defaults to `true`                            |
+| `tls`                       | boolean               | Implemented | Mutual TLS with a controller-issued certificate                                      |
+| `networkPolicy`             | boolean               | Implemented | Same-namespace RPC ingress; defaults to `true`                                       |
+| `noserverdeployment`        | boolean               | Implemented | Skips server Deployment creation                                                     |
+| `networkPolicyAllowedCidrs` | list of strings       | Implemented | Off-cluster CIDRs also admitted to server pods                                       |
+| `shareable`                 | boolean (stage)       | Implemented | Server owns its config, identity, and account so joined clients keep it; needs `tls` |
+| `sharedworkload`            | string (stage)        | Implemented | Join that workload's shareable server as an owner; implies `noserverdeployment`      |
+| `placement`                 | string (stage)        | Implemented | `orchestrated`: a placement front instead of a server; needs `tls`                   |
+| `serverstages`              | list of stage objects | Implemented | Shared and per-client server stages                                                  |
+| `remoteablecm`              | string                | Implemented | ConfigMap name (required by controller)                                              |
+| `remoteableconts`           | list of strings       | Implemented | Container names to mutate (optional filter)                                          |
 
 ## Behavior Guarantees
 
