@@ -3,7 +3,7 @@ sidebar_position: 1
 title: Deployment Guide
 description: Infrastructure deployment and cluster configuration for the Physical AI Toolchain
 author: Microsoft Robotics-AI Team
-ms.date: 2026-10-15
+ms.date: 2026-12-07
 ms.topic: overview
 keywords:
   - deployment
@@ -29,6 +29,7 @@ End-to-end deployment of Azure infrastructure and Kubernetes services for the ro
 | [Cluster Operations](cluster-setup-advanced.md)                                                                   | Accessing OSMO, troubleshooting, and optional scripts                        |
 | [OSMO Upgrade](osmo-upgrade.md)                                                                                   | Staged upgrade of a pre-6.3 OSMO install to 6.3, with rollback               |
 | [Cleanup and Destroy](cleanup.md)                                                                                 | Remove cluster components and destroy Azure infrastructure                   |
+| [Arc Edge Hardware Verification](arc-edge-ci.md)                                                                  | Least-privilege CI Jobs on Azure Arc-enabled edge devices                    |
 | [Local OSMO Profile](https://github.com/microsoft/physical-ai-toolchain/blob/main/infrastructure/local/README.md) | Standalone OSMO, MLflow, and the dataviewer on a single-node K3s workstation |
 
 ## 📋 Deployment Order
