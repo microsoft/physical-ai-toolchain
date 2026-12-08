@@ -403,8 +403,11 @@ def test_e2e_infrastructure_skill_documents_actual_recovery_contracts() -> None:
     skill = (INFRASTRUCTURE_SKILL / "SKILL.md").read_text(encoding="utf-8")
 
     assert "requires working Key Vault data-plane access" in skill
-    assert "only for the OSMO admin password" in skill
-    assert "PostgreSQL and Managed Redis credentials still use `az keyvault secret show`" in skill
+    assert "only for the OSMO admin password" not in skill
+    assert (
+        "falls back to sensitive Terraform outputs for the OSMO admin password, PostgreSQL admin password, "
+        "and Managed Redis primary key"
+    ) in skill
     assert "Key Vault CSI mounts remain enabled" in skill
     assert "non-empty local Terraform state or a valid saved destroy context" in skill
     assert "active Azure subscription and live full resource-group ID" in skill
@@ -587,6 +590,57 @@ def test_e2e_infrastructure_preview_skips_unavailable_instance(tmp_path: Path) -
 
     assert result.returncode == 0, result.stderr
     assert "Instance: 002" in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("preset_subscription", "expect_initializer"),
+    [("subscription", False), ("other-subscription", True), (None, True)],
+)
+def test_e2e_infrastructure_skips_subscription_initializer_only_for_matching_preset(
+    tmp_path: Path, preset_subscription: str | None, expect_initializer: bool
+) -> None:
+    script = INFRASTRUCTURE_SKILL / "scripts" / "manage-e2e-infrastructure.sh"
+    repo_root, environment = _create_infrastructure_fixture(tmp_path)
+    (repo_root / "infrastructure" / "terraform" / "prerequisites" / "az-sub-init.sh").write_text(
+        'echo "az-sub-init sourced" >&2\nexport ARM_SUBSCRIPTION_ID="subscription"\n',
+        encoding="utf-8",
+    )
+    environment.pop("ARM_SUBSCRIPTION_ID", None)
+    if preset_subscription is not None:
+        environment["ARM_SUBSCRIPTION_ID"] = preset_subscription
+
+    result = subprocess.run(
+        ["bash", str(script), "deploy", "--repo-root", str(repo_root), "--config-preview"],
+        check=False,
+        cwd=REPO_ROOT,
+        env=environment,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert ("az-sub-init sourced" in result.stderr) is expect_initializer
+
+
+def test_e2e_infrastructure_creates_resource_group_with_configured_tags(tmp_path: Path) -> None:
+    script = INFRASTRUCTURE_SKILL / "scripts" / "manage-e2e-infrastructure.sh"
+    repo_root, environment = _create_infrastructure_fixture(tmp_path)
+    environment["FAKE_PLAN_FAILURES"] = "99"
+
+    subprocess.run(
+        ["bash", str(script), "deploy", "--repo-root", str(repo_root)],
+        check=False,
+        cwd=REPO_ROOT,
+        env=environment,
+        capture_output=True,
+        text=True,
+    )
+
+    command_log = Path(environment["FAKE_COMMAND_LOG"]).read_text(encoding="utf-8")
+    create_calls = [line for line in command_log.splitlines() if line.startswith("az group create ")]
+    assert len(create_calls) == 1, command_log
+    assert "--name rg-e2ebuildagent-dev-001" in create_calls[0]
+    assert "--tags Purpose=e2e-testing" in create_calls[0]
 
 
 def test_e2e_infrastructure_azure_api_failure_fails_closed(tmp_path: Path) -> None:

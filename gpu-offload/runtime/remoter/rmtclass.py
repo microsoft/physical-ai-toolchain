@@ -268,7 +268,12 @@ def allowallfunctions(cls, isserver):
     assert initfound, "No __init__ method found in remoted class"
     remoteableclass = not isserver
     singleinstanceclass = remoter.getparam("singleinstance", actclasskey + "/", actclasskey, False)
+    instantiateon = remoter.getparam("instantiateon", actclasskey + "/", actclasskey, [])
+    if not isinstance(instantiateon, list) or not all(isinstance(loc, str) for loc in instantiateon):
+        raise TypeError(f"instantiateon for {actclasskey} must be a list of locations")
     remotelocclass = remoter.getparam("remoteloc", actclasskey + "/", actclasskey, None)
+    if instantiateon and remotelocclass is not None:
+        raise ValueError(f"{actclasskey} cannot use both instantiateon and remoteloc")
     if remotelocclass is not None:
         remoter.setfixedlocs({actclasskey: remotelocclass})
     logger.info(
@@ -284,6 +289,9 @@ def allowallfunctions(cls, isserver):
     # class attributes
     cls.remoteable_rmt0bf = remoteableclass
     cls.singleinstance_rmt0bf = singleinstanceclass
+    cls.instantiateon_rmt0bf = tuple(instantiateon)
+    if instantiateon and singleinstanceclass and not isserver:
+        cls.__new__ = remoter.singleton_new
     if remoteableclass:
         cls.__getattribute__ = getattribute
         cls.__setattr__ = setattribute

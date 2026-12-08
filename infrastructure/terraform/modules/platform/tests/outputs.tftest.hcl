@@ -204,3 +204,28 @@ run "redis_null_when_disabled" {
     error_message = "redis output should be null when Redis is disabled"
   }
 }
+
+run "fallback_secret_outputs_null_when_disabled" {
+  command = plan
+
+  variables {
+    resource_prefix          = run.setup.resource_prefix
+    environment              = run.setup.environment
+    instance                 = run.setup.instance
+    location                 = run.setup.location
+    resource_group           = run.setup.resource_group
+    current_user_oid         = run.setup.current_user_oid
+    should_deploy_postgresql = false
+    should_deploy_redis      = false
+  }
+
+  assert {
+    condition     = output.postgresql_admin_password == null
+    error_message = "postgresql_admin_password output should be null when PostgreSQL is disabled"
+  }
+
+  assert {
+    condition     = output.redis_primary_key == null
+    error_message = "redis_primary_key output should be null when Redis is disabled"
+  }
+}

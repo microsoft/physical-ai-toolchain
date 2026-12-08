@@ -11,11 +11,21 @@
 
 locals {
   resource_group_name = coalesce(var.resource_group_name, "rg-${var.resource_prefix}-${var.environment}-${var.instance}")
-  current_user_oid    = try(msgraph_resource_action.current_user[0].output.oid, null)
+
+  // Plan-time-known: true when any operator role assignment needs a principal ID
+  needs_operator_oid = (
+    var.should_add_current_user_key_vault_admin ||
+    var.should_add_current_user_storage_blob ||
+    var.should_deploy_grafana ||
+    (var.should_deploy_aks && var.should_assign_cluster_admin)
+  )
+  should_lookup_current_user = local.needs_operator_oid && var.operator_principal_id == null
+
+  current_user_oid = var.operator_principal_id != null ? var.operator_principal_id : try(msgraph_resource_action.current_user[0].output.oid, null)
 }
 
 resource "msgraph_resource_action" "current_user" {
-  count = var.should_add_current_user_key_vault_admin ? 1 : 0
+  count = local.should_lookup_current_user ? 1 : 0
 
   method       = "GET"
   resource_url = "me"
@@ -74,7 +84,7 @@ module "platform" {
   instance        = var.instance
   resource_group  = local.resource_group
 
-  // Current user OID for role assignments (from Microsoft Graph)
+  // Operator principal for role assignments (operator_principal_id or Microsoft Graph /me)
   current_user_oid = local.current_user_oid
 
   // Networking configuration
@@ -165,8 +175,9 @@ module "sil" {
   location        = var.location
   resource_group  = local.resource_group
 
-  // Current user OID for cluster admin role assignments (from Microsoft Graph)
-  current_user_oid = local.current_user_oid
+  // Operator principal for cluster admin role assignments (operator_principal_id or Microsoft Graph /me)
+  current_user_oid            = local.current_user_oid
+  should_assign_cluster_admin = var.should_assign_cluster_admin
 
   // Dependencies from platform module (passed as typed objects)
   virtual_network                 = module.platform.virtual_network

@@ -4,6 +4,7 @@ import enum
 import logging
 import secrets
 import socket
+import ssl
 import threading
 import time
 from collections.abc import Callable
@@ -22,7 +23,10 @@ class MsgType(enum.Enum):
     Data = 1
 
 
+# process-wide default transport key; every Messenger copies it at construction unless a key
+# is given for that connection, so peers with different keys can share one process
 msgkey: bytes | None = None
+_PROCESS_KEY = object()  # sentinel: "use the process-wide key at construction time"
 noncelen = 12  # length of nonce for AESGCM
 _FRAME_VERSION = 1
 _TIMESTAMP_BYTES = 8
@@ -85,6 +89,11 @@ else:
 
 def sendallmsg(sock: socket.socket, buffers: list[bytes | memoryview]) -> int:
     views = [memoryview(buffer) for buffer in buffers if len(buffer) > 0]
+    if isinstance(sock, ssl.SSLSocket):
+        # TLS sockets carry no sendmsg; one sendall keeps the frame in order under the send lock
+        data = b"".join(views)
+        sock.sendall(data)
+        return len(data)
     senttotal = 0
 
     while views:
@@ -185,7 +194,11 @@ class Messenger:
         initfn: Callable[[Messenger, str], None] | None = None,
         handlefn: Callable[[bytes, Messenger, str], None] | None = None,
         closefn: Callable[[Messenger, str], None] | None = None,
+        *,
+        msgkey: bytes | object | None = _PROCESS_KEY,
     ):
+        # the AES-GCM key for this connection; None sends and expects plaintext frames
+        self.msgkey: bytes | None = globals()["msgkey"] if msgkey is _PROCESS_KEY else msgkey  # type: ignore[assignment]
         # heartbeat message
         self.heartbeat = int.to_bytes(MsgType.Heartbeat.value, 1, "big")  # for 1 byte, endian doesn't really matter
         self.data = int.to_bytes(MsgType.Data.value, 1, "big")
@@ -231,8 +244,8 @@ class Messenger:
                 self.close()
 
     def senddata(self, data: bytes) -> bool:
-        if msgkey is not None:
-            data = encryptMessage(data, msgkey)
+        if self.msgkey is not None:
+            data = encryptMessage(data, self.msgkey)
             logger.debug(f"Encrypted message for {self.ep} of length {len(data)} plus header length {len(self.data)}")
         logger.debug(f"Sending data message to {self.ep} of length {len(data)}")
         with self.sendlock:
@@ -300,8 +313,8 @@ class Messenger:
                     logger.debug(f"Received heartbeat from {self.ep}")
                 elif msgtype == self.data:
                     data = msg[1:]
-                    if msgkey is not None:
-                        data = decryptMessage(data, msgkey)
+                    if self.msgkey is not None:
+                        data = decryptMessage(data, self.msgkey)
                         if data is None:
                             logger.warning(
                                 f"Failed to decrypt message from {self.ep} -- closing connection", color="yellow"

@@ -40,6 +40,8 @@ type InfraOutputs struct {
 	Redis                      any            `output:"redis"`
 	OsmoWorkloadIdentity       map[string]any `output:"osmo_workload_identity"`
 	OsmoAdminPassword          any            `output:"osmo_admin_password"`
+	PostgresqlAdminPassword    any            `output:"postgresql_admin_password"`
+	RedisPrimaryKey            any            `output:"redis_primary_key"`
 	Dataviewer                 any            `output:"dataviewer"`
 }
 

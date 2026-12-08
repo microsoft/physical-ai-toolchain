@@ -96,3 +96,36 @@ secret name used by cert-manager and the built-in generated TLS flow.
 {{- printf "%s-mutate-tls" (include "gpu-offload.fullname" .) -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+Orchestrator access to the namespaces it places workloads in: it reads client
+workloads and their offload config, and creates servers with their own config,
+identity, account and network policy. Granted cluster-wide by a ClusterRole, or
+per namespace by a Role when orchestrator.namespaces is set.
+*/}}
+{{- define "gpu-offload.orchestrator.workloadRules" -}}
+# read client workloads and their offload config; find server pods and their addresses
+- apiGroups: [""]
+  resources: [configmaps, pods, secrets, serviceaccounts]
+  verbs: [get, list, watch]
+- apiGroups: [apps]
+  resources: [deployments, statefulsets]
+  verbs: [get, list, watch]
+- apiGroups: [batch]
+  resources: [jobs]
+  verbs: [get]
+# servers it starts, with their own config, identity, account, and network policy
+- apiGroups: [apps]
+  resources: [deployments]
+  verbs: [create, delete, patch]
+- apiGroups: [""]
+  resources: [configmaps, secrets, serviceaccounts]
+  verbs: [create, patch]
+# the server's role grants only pods get/list/watch, which this account holds
+- apiGroups: [rbac.authorization.k8s.io]
+  resources: [roles, rolebindings]
+  verbs: [create, get]
+- apiGroups: [networking.k8s.io]
+  resources: [networkpolicies]
+  verbs: [create, delete, get, patch]
+{{- end -}}

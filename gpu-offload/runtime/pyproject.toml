@@ -20,9 +20,32 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = [
-    "pytest==9.2.0",
+# zenoh:// locations (remoter.msgzenoh): connections through a Zenoh router, for servers
+# that are not reachable from their clients; keep in step with the router image tag
+zenoh = [
+    "eclipse-zenoh==1.10.1",
 ]
+# batched shared-policy serving (remoter.batching, remoter.adapters) needs torch; the
+# workload image already carries the framework's own torch, so it is not a base dependency
+batching = [
+    "numpy==2.2.6",
+    "torch==2.11.0",
+]
+test = [
+    "eclipse-zenoh==1.10.1",
+    "numpy==2.2.6",
+    "pytest==9.2.0",
+    "torch==2.11.0",
+]
+
+# tests and local development resolve torch from the CPU index to keep the environment small
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["remoter"]

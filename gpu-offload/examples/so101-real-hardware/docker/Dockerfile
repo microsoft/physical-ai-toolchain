@@ -43,6 +43,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /opt/lerobot
 
 COPY --chown=lerobot:lerobot pyproject.toml uv.lock ./
+COPY --from=runtime / /runtime/
 
 RUN chown lerobot:lerobot /opt/lerobot
 
@@ -53,16 +54,15 @@ RUN uv sync --locked --no-cache
 USER root
 
 COPY --from=runtime / /opt/xavier/offload/runtime/
-COPY docker/sitecustomize.py /opt/xavier/sitecustomize.py
-COPY docker/raw_observation_inference.py /opt/xavier/lerobot/diagnostics/raw_observation_inference.py
 COPY docker/rollout_timing.py /opt/xavier/lerobot/diagnostics/rollout_timing.py
 COPY docker/synthetic_inference_benchmark.py /opt/xavier/lerobot/diagnostics/synthetic_inference_benchmark.py
+COPY docker/batched_inference_benchmark.py /opt/xavier/lerobot/diagnostics/batched_inference_benchmark.py
 COPY --chown=lerobot:lerobot scripts/ /opt/xavier/lerobot/scripts/
 COPY docker/entrypoint.sh /usr/local/bin/lerobot-entrypoint
 
 RUN uv pip install \
       --python /opt/lerobot/.venv/bin/python \
-      /opt/xavier/offload/runtime \
+      "/opt/xavier/offload/runtime[zenoh]" \
     && if [ "${TARGETARCH}" = "arm64" ]; then \
       uv pip install \
         --python /opt/lerobot/.venv/bin/python \
@@ -70,7 +70,7 @@ RUN uv pip install \
         "torch==${ARM64_TORCH_VERSION}" \
         "torchvision==${ARM64_TORCHVISION_VERSION}"; \
     fi \
-    && cp /opt/xavier/sitecustomize.py \
+    && cp /opt/xavier/offload/runtime/remoter/sitecustomizer.py \
       "$(/opt/lerobot/.venv/bin/python -c 'import site; print(site.getsitepackages()[0])')/sitecustomize.py" \
     && chmod +x /usr/local/bin/lerobot-entrypoint \
       /opt/xavier/lerobot/scripts/*.sh

@@ -24,12 +24,16 @@
       "id": "gpu-offload-controller",
       "sources": [
         { "path": "gpu-offload/controller/Containerfile", "from": 0 },
-        { "path": "gpu-offload/controller/Containerfile.local", "from": 0 }
+        { "path": "gpu-offload/controller/Containerfile.local", "from": 0 },
+        { "path": "gpu-offload/orchestrator/Containerfile", "from": 0 }
       ]
     },
     {
       "id": "gpu-offload-first-run-client",
-      "sources": [{ "path": "gpu-offload/examples/first-run/Containerfile", "from": 1 }]
+      "sources": [
+        { "path": "gpu-offload/examples/first-run/Containerfile", "from": 1 },
+        { "path": "gpu-offload/runtime/tests/kubernetes/Containerfile", "from": 1 }
+      ]
     },
     {
       "id": "gpu-offload-ur10e-client",

@@ -1,0 +1,1284 @@
+# Changes to LightwheelAI/leisaac (https://github.com/LightwheelAI/leisaac, Apache License
+# 2.0) at ef16f985e3bb2bf6f3012d0a40c2ca5c17c31cb6, made for the Xavier tutorial's SmolVLA
+# lift-cube fine-tune. The patched files remain under leisaac's Apache 2.0 license; see
+# its LICENSE. scripts/build_leisaac_image.sh applies this to a clean checkout of that commit.
+# Among other things they add the LEISAAC_CUBE_SCALE, LEISAAC_LIFT_THRESHOLD and
+# LEISAAC_DISABLE_RANDOMIZATION knobs the SmolVLA cube checkpoint was evaluated with.
+# Applied by scripts/build_leisaac_image.sh; git apply skips these leading comment lines.
+diff --git a/scripts/environments/teleoperation/teleop_se3_agent.py b/scripts/environments/teleoperation/teleop_se3_agent.py
+index 573738f..772a39f 100644
+--- a/scripts/environments/teleoperation/teleop_se3_agent.py
++++ b/scripts/environments/teleoperation/teleop_se3_agent.py
+@@ -16,7 +16,7 @@ import signal
+ from isaaclab.app import AppLauncher
+ 
+ # add argparse arguments
+-parser = argparse.ArgumentParser(description="leisaac teleoperation for leisaac environments.")
++parser = argparse.ArgumentParser(description="leisaac teleoperation for leisaac environments.", formatter_class=argparse.ArgumentDefaultsHelpFormatter)
+ parser.add_argument("--num_envs", type=int, default=1, help="Number of environments to simulate.")
+ parser.add_argument(
+     "--teleop_device",
+@@ -24,6 +24,7 @@ parser.add_argument(
+     default="keyboard",
+     choices=[
+         "keyboard",
++        "keyboard_server",
+         "gamepad",
+         "so101leader",
+         "bi-so101leader",
+@@ -64,6 +65,7 @@ parser.add_argument(
+ )
+ 
+ parser.add_argument("--recalibrate", action="store_true", help="recalibrate SO101-Leader or Bi-SO101Leader")
++parser.add_argument("--zmq_port", type=int, default=5556, help="ZMQ port for keyboard_server teleop device.")
+ parser.add_argument("--quality", action="store_true", help="whether to enable quality render mode.")
+ parser.add_argument("--use_lerobot_recorder", action="store_true", help="whether to use lerobot recorder.")
+ parser.add_argument("--lerobot_dataset_repo_id", type=str, default=None, help="Lerobot Dataset repository ID.")
+@@ -185,6 +187,42 @@ def main():  # noqa: C901
+     # recorder preprocess & manual success terminate preprocess
+     if args_cli.record:
+         if args_cli.use_lerobot_recorder:
++            # Auto-detect existing lerobot dataset and switch to resume mode
++            if not args_cli.resume and args_cli.lerobot_dataset_repo_id:
++                lerobot_cache_dir = os.path.join(
++                    os.path.expanduser("~"),
++                    ".cache",
++                    "huggingface",
++                    "lerobot",
++                    args_cli.lerobot_dataset_repo_id,
++                )
++                if os.path.isdir(lerobot_cache_dir) and os.path.isfile(
++                    os.path.join(lerobot_cache_dir, "meta", "info.json")
++                ):
++                    # Verify the dataset is complete enough to resume
++                    tasks_parquet = os.path.join(
++                        lerobot_cache_dir, "meta", "tasks.parquet"
++                    )
++                    episodes_dir = os.path.join(
++                        lerobot_cache_dir, "meta", "episodes"
++                    )
++                    has_episodes = os.path.isdir(episodes_dir) and any(
++                        f.endswith(".parquet")
++                        for f in os.listdir(episodes_dir)
++                    )
++                    if os.path.isfile(tasks_parquet) and has_episodes:
++                        print(
++                            f"[INFO] Existing lerobot dataset found at {lerobot_cache_dir} — auto-resuming."
++                        )
++                        args_cli.resume = True
++                    else:
++                        import shutil
++
++                        print(
++                            f"[WARN] Incomplete lerobot dataset at {lerobot_cache_dir} "
++                            "(missing tasks.parquet or episodes) — removing and starting fresh."
++                        )
++                        shutil.rmtree(lerobot_cache_dir)
+             if args_cli.resume:
+                 env_cfg.recorders.dataset_export_mode = EnhanceDatasetExportMode.EXPORT_SUCCEEDED_ONLY_RESUME
+             else:
+@@ -241,6 +279,12 @@ def main():  # noqa: C901
+         from leisaac.devices import SO101Keyboard
+ 
+         teleop_interface = SO101Keyboard(env, sensitivity=args_cli.sensitivity)
++    elif args_cli.teleop_device == "keyboard_server":
++        from leisaac.devices import SO101KeyboardServer
++
++        teleop_interface = SO101KeyboardServer(
++            env, sensitivity=args_cli.sensitivity, zmq_port=args_cli.zmq_port
++        )
+     elif args_cli.teleop_device == "gamepad":
+         from leisaac.devices import SO101Gamepad
+ 
+@@ -299,10 +343,127 @@ def main():  # noqa: C901
+     env.reset()
+     teleop_interface.reset()
+ 
++    # --- Bind viewport cameras after env creation (cameras are created dynamically) ---
++    try:
++        import omni.ui
++        from omni.kit.viewport.utility import get_viewport_from_window_name
++
++        # Determine camera prim paths based on task type
++        if "BiArm" in task_name:
++            cam1_path = "/World/envs/env_0/Right_Robot/base/top_camera"
++            cam2_path = "/World/envs/env_0/Left_Robot/gripper/left_wrist_camera"
++        elif "LeKiwi" in task_name:
++            cam1_path = "/World/envs/env_0/Robot/base/front_camera"
++            cam2_path = "/World/envs/env_0/Robot/gripper/wrist_camera"
++        else:
++            # Single-arm tasks (lift_cube, pick_orange, etc.)
++            cam1_path = "/World/envs/env_0/Robot/base/front_camera"
++            cam2_path = "/World/envs/env_0/Robot/gripper/wrist_camera"
++
++        # Viewport 1 (main) -> front/top camera
++        vp1 = get_viewport_from_window_name("Viewport")
++        if vp1 is not None:
++            vp1.set_active_camera(cam1_path)
++            print(f"[INFO] Viewport 1 bound to: {cam1_path}")
++
++        # Create Viewport 2, dock it side-by-side with the main viewport, then bind camera
++        vp2 = get_viewport_from_window_name("Viewport 2")
++        vp2_window = None
++        if vp2 is None:
++            try:
++                from omni.kit.viewport.window import ViewportWindow
++
++                vp2_window = ViewportWindow("Viewport 2", width=640, height=480)
++                vp2 = vp2_window.viewport_api
++                print("[INFO] Created Viewport 2 window programmatically.")
++            except Exception as e:
++                print(f"[WARN] Could not create Viewport 2: {e}")
++        if vp2 is not None:
++            vp2.set_active_camera(cam2_path)
++            print(f"[INFO] Viewport 2 bound to: {cam2_path}")
++
++        # Dock Viewport 2 to the RIGHT of the main Viewport (side-by-side, 50/50 split)
++        # Then hide all non-viewport panels so the camera feeds fill the window
++        async def _dock_and_maximize_viewports():
++            """Dock after a few frames so the window is fully registered, then hide other panels."""
++            import omni.kit.app
++
++            for _ in range(5):
++                await omni.kit.app.get_app().next_update_async()
++            main_vp_win = omni.ui.Workspace.get_window("Viewport")
++            vp2_win = omni.ui.Workspace.get_window("Viewport 2")
++            if main_vp_win and vp2_win:
++                vp2_win.dock_in(main_vp_win, omni.ui.DockPosition.RIGHT, 0.5)
++                print(
++                    "[INFO] Viewport 2 docked to the right of Viewport 1 (side-by-side)."
++                )
++            else:
++                print(f"[WARN] Could not dock: main_vp={main_vp_win}, vp2={vp2_win}")
++
++            # Hide all non-viewport panels so the camera feeds fill the entire window
++            panels_to_hide = [
++                "Property",
++                "Stage",
++                "Console",
++                "Content",
++                "Content Browser",
++                "Layer",
++                "Render Settings",
++                "Toolbar",
++                "Status Bar",
++                "Flow",
++                "Semantics Schema Editor",
++            ]
++            for panel_name in panels_to_hide:
++                try:
++                    omni.ui.Workspace.show_window(panel_name, False)
++                except Exception:
++                    pass  # panel may not exist
++
++            # Wait a frame then try to hide any remaining visible non-viewport windows
++            await omni.kit.app.get_app().next_update_async()
++            try:
++                all_windows = omni.ui.Workspace.get_windows()
++                for win in all_windows:
++                    title = win.title
++                    if title not in ("Viewport", "Viewport 2") and win.visible:
++                        win.visible = False
++            except Exception:
++                pass
++
++            print("[INFO] Non-viewport panels hidden — camera feeds maximized.")
++
++        import asyncio
++
++        asyncio.ensure_future(_dock_and_maximize_viewports())
++
++    except ImportError as e:
++        print(
++            f"[WARN] omni.kit.viewport.utility not available — skipping viewport camera binding: {e}"
++        )
++
+     resume_recorded_demo_count = 0
+     if args_cli.record and args_cli.resume:
+-        resume_recorded_demo_count = env.recorder_manager._dataset_file_handler.get_num_episodes()
+-        print(f"Resume recording from existing dataset file with {resume_recorded_demo_count} demonstrations.")
++        if args_cli.use_lerobot_recorder:
++            # LeRobot datasets track episodes via the dataset object
++            try:
++                resume_recorded_demo_count = (
++                    env.recorder_manager._dataset_file_handler._lerobot_dataset.num_episodes
++                )
++                print(
++                    f"Resume recording from existing lerobot dataset with {resume_recorded_demo_count} episodes."
++                )
++            except Exception:
++                print(
++                    "[WARN] Could not determine existing episode count from lerobot dataset."
++                )
++        else:
++            resume_recorded_demo_count = (
++                env.recorder_manager._dataset_file_handler.get_num_episodes()
++            )
++            print(
++                f"Resume recording from existing dataset file with {resume_recorded_demo_count} demonstrations."
++            )
+     current_recorded_demo_count = resume_recorded_demo_count
+ 
+     start_record_state = False
+@@ -325,12 +486,26 @@ def main():  # noqa: C901
+                     dynamic_reset_gripper_effort_limit_sim(env, args_cli.teleop_device)
+                 actions = teleop_interface.advance()
+                 if should_reset_task_success:
+-                    print("Task Success!!!")
+                     should_reset_task_success = False
+-                    if args_cli.record:
+-                        manual_terminate(env, True)
++                    if not start_record_state:
++                        # Success signal is ignored whenever recording is inactive
++                        # (either recording was never started or it is currently paused/stopped).
++                        print(
++                            "[WARN] Recording is not active — ignoring success signal. "
++                            "Ensure recording is started (and not paused) before marking success."
++                        )
++                        should_reset_recording_instance = False
++                    else:
++                        print("Task Success!!!")
++                        if args_cli.record:
++                            manual_terminate(env, True)
+                 if should_reset_recording_instance:
+                     env.reset()
++                    # Keep the livestream responsive while episode data is saved to disk
++                    if args_cli.record and args_cli.use_lerobot_recorder:
++                        env.recorder_manager.wait_for_pending_save(
++                            render_fn=lambda: env.sim.render()
++                        )
+                     should_reset_recording_instance = False
+                     if start_record_state:
+                         if args_cli.record:
+@@ -381,6 +556,11 @@ def main():  # noqa: C901
+         signal.signal(signal.SIGINT, original_sigint_handler)
+         # finalize the recorder manager
+         if args_cli.record and hasattr(env.recorder_manager, "finalize"):
++            # If recording was in progress, save the current episode before finalizing
++            if start_record_state and hasattr(
++                env.recorder_manager, "save_current_episode"
++            ):
++                env.recorder_manager.save_current_episode()
+             env.recorder_manager.finalize()
+         # close the simulator
+         env.close()
+diff --git a/source/leisaac/leisaac/assets/robots/lerobot.py b/source/leisaac/leisaac/assets/robots/lerobot.py
+index 1d80101..94d39ce 100644
+--- a/source/leisaac/leisaac/assets/robots/lerobot.py
++++ b/source/leisaac/leisaac/assets/robots/lerobot.py
+@@ -13,10 +13,15 @@ SO101_FOLLOWER_CFG = ArticulationCfg(
+         usd_path=str(SO101_FOLLOWER_ASSET_PATH),
+         rigid_props=sim_utils.RigidBodyPropertiesCfg(
+             disable_gravity=False,
++            enable_gyroscopic_forces=True,
++        ),
++        collision_props=sim_utils.CollisionPropertiesCfg(
++            contact_offset=0.005,
++            rest_offset=0.0,
+         ),
+         articulation_props=sim_utils.ArticulationRootPropertiesCfg(
+             enabled_self_collisions=True,
+-            solver_position_iteration_count=4,
++            solver_position_iteration_count=12,
+             solver_velocity_iteration_count=4,
+             fix_root_link=True,
+         ),
+diff --git a/source/leisaac/leisaac/devices/__init__.py b/source/leisaac/leisaac/devices/__init__.py
+index d6f1a75..dd0bb7d 100644
+--- a/source/leisaac/leisaac/devices/__init__.py
++++ b/source/leisaac/leisaac/devices/__init__.py
+@@ -1,5 +1,5 @@
+ from .device_base import DeviceBase
+ from .gamepad import SO101Gamepad
+-from .keyboard import SO101Keyboard
++from .keyboard import SO101Keyboard, SO101KeyboardServer
+ from .lekiwi import LeKiwiGamepad, LeKiwiKeyboard, LeKiwiLeader
+ from .lerobot import BiSO101Leader, SO101Leader
+diff --git a/source/leisaac/leisaac/devices/action_process.py b/source/leisaac/leisaac/devices/action_process.py
+index d03cd2d..64b922e 100644
+--- a/source/leisaac/leisaac/devices/action_process.py
++++ b/source/leisaac/leisaac/devices/action_process.py
+@@ -19,7 +19,7 @@ def init_action_cfg(action_cfg, device):
+             joint_names=["gripper"],
+             scale=1.0,
+         )
+-    elif device in ["keyboard", "gamepad", "lekiwi-keyboard", "lekiwi-gamepad"]:
++    elif device in ["keyboard", "keyboard_server", "gamepad", "lekiwi-keyboard", "lekiwi-gamepad"]:
+         action_cfg.arm_action = mdp.DifferentialInverseKinematicsActionCfg(
+             asset_name="robot",
+             joint_names=["shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll"],
+@@ -126,7 +126,7 @@ def preprocess_device_action(action: dict[str, Any], teleop_device) -> torch.Ten
+         processed_action = convert_action_from_so101_leader(
+             action["joint_state"], action["motor_limits"], teleop_device
+         )
+-    elif action.get("keyboard") is not None or action.get("gamepad") is not None:
++    elif action.get("keyboard") is not None or action.get("keyboard_server") is not None or action.get("gamepad") is not None:
+         processed_action = torch.zeros(teleop_device.env.num_envs, 8, device=teleop_device.env.device)
+         processed_action[:, :] = action["joint_state"]
+     elif action.get("bi_so101_leader") is not None:
+diff --git a/source/leisaac/leisaac/devices/keyboard/__init__.py b/source/leisaac/leisaac/devices/keyboard/__init__.py
+index 83a9d80..0b7743b 100644
+--- a/source/leisaac/leisaac/devices/keyboard/__init__.py
++++ b/source/leisaac/leisaac/devices/keyboard/__init__.py
+@@ -1 +1,2 @@
+ from .so101_keyboard import SO101Keyboard
++from .so101_keyboard_server import SO101KeyboardServer
+diff --git a/source/leisaac/leisaac/devices/keyboard/so101_keyboard_server.py b/source/leisaac/leisaac/devices/keyboard/so101_keyboard_server.py
+new file mode 100644
+index 0000000..cf8a712
+--- /dev/null
++++ b/source/leisaac/leisaac/devices/keyboard/so101_keyboard_server.py
+@@ -0,0 +1,288 @@
++"""SO101 Keyboard Server — receives key events from a remote SO101KeyboardClient over ZMQ.
++
++This replaces the carb-based keyboard listener so that keypresses can be
++captured in an external terminal (where stdin is available) and forwarded
++to the Isaac Sim process over a TCP socket.
++
++Protocol (JSON over ZMQ REQ/REP):
++    Client -> Server:
++        { "type": "key_event", "event_type": "press"|"release", "key": "<KEY_NAME>" }
++    Server -> Client:
++        { "status": "ok" }
++"""
++
++import json
++import threading
++
++import numpy as np
++import zmq
++
++from ..device_base import Device
++
++
++class SO101KeyboardServer(Device):
++    """A networked keyboard controller for SO101 single arm.
++
++    Listens on a ZMQ PULL socket for key events sent by the companion
++    ``SO101KeyboardClient`` script.  The public API is identical to
++    ``SO101Keyboard`` so it can be used as a drop-in replacement.
++
++    Args:
++        env: The Isaac Lab environment.
++        sensitivity: Sensitivity multiplier for movements.
++        port: ZMQ TCP port to listen on.
++    """
++
++    def __init__(self, env, sensitivity: float = 1.0, zmq_port: int = 5556):
++        # We need to set up sensitivity and key bindings *before* calling
++        # super().__init__() because the parent constructor calls
++        # _add_device_control_description() which may reference them.
++        self.pos_sensitivity = 0.01 * sensitivity
++        self.joint_sensitivity = 0.15 * sensitivity
++        self.rot_sensitivity = 0.15 * sensitivity
++
++        self._create_key_bindings()
++
++        # command buffer (dx, dy, dz, droll, dpitch, dyaw, d_shoulder_pan, d_gripper)
++        self._delta_action = np.zeros(8)
++        # Track currently held movement keys for display
++        self._held_keys: set[str] = set()
++
++        # Call parent – this sets up carb keyboard (which we'll mostly ignore)
++        super().__init__(env, "keyboard_server")
++
++        # initialize the target frame (same as SO101Keyboard)
++        self.asset_name = "robot"
++        self.robot_asset = self.env.scene[self.asset_name]
++        self.target_frame = "gripper"
++        body_idxs, _ = self.robot_asset.find_bodies(self.target_frame)
++        self.target_frame_idx = body_idxs[0]
++
++        # ---------- ZMQ setup ----------
++        self._zmq_port = zmq_port
++        self._zmq_ctx = zmq.Context()
++        self._zmq_sock = self._zmq_ctx.socket(zmq.PULL)
++        try:
++            self._zmq_sock.bind(f"tcp://*:{zmq_port}")
++        except zmq.error.ZMQError as e:
++            msg = (
++                f"[SO101KeyboardServer] Failed to bind ZMQ socket on tcp://*:{zmq_port}. "
++                "The port may already be in use or you may not have permission to bind to it.\n"
++                "Suggestions:\n"
++                f"  - Check if another SO101KeyboardServer or other process is using port {zmq_port}.\n"
++                "  - Try creating SO101KeyboardServer with a different 'zmq_port' value.\n"
++                "  - Use your OS tools (e.g., 'lsof -i', 'netstat', or 'ss') to inspect port usage."
++            )
++            raise RuntimeError(msg) from e
++        # Use a poller so we can do non-blocking receives
++        self._zmq_poller = zmq.Poller()
++        self._zmq_poller.register(self._zmq_sock, zmq.POLLIN)
++
++        self._lock = threading.Lock()
++
++        print(
++            f"[SO101KeyboardServer] Listening for keyboard events on tcp://*:{zmq_port}",
++            flush=True,
++        )
++
++    # ------------------------------------------------------------------
++    # Display
++    # ------------------------------------------------------------------
++    def _add_device_control_description(self):
++        self._display_controls_table.add_row(["W", "forward"])
++        self._display_controls_table.add_row(["S", "backward"])
++        self._display_controls_table.add_row(["A", "left"])
++        self._display_controls_table.add_row(["D", "right"])
++        self._display_controls_table.add_row(["Q", "up"])
++        self._display_controls_table.add_row(["E", "down"])
++        self._display_controls_table.add_row(["J", "rotate_left"])
++        self._display_controls_table.add_row(["L", "rotate_right"])
++        self._display_controls_table.add_row(["K", "rotate_up"])
++        self._display_controls_table.add_row(["I", "rotate_down"])
++        self._display_controls_table.add_row(["U", "gripper_open"])
++        self._display_controls_table.add_row(["O", "gripper_close"])
++        self._display_controls_table.add_row(["P", "print joint snapshot"])
++        self._display_controls_table.add_row(["==========", "=========="])
++        self._display_controls_table.add_row(["", "(via remote client)"])
++
++    # ------------------------------------------------------------------
++    # Key bindings (identical to SO101Keyboard)
++    # ------------------------------------------------------------------
++    def _create_key_bindings(self):
++        self._ACTION_DELTA_MAPPING = {
++            "forward": np.asarray([0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0])
++            * self.pos_sensitivity,
++            "backward": np.asarray([0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0])
++            * self.pos_sensitivity,
++            "left": np.asarray([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0])
++            * self.joint_sensitivity,
++            "right": np.asarray([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0])
++            * self.joint_sensitivity,
++            "up": np.asarray([1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
++            * self.pos_sensitivity
++            * 5,
++            "down": np.asarray([-1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
++            * self.pos_sensitivity
++            * 5,
++            "rotate_up": np.asarray([0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0])
++            * self.rot_sensitivity,
++            "rotate_down": np.asarray([0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0])
++            * self.rot_sensitivity,
++            "rotate_left": np.asarray([0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0])
++            * self.rot_sensitivity,
++            "rotate_right": np.asarray([0.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0])
++            * self.rot_sensitivity,
++            "gripper_open": np.asarray([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0])
++            * self.joint_sensitivity,
++            "gripper_close": np.asarray([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0])
++            * self.joint_sensitivity,
++        }
++        self._INPUT_KEY_MAPPING = {
++            "W": "forward",
++            "S": "backward",
++            "A": "left",
++            "D": "right",
++            "Q": "up",
++            "E": "down",
++            "K": "rotate_up",
++            "I": "rotate_down",
++            "J": "rotate_left",
++            "L": "rotate_right",
++            "U": "gripper_open",
++            "O": "gripper_close",
++        }
++
++    # ------------------------------------------------------------------
++    # ZMQ message processing (called every advance())
++    # ------------------------------------------------------------------
++    def _poll_zmq(self):
++        """Drain all pending ZMQ messages and apply them to _delta_action."""
++        while True:
++            socks = dict(self._zmq_poller.poll(timeout=0))  # non-blocking
++            if self._zmq_sock not in socks:
++                break
++            raw = self._zmq_sock.recv(zmq.NOBLOCK)
++            try:
++                msg = json.loads(raw)
++            except json.JSONDecodeError:
++                continue
++            self._handle_remote_key_event(msg)
++
++    def _handle_remote_key_event(self, msg: dict):
++        """Process a single key event message from the client."""
++        key = msg.get("key", "").upper()
++        event_type = msg.get("event_type", "")
++
++        # Handle control keys (B, R, N) the same way the parent does
++        if event_type == "press":
++            if key == "B":
++                self._started = True
++                self._reset_state = False
++            elif key == "R":
++                self._started = False
++                self._reset_state = True
++                if "R" in self._additional_callbacks:
++                    self._additional_callbacks["R"]()
++            elif key == "N":
++                self._started = False
++                self._reset_state = True
++                if "N" in self._additional_callbacks:
++                    self._additional_callbacks["N"]()
++            # Movement keys
++            elif key == "P":
++                self._print_joint_snapshot()
++            elif key in self._INPUT_KEY_MAPPING:
++                with self._lock:
++                    self._delta_action += self._ACTION_DELTA_MAPPING[
++                        self._INPUT_KEY_MAPPING[key]
++                    ]
++                    self._held_keys.add(key)
++        elif event_type == "release":
++            if key in self._INPUT_KEY_MAPPING:
++                with self._lock:
++                    self._delta_action -= self._ACTION_DELTA_MAPPING[
++                        self._INPUT_KEY_MAPPING[key]
++                    ]
++                    self._held_keys.discard(key)
++
++    # ------------------------------------------------------------------
++    # Overrides from SO101Keyboard / Device
++    # ------------------------------------------------------------------
++    def _on_keyboard_event(self, event, *args, **kwargs):
++        """Ignore carb keyboard events — all input comes via ZMQ from the remote client."""
++        pass
++
++    def get_device_state(self):
++        with self._lock:
++            return self._convert_delta_from_frame(self._delta_action)
++
++    def reset(self):
++        with self._lock:
++            self._delta_action[:] = 0.0
++
++    def advance(self):
++        # Drain any pending remote key events before computing the action
++        self._poll_zmq()
++        with self._lock:
++            if not np.allclose(self._delta_action, 0.0):
++                keys_str = "+".join(sorted(self._held_keys)) if self._held_keys else "(none)"
++                print(
++                    f"[SO101KeyboardServer] keys: {keys_str}  delta_action: {self._delta_action} | started={self._started}",
++                    flush=True,
++                )
++        if not self._started:
++            print("[SO101KeyboardServer] Not started yet — press 'B' to begin control", flush=True)
++        result = super().advance()
++        return result
++
++    # ------------------------------------------------------------------
++    # Joint snapshot (for defining waypoints)
++    # ------------------------------------------------------------------
++    _JOINT_LIMITS = {
++        "shoulder_pan": (-110.0, 110.0, -100.0, 100.0),
++        "shoulder_lift": (-100.0, 100.0, -100.0, 100.0),
++        "elbow_flex": (-100.0, 90.0, -100.0, 100.0),
++        "wrist_flex": (-95.0, 95.0, -100.0, 100.0),
++        "wrist_roll": (-160.0, 160.0, -100.0, 100.0),
++        "gripper": (-10.0, 100.0, 0.0, 100.0),
++    }
++
++    def _print_joint_snapshot(self):
++        """Print current joint positions in WAYPOINT_POSITIONS dict format."""
++        joint_pos = self.robot_asset.data.joint_pos[0].cpu().numpy()
++        joint_names = self.robot_asset.joint_names
++
++        motor_vals = {}
++        for name, (usd_lo, usd_hi, motor_lo, motor_hi) in self._JOINT_LIMITS.items():
++            # Match joint name (asset names may have prefixes)
++            idx = None
++            for i, jn in enumerate(joint_names):
++                if jn.endswith(name) or name in jn:
++                    idx = i
++                    break
++            if idx is None:
++                continue
++            deg = float(np.degrees(joint_pos[idx]))
++            motor_val = (deg - usd_lo) / (usd_hi - usd_lo) * (
++                motor_hi - motor_lo
++            ) + motor_lo
++            motor_vals[name] = round(motor_val, 1)
++
++        print("\n" + "=" * 60, flush=True)
++        print("WAYPOINT SNAPSHOT — paste into WAYPOINT_POSITIONS:", flush=True)
++        print("=" * 60, flush=True)
++        print("    Waypoint.YOUR_NAME: {", flush=True)
++        for name in self._JOINT_LIMITS:
++            if name in motor_vals:
++                print(f'        "{name}.pos": {motor_vals[name]},', flush=True)
++        print("    },", flush=True)
++        print("=" * 60 + "\n", flush=True)
++
++    def __del__(self):
++        """Clean up ZMQ resources."""
++        try:
++            self._zmq_sock.close(linger=0)
++            self._zmq_ctx.term()
++        except Exception:
++            pass
++        super().__del__()
+diff --git a/source/leisaac/leisaac/enhance/datasets/lerobot_dataset_handler.py b/source/leisaac/leisaac/enhance/datasets/lerobot_dataset_handler.py
+index 5bdc216..f6a1ebd 100644
+--- a/source/leisaac/leisaac/enhance/datasets/lerobot_dataset_handler.py
++++ b/source/leisaac/leisaac/enhance/datasets/lerobot_dataset_handler.py
+@@ -1,5 +1,7 @@
+ import copy
++import shutil
+ 
++import numpy as np
+ from isaaclab.utils import configclass
+ from isaaclab.utils.datasets.dataset_file_handler_base import DatasetFileHandlerBase
+ from isaaclab.utils.datasets.episode_data import EpisodeData
+@@ -33,6 +35,7 @@ class LeRobotDatasetHandler(DatasetFileHandlerBase):
+         if resume:
+             self._lerobot_dataset = LeRobotDataset(
+                 repo_id=self._cfg.repo_id,
++                local_files_only=True,
+             )
+         else:
+             self._lerobot_dataset = LeRobotDataset.create(
+@@ -46,6 +49,7 @@ class LeRobotDatasetHandler(DatasetFileHandlerBase):
+     def open(self, file_path: str, mode: str = "r"):
+         self._lerobot_dataset = LeRobotDataset(
+             repo_id=self._cfg.repo_id,
++            local_files_only=True,
+         )
+ 
+     def get_env_name(self) -> str | None:
+@@ -54,10 +58,60 @@ class LeRobotDatasetHandler(DatasetFileHandlerBase):
+     def add_frame(self, frame: dict):
+         self._lerobot_dataset.add_frame(frame=frame)
+ 
++    def has_buffered_frames(self) -> bool:
++        """Check if there are frames buffered in the current episode."""
++        if self._lerobot_dataset is None:
++            return False
++        ep_buf = self._lerobot_dataset.episode_buffer
++        return ep_buf is not None and ep_buf.get("size", 0) > 0
++
++    def _repair_missing_frames(self):
++        """Check for and repair missing image frames to prevent video encoding errors.
++
++        When a frame image is missing on disk (e.g. due to transient I/O issues),
++        the video encoder will fail with FileNotFoundError. This method fills gaps
++        by duplicating the nearest preceding frame.
++        """
++        dataset = self._lerobot_dataset
++        ep_buf = dataset.episode_buffer
++        if ep_buf is None or ep_buf.get("size", 0) == 0:
++            return
++
++        num_frames = ep_buf["size"]
++        ep_index = ep_buf.get("episode_index", 0)
++        if isinstance(ep_index, np.ndarray):
++            ep_index = ep_index.item() if ep_index.size == 1 else ep_index[0]
++
++        for video_key in dataset.meta.video_keys:
++            img_dir = dataset.root / "images" / video_key / f"episode-{ep_index:06d}"
++            if not img_dir.exists():
++                continue
++
++            prev_frame_path = None
++            repaired_count = 0
++            for i in range(num_frames):
++                frame_path = img_dir / f"frame-{i:06d}.png"
++                if frame_path.exists():
++                    prev_frame_path = frame_path
++                elif prev_frame_path is not None:
++                    shutil.copy2(str(prev_frame_path), str(frame_path))
++                    repaired_count += 1
++
++            if repaired_count > 0:
++                print(
++                    f"[WARN] Repaired {repaired_count} missing frame(s) for '{video_key}'"
++                    f" in episode {ep_index}"
++                )
++
+     def flush(self):
++        self._repair_missing_frames()
+         self._lerobot_dataset.save_episode(parallel_encoding=False)
+ 
+     def clear(self):
++        if self._lerobot_dataset is None:
++            return
++        if self._lerobot_dataset.episode_buffer is None:
++            return
+         self._lerobot_dataset.clear_episode_buffer()
+ 
+     def finalize(self):
+diff --git a/source/leisaac/leisaac/enhance/managers/lerobot_recorder_manager.py b/source/leisaac/leisaac/enhance/managers/lerobot_recorder_manager.py
+index 5903631..ed4e2b3 100644
+--- a/source/leisaac/leisaac/enhance/managers/lerobot_recorder_manager.py
++++ b/source/leisaac/leisaac/enhance/managers/lerobot_recorder_manager.py
+@@ -1,4 +1,6 @@
+ from collections.abc import Sequence
++import threading
++import time
+ 
+ import torch
+ from isaaclab.envs import ManagerBasedEnv
+@@ -37,14 +39,90 @@ class LeRobotRecorderManager(RecorderManager):
+         self._skip_frames = 5
+         self._env_steps_record = torch.zeros(self._env.num_envs)
+ 
++        # Background flush support — allows the stream to remain responsive during saves
++        self._flush_thread: threading.Thread | None = None
++        self._flush_error: Exception | None = None
++
+     def __str__(self) -> str:
+         msg = "[Enhanced] LeRobotRecorderManager. \n"
+         msg += super().__str__()
+         return msg
+ 
+     def finalize(self):
++        self._join_flush_thread()
+         self._dataset_file_handler.finalize()
+ 
++    def _flush_worker(self):
++        """Run flush in a background thread."""
++        try:
++            self._dataset_file_handler.flush()
++        except Exception as e:
++            self._flush_error = e
++
++    def _join_flush_thread(self):
++        """Block until any pending background flush completes. Re-raises errors."""
++        if self._flush_thread is not None:
++            self._flush_thread.join()
++            self._flush_thread = None
++        if self._flush_error is not None:
++            err = self._flush_error
++            self._flush_error = None
++            raise err
++
++    def wait_for_pending_save(self, render_fn=None):
++        """Wait for a background flush to finish, calling *render_fn* each tick.
++
++        This keeps the WebRTC / livestream connection alive while episode data
++        (video encoding, parquet write) is being persisted to disk.
++
++        Args:
++            render_fn: A callable (e.g. ``lambda: env.sim.render()``) invoked at
++                ~60 Hz while waiting.  May be ``None`` to just block.
++        """
++        if self._flush_thread is None or not self._flush_thread.is_alive():
++            # Re-raise any error from a thread that finished before we polled
++            if self._flush_error is not None:
++                err = self._flush_error
++                self._flush_error = None
++                raise err
++            return
++        print("[INFO] Saving episode to disk — keeping stream alive...")
++        while self._flush_thread.is_alive():
++            if render_fn is not None:
++                render_fn()
++            time.sleep(0.016)  # ~60 fps
++        self._flush_thread = None
++        print("[INFO] Episode save complete.")
++        if self._flush_error is not None:
++            err = self._flush_error
++            self._flush_error = None
++            raise err
++
++    def save_current_episode(self):
++        """Force-save the in-progress episode on exit to avoid data loss.
++
++        This is called when the user presses Ctrl+C during recording. It saves
++        whatever frames have been buffered so far as a successful episode.
++        """
++        # Wait for any background flush from a previous episode
++        self._join_flush_thread()
++
++        if not self._dataset_file_handler.has_buffered_frames():
++            print("[INFO] No buffered frames to save on exit.")
++            return
++
++        try:
++            print("[INFO] Saving in-progress episode before exit...")
++            self._dataset_file_handler.flush()
++            self._exported_successful_episode_count[0] = (
++                self._exported_successful_episode_count.get(0, 0) + 1
++            )
++            print("[INFO] Successfully saved in-progress episode on exit.")
++        except Exception as e:
++            print(f"[WARN] Failed to save in-progress episode on exit: {e}")
++        # Reset episode buffer
++        self._episodes[0] = EpisodeData()
++
+     def reset(self, env_ids: Sequence[int] | None = None) -> dict[str, torch.Tensor]:
+         if env_ids is None:
+             env_ids = list(range(self._env.num_envs))
+@@ -73,13 +151,22 @@ class LeRobotRecorderManager(RecorderManager):
+         if isinstance(env_ids, torch.Tensor):
+             env_ids = env_ids.tolist()
+ 
++        # Wait for any previous background flush before starting a new export
++        self._join_flush_thread()
++
+         # Export episode data through dataset exporter
+         for env_id in env_ids:
+             if env_id in self._episodes:
+                 episode_succeeded = self._episodes[env_id].success
+                 target_dataset_file_handler = self._dataset_file_handler
+                 if episode_succeeded:
+-                    target_dataset_file_handler.flush()
++                    # Run flush in a background thread so the main loop can
++                    # keep calling sim.render() and the stream stays alive.
++                    # Use a non-daemon thread so that flushing completes before process exit.
++                    self._flush_thread = threading.Thread(
++                        target=self._flush_worker
++                    )
++                    self._flush_thread.start()
+                     self._exported_successful_episode_count[env_id] = (
+                         self._exported_successful_episode_count.get(env_id, 0) + 1
+                     )
+diff --git a/source/leisaac/leisaac/tasks/lift_cube/direct/lift_cube_env.py b/source/leisaac/leisaac/tasks/lift_cube/direct/lift_cube_env.py
+index 4bfb77a..048ac8c 100644
+--- a/source/leisaac/leisaac/tasks/lift_cube/direct/lift_cube_env.py
++++ b/source/leisaac/leisaac/tasks/lift_cube/direct/lift_cube_env.py
+@@ -1,3 +1,4 @@
++import os
+ import torch
+ from isaaclab.managers import SceneEntityCfg
+ from isaaclab.utils import configclass
+@@ -32,34 +33,80 @@ class LiftCubeEnvCfg(SingleArmTaskDirectEnvCfg):
+ 
+         parse_usd_and_create_subassets(TABLE_WITH_CUBE_USD_PATH, self)
+ 
++        # --- Optional cube scaling via env var ---
++        cube_scale_str = os.getenv("LEISAAC_CUBE_SCALE")
++        if cube_scale_str is not None:
++            cube_scale = float(cube_scale_str)
++            if cube_scale != 1.0:
++                from leisaac.utils.general_assets import (
++                    ScalableRigidObjectSpawnerCfg,
++                    get_rigid_body_z_extent,
++                    spawn_from_prim_path_scaled,
++                )
++
++                z_extent = get_rigid_body_z_extent(TABLE_WITH_CUBE_USD_PATH, "cube")
++                if z_extent is not None:
++                    z_offset = (z_extent / 2.0) * (cube_scale - 1.0)
++                    pos = list(self.scene.cube.init_state.pos)
++                    pos[2] += z_offset
++                    self.scene.cube.init_state.pos = tuple(pos)
++                    print(
++                        f"[INFO] LEISAAC_CUBE_SCALE={cube_scale} → "
++                        f"scale=({cube_scale}, {cube_scale}, {cube_scale}), "
++                        f"z_extent={z_extent:.4f}, z_offset=+{z_offset:.4f}"
++                    )
++                else:
++                    print(
++                        f"[WARN] LEISAAC_CUBE_SCALE={cube_scale} but could not read "
++                        f"cube z-extent from USD — height offset not applied."
++                    )
++
++                self.scene.cube.spawn = ScalableRigidObjectSpawnerCfg(
++                    func=spawn_from_prim_path_scaled,
++                    scale=(cube_scale, cube_scale, cube_scale),
++                )
++
++        enable_randomization = os.getenv("LEISAAC_DISABLE_RANDOMIZATION", "0") != "1"
++        print("LiftCubeEnvCfg enable randomization:", enable_randomization)
++
+         domain_randomization(
+             self,
+-            random_options=[
+-                randomize_object_uniform(
+-                    "cube",
+-                    pose_range={
+-                        "x": (-0.075, 0.075),
+-                        "y": (-0.075, 0.075),
+-                        "z": (0.0, 0.0),
+-                        "yaw": (-30 * torch.pi / 180, 30 * torch.pi / 180),
+-                    },
+-                ),
+-                randomize_camera_uniform(
+-                    "front",
+-                    pose_range={
+-                        "x": (-0.005, 0.005),
+-                        "y": (-0.005, 0.005),
+-                        "z": (-0.005, 0.005),
+-                        "roll": (-0.05 * torch.pi / 180, 0.05 * torch.pi / 180),
+-                        "pitch": (-0.05 * torch.pi / 180, 0.05 * torch.pi / 180),
+-                        "yaw": (-0.05 * torch.pi / 180, 0.05 * torch.pi / 180),
+-                    },
+-                    convention="opengl",
+-                ),
+-            ],
++            random_options=(
++                [
++                    randomize_object_uniform(
++                        "cube",
++                        pose_range={
++                            "x": (-0.075, 0.075),
++                            "y": (-0.075, 0.075),
++                            "z": (0.0, 0.0),
++                            "yaw": (-30 * torch.pi / 180, 30 * torch.pi / 180),
++                        },
++                    ),
++                    randomize_camera_uniform(
++                        "front",
++                        pose_range={
++                            "x": (-0.005, 0.005),
++                            "y": (-0.005, 0.005),
++                            "z": (-0.005, 0.005),
++                            "roll": (-0.05 * torch.pi / 180, 0.05 * torch.pi / 180),
++                            "pitch": (-0.05 * torch.pi / 180, 0.05 * torch.pi / 180),
++                            "yaw": (-0.05 * torch.pi / 180, 0.05 * torch.pi / 180),
++                        },
++                        convention="opengl",
++                    ),
++                ]
++                if enable_randomization
++                else []
++            ),
+         )
+ 
+ 
++# Default lift threshold; overridable via LEISAAC_LIFT_THRESHOLD env var.
++_LIFT_HEIGHT_THRESHOLD = float(os.getenv("LEISAAC_LIFT_THRESHOLD", "0.20"))
++if _LIFT_HEIGHT_THRESHOLD != 0.20:
++    print(f"[INFO] LEISAAC_LIFT_THRESHOLD={_LIFT_HEIGHT_THRESHOLD:.3f}m (direct env)")
++
++
+ class LiftCubeEnv(SingleArmTaskDirectEnv):
+     """Direct env for the lift cube task."""
+ 
+@@ -84,5 +131,5 @@ class LiftCubeEnv(SingleArmTaskDirectEnv):
+             cube_cfg=SceneEntityCfg("cube"),
+             robot_cfg=SceneEntityCfg("robot"),
+             robot_base_name="base",
+-            height_threshold=0.20,
++            height_threshold=_LIFT_HEIGHT_THRESHOLD,
+         )
+diff --git a/source/leisaac/leisaac/tasks/lift_cube/lift_cube_env_cfg.py b/source/leisaac/leisaac/tasks/lift_cube/lift_cube_env_cfg.py
+index 05af275..3e03e55 100644
+--- a/source/leisaac/leisaac/tasks/lift_cube/lift_cube_env_cfg.py
++++ b/source/leisaac/leisaac/tasks/lift_cube/lift_cube_env_cfg.py
+@@ -1,3 +1,5 @@
++import os
++
+ import isaaclab.sim as sim_utils
+ import torch
+ from isaaclab.assets import AssetBaseCfg
+@@ -37,7 +39,9 @@ class LiftCubeSceneCfg(SingleArmTaskSceneCfg):
+     front: TiledCameraCfg = TiledCameraCfg(
+         prim_path="{ENV_REGEX_NS}/Robot/base/front_camera",
+         offset=TiledCameraCfg.OffsetCfg(
+-            pos=(-0.6, -0.75, 0.38), rot=(0.77337, 0.55078, -0.2374, -0.20537), convention="opengl"
++            pos=(-0.6, -0.75, 0.38),
++            rot=(0.77337, 0.55078, -0.2374, -0.20537),
++            convention="opengl",
+         ),  # wxyz
+         data_types=["rgb"],
+         spawn=sim_utils.PinholeCameraCfg(
+@@ -57,9 +61,9 @@ class LiftCubeSceneCfg(SingleArmTaskSceneCfg):
+         spawn=sim_utils.DomeLightCfg(color=(0.75, 0.75, 0.75), intensity=1000.0),
+     )
+ 
+-    def __post_init__(self):
+-        super().__post_init__()
+-        delete_attribute(self, "wrist")
++    # def __post_init__(self):
++    #     super().__post_init__()
++    #     delete_attribute(self, "wrist")
+ 
+ 
+ @configclass
+@@ -85,9 +89,9 @@ class ObservationsCfg(SingleArmObservationsCfg):
+     # observation groups
+     subtask_terms: SubtaskCfg = SubtaskCfg()
+ 
+-    def __post_init__(self):
+-        super().__post_init__()
+-        delete_attribute(self.policy, "wrist")
++    # def __post_init__(self):
++    #     super().__post_init__()
++    #     delete_attribute(self.policy, "wrist")
+ 
+ 
+ @configclass
+@@ -126,32 +130,87 @@ class LiftCubeEnvCfg(SingleArmTaskEnvCfg):
+ 
+         parse_usd_and_create_subassets(TABLE_WITH_CUBE_USD_PATH, self)
+ 
+-        domain_randomization(
+-            self,
+-            random_options=[
+-                randomize_object_uniform(
+-                    "cube",
+-                    pose_range={
+-                        "x": (-0.075, 0.075),
+-                        "y": (-0.075, 0.075),
+-                        "z": (0.0, 0.0),
+-                        "yaw": (-30 * torch.pi / 180, 30 * torch.pi / 180),
+-                    },
+-                ),
+-                randomize_camera_uniform(
+-                    "front",
+-                    pose_range={
+-                        "x": (-0.005, 0.005),
+-                        "y": (-0.005, 0.005),
+-                        "z": (-0.005, 0.005),
+-                        "roll": (-0.05 * torch.pi / 180, 0.05 * torch.pi / 180),
+-                        "pitch": (-0.05 * torch.pi / 180, 0.05 * torch.pi / 180),
+-                        "yaw": (-0.05 * torch.pi / 180, 0.05 * torch.pi / 180),
+-                    },
+-                    convention="opengl",
+-                ),
+-            ],
+-        )
++        # --- Optional cube scaling via env var ---
++        # Set LEISAAC_CUBE_SCALE to a float (e.g. "1.1" for +10% size).
++        # The cube's z-position is raised so its bottom stays on the table.
++        cube_scale_str = os.getenv("LEISAAC_CUBE_SCALE")
++        if cube_scale_str is not None:
++            try:
++                cube_scale = float(cube_scale_str)
++            except ValueError as exc:
++                raise ValueError(
++                    f"Invalid LEISAAC_CUBE_SCALE value {cube_scale_str!r}: "
++                    "must be a numeric value (e.g. '1.0')."
++                ) from exc
++            if cube_scale != 1.0:
++                from leisaac.utils.general_assets import (
++                    ScalableRigidObjectSpawnerCfg,
++                    get_rigid_body_z_extent,
++                    spawn_from_prim_path_scaled,
++                )
++
++                # Compute z-offset so the bottom of the scaled cube stays on the table
++                z_extent = get_rigid_body_z_extent(TABLE_WITH_CUBE_USD_PATH, "cube")
++                if z_extent is not None:
++                    z_offset = (z_extent / 2.0) * (cube_scale - 1.0)
++                    pos = list(self.scene.cube.init_state.pos)
++                    pos[2] += z_offset
++                    self.scene.cube.init_state.pos = tuple(pos)
++                    print(
++                        f"[INFO] LEISAAC_CUBE_SCALE={cube_scale} → "
++                        f"scale=({cube_scale}, {cube_scale}, {cube_scale}), "
++                        f"z_extent={z_extent:.4f}, z_offset=+{z_offset:.4f}"
++                    )
++                else:
++                    print(
++                        f"[WARN] LEISAAC_CUBE_SCALE={cube_scale} but could not read "
++                        f"cube z-extent from USD — height offset not applied."
++                    )
++
++                # Replace the cube's spawner with the scaled variant
++                self.scene.cube.spawn = ScalableRigidObjectSpawnerCfg(
++                    func=spawn_from_prim_path_scaled,
++                    scale=(cube_scale, cube_scale, cube_scale),
++                )
++
++        # --- Optional lift success threshold override ---
++        # Set LEISAAC_LIFT_THRESHOLD to a float in metres (default: 0.20).
++        lift_threshold_str = os.getenv("LEISAAC_LIFT_THRESHOLD")
++        if lift_threshold_str is not None:
++            lift_threshold = float(lift_threshold_str)
++            self.terminations.success.params["height_threshold"] = lift_threshold
++            print(f"[INFO] LEISAAC_LIFT_THRESHOLD={lift_threshold:.3f}m")
++
++        enable_randomization = os.getenv("LEISAAC_DISABLE_RANDOMIZATION", "0") != "1"
++        print("LiftCubeEnvCfg enable randomization:", enable_randomization)
++
++        if enable_randomization:
++            domain_randomization(
++                self,
++                random_options=[
++                    randomize_object_uniform(
++                        "cube",
++                        pose_range={
++                            "x": (-0.075, 0.075),
++                            "y": (-0.075, 0.075),
++                            "z": (0.0, 0.0),
++                            "yaw": (-30 * torch.pi / 180, 30 * torch.pi / 180),
++                        },
++                    ),
++                    randomize_camera_uniform(
++                        "front",
++                        pose_range={
++                            "x": (-0.005, 0.005),
++                            "y": (-0.005, 0.005),
++                            "z": (-0.005, 0.005),
++                            "roll": (-0.05 * torch.pi / 180, 0.05 * torch.pi / 180),
++                            "pitch": (-0.05 * torch.pi / 180, 0.05 * torch.pi / 180),
++                            "yaw": (-0.05 * torch.pi / 180, 0.05 * torch.pi / 180),
++                        },
++                        convention="opengl",
++                    ),
++                ],
++            )
+ 
+ 
+ @configclass
+@@ -160,7 +219,9 @@ class LiftCubeDigitalTwinEnvCfg(LiftCubeEnvCfg, ManagerBasedRLDigitalTwinEnvCfg)
+ 
+     rgb_overlay_mode: str = "background"
+ 
+-    rgb_overlay_paths: dict[str, str] = {"front": "greenscreen/background-lift-cube.png"}
++    rgb_overlay_paths: dict[str, str] = {
++        "front": "greenscreen/background-lift-cube.png"
++    }
+ 
+     render_objects: list[SceneEntityCfg] = [
+         SceneEntityCfg("cube"),
+diff --git a/source/leisaac/leisaac/tasks/template/bi_arm_env_cfg.py b/source/leisaac/leisaac/tasks/template/bi_arm_env_cfg.py
+index 1c8295b..de9b058 100644
+--- a/source/leisaac/leisaac/tasks/template/bi_arm_env_cfg.py
++++ b/source/leisaac/leisaac/tasks/template/bi_arm_env_cfg.py
+@@ -201,6 +201,8 @@ class BiArmTaskEnvCfg(ManagerBasedRLEnvCfg):
+ 
+         self.sim.physx.bounce_threshold_velocity = 0.01
+         self.sim.physx.friction_correlation_distance = 0.00625
++        self.sim.physx.enable_ccd = True
++        self.sim.physx.enable_stabilization = True
+         self.sim.render.enable_translucency = True
+ 
+         self.scene.left_arm.init_state.pos = (3.4, -0.65, 0.89)
+diff --git a/source/leisaac/leisaac/tasks/template/direct/single_arm_env.py b/source/leisaac/leisaac/tasks/template/direct/single_arm_env.py
+index e968089..351336d 100644
+--- a/source/leisaac/leisaac/tasks/template/direct/single_arm_env.py
++++ b/source/leisaac/leisaac/tasks/template/direct/single_arm_env.py
+@@ -83,7 +83,7 @@ class SingleArmTaskDirectEnvCfg(DirectRLEnvCfg):
+ 
+     def use_teleop_device(self, teleop_device) -> None:
+         self.task_type = teleop_device
+-        if teleop_device in ["keyboard", "gamepad"]:
++        if teleop_device in ["keyboard", "keyboard_server", "gamepad"]:
+             self.scene.robot.spawn.rigid_props.disable_gravity = True
+ 
+     def preprocess_device_action(self, action: dict[str, Any], teleop_device) -> torch.Tensor:
+diff --git a/source/leisaac/leisaac/tasks/template/lekiwi_env_cfg.py b/source/leisaac/leisaac/tasks/template/lekiwi_env_cfg.py
+index f2872e0..5265704 100644
+--- a/source/leisaac/leisaac/tasks/template/lekiwi_env_cfg.py
++++ b/source/leisaac/leisaac/tasks/template/lekiwi_env_cfg.py
+@@ -201,6 +201,8 @@ class LeKiwiTaskEnvCfg(ManagerBasedRLEnvCfg):
+ 
+         self.sim.physx.bounce_threshold_velocity = 0.01
+         self.sim.physx.friction_correlation_distance = 0.00625
++        self.sim.physx.enable_ccd = True
++        self.sim.physx.enable_stabilization = True
+         self.sim.render.enable_translucency = True
+ 
+         self.scene.ee_frame.visualizer_cfg.markers["frame"].scale = (0.05, 0.05, 0.05)
+diff --git a/source/leisaac/leisaac/tasks/template/single_arm_env_cfg.py b/source/leisaac/leisaac/tasks/template/single_arm_env_cfg.py
+index 8850cf0..6cff703 100644
+--- a/source/leisaac/leisaac/tasks/template/single_arm_env_cfg.py
++++ b/source/leisaac/leisaac/tasks/template/single_arm_env_cfg.py
+@@ -185,6 +185,8 @@ class SingleArmTaskEnvCfg(ManagerBasedRLEnvCfg):
+ 
+         self.sim.physx.bounce_threshold_velocity = 0.01
+         self.sim.physx.friction_correlation_distance = 0.00625
++        self.sim.physx.enable_ccd = True
++        self.sim.physx.enable_stabilization = True
+         self.sim.render.enable_translucency = True
+ 
+         self.scene.ee_frame.visualizer_cfg.markers["frame"].scale = (0.05, 0.05, 0.05)
+@@ -194,7 +196,7 @@ class SingleArmTaskEnvCfg(ManagerBasedRLEnvCfg):
+     def use_teleop_device(self, teleop_device) -> None:
+         self.task_type = teleop_device
+         self.actions = init_action_cfg(self.actions, device=teleop_device)
+-        if teleop_device in ["keyboard", "gamepad"]:
++        if teleop_device in ["keyboard", "keyboard_server", "gamepad"]:
+             self.scene.robot.spawn.rigid_props.disable_gravity = True
+ 
+     def preprocess_device_action(self, action: dict[str, Any], teleop_device) -> torch.Tensor:
+diff --git a/source/leisaac/leisaac/utils/env_utils.py b/source/leisaac/leisaac/utils/env_utils.py
+index 9a52c5b..60136bf 100644
+--- a/source/leisaac/leisaac/utils/env_utils.py
++++ b/source/leisaac/leisaac/utils/env_utils.py
+@@ -5,7 +5,7 @@ def dynamic_reset_gripper_effort_limit_sim(env, teleop_device):
+     need_to_set = []
+     if teleop_device == "bi-so101leader":
+         need_to_set = [env.scene.articulations["left_arm"], env.scene.articulations["right_arm"]]
+-    elif teleop_device in ["so101leader", "keyboard"]:
++    elif teleop_device in ["so101leader", "keyboard", "keyboard_server"]:
+         need_to_set = [env.scene["robot"]]
+     for arm in need_to_set:
+         write_gripper_effort_limit_sim(env, arm)
+diff --git a/source/leisaac/leisaac/utils/general_assets.py b/source/leisaac/leisaac/utils/general_assets.py
+index 2ee01fe..8dc1420 100644
+--- a/source/leisaac/leisaac/utils/general_assets.py
++++ b/source/leisaac/leisaac/utils/general_assets.py
+@@ -1,4 +1,4 @@
+-from pxr import Usd, UsdGeom, UsdPhysics
++from pxr import Gf, Usd, UsdGeom, UsdPhysics
+ 
+ 
+ def get_all_prims(stage, prim=None, prims_list=None):
+@@ -108,6 +108,18 @@ from isaaclab.assets.articulation import ArticulationCfg
+ from isaaclab.assets.rigid_object import RigidObjectCfg
+ from isaaclab.sim.spawners.spawner_cfg import RigidObjectSpawnerCfg
+ from isaaclab.sim.utils import clone
++from isaaclab.utils import configclass
++
++
++@configclass
++class ScalableRigidObjectSpawnerCfg(RigidObjectSpawnerCfg):
++    """RigidObjectSpawnerCfg extended with an optional uniform scale.
++
++    When ``scale`` is not None the spawner applies an ``xformOp:scale`` to the
++    prim before physics parsing, so collision meshes are scaled correctly.
++    """
++
++    scale: tuple[float, float, float] | None = None
+ 
+ 
+ def match_specific_name(prim_path, specific_name_list, exlude_name_list):
+@@ -126,7 +138,53 @@ def spawn_from_prim_path(prim_path, spawn, translation, orientation):
+     return prim_utils.get_prim_at_path(prim_path)
+ 
+ 
+-def parse_usd_and_create_subassets(usd_path, env_cfg, specific_name_list=None, exclude_name_list=None):
++@clone
++def spawn_from_prim_path_scaled(prim_path, spawn, translation, orientation):
++    """Spawn a prim from an existing path and optionally apply a scale transform.
++
++    If ``spawn.scale`` is set (a 3-tuple), an ``xformOp:scale`` is written to
++    the prim so that the collision mesh, visual mesh and mass properties are
++    all scaled consistently by PhysX.
++    """
++    prim = prim_utils.get_prim_at_path(prim_path)
++    if hasattr(spawn, "scale") and spawn.scale is not None:
++        xformable = UsdGeom.Xformable(prim)
++        # Re-use an existing scale op if the prim already defines one
++        existing_scale_op = None
++        for op in xformable.GetOrderedXformOps():
++            if op.GetOpType() == UsdGeom.XformOp.TypeScale:
++                existing_scale_op = op
++                break
++        if existing_scale_op is not None:
++            existing_scale_op.Set(Gf.Vec3d(*spawn.scale))
++        else:
++            scale_op = xformable.AddScaleOp(UsdGeom.XformOp.PrecisionDouble)
++            scale_op.Set(Gf.Vec3d(*spawn.scale))
++    return prim
++
++
++def get_rigid_body_z_extent(usd_path: str, prim_name: str) -> float | None:
++    """Return the local z-extent (height) of a named rigid-body prim in a USD file.
++
++    Searches the stage for a prim whose path ends with ``/<prim_name>`` and
++    that carries ``UsdPhysics.RigidBodyAPI``.  Returns the z-component of the
++    prim's local bounding-box size, or ``None`` if the prim is not found.
++    """
++    stage = get_stage(usd_path)
++    prims = get_all_prims(stage)
++    for prim in prims:
++        if is_rigidbody(prim) and prim.GetPath().pathString.endswith(f"/{prim_name}"):
++            cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ["default"])
++            bound = cache.ComputeLocalBound(prim)
++            bbox_range = bound.GetRange()
++            if not bbox_range.IsEmpty():
++                return bbox_range.GetSize()[2]
++    return None
++
++
++def parse_usd_and_create_subassets(
++    usd_path, env_cfg, specific_name_list=None, exclude_name_list=None
++):
+     stage = get_stage(usd_path)
+     prims = get_all_prims(stage)
+     articulation_sub_prims = list()

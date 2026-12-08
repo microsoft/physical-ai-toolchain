@@ -1,0 +1,11 @@
+# Files that run or are parsed on Linux VMs keep LF line endings in every checkout,
+# including Windows ones (demo.py also converts on copy, Terraform on render).
+*.sh       text eol=lf
+*.py       text eol=lf
+*.tftpl    text eol=lf
+*.patch    text eol=lf
+*.yaml     text eol=lf
+*.tpl      text eol=lf
+*.env      text eol=lf
+*.example  text eol=lf
+Dockerfile* text eol=lf

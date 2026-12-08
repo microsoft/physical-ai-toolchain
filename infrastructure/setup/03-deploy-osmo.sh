@@ -384,12 +384,7 @@ tenant_id=$(az account show --query tenantId -o tsv)
 # Admin password (needed for osmo login token — K8s secret, not CSI-mounted)
 # Try Key Vault first; fall back to the Terraform output when KV public network
 # access is blocked by subscription policy (private-endpoint-only deployments).
-if admin_password=$(az keyvault secret show --vault-name "$kv_name" --name osmo-admin-password --query value -o tsv 2>/dev/null) && [[ -n "$admin_password" ]]; then
-    info "Read OSMO admin password from Key Vault"
-else
-    warn "Key Vault unreachable; falling back to terraform output for OSMO admin password"
-    admin_password=$(tf_require "$tf_output" "osmo_admin_password.value" "OSMO admin password")
-fi
+admin_password=$(kv_secret_or_tf_output "$kv_name" osmo-admin-password "$tf_output" "osmo_admin_password.value" "OSMO admin password")
 kubectl create secret generic osmo-default-admin -n "$NS_OSMO_CONTROL_PLANE" \
     --from-file=password=<(printf '%s' "$admin_password") \
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
@@ -411,7 +406,7 @@ if [[ "$use_incluster_postgres" == "true" ]]; then
         --from-file=db-password=<(printf '%s' "$pg_password") \
         --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 else
-    pg_password=$(az keyvault secret show --vault-name "$kv_name" --name psql-admin-password --query value -o tsv)
+    pg_password=$(kv_secret_or_tf_output "$kv_name" psql-admin-password "$tf_output" "postgresql_admin_password.value" "PostgreSQL admin password")
     kubectl create secret generic db-secret -n "$NS_OSMO_CONTROL_PLANE" \
         --from-file=db-password=<(printf '%s' "$pg_password") \
         --dry-run=client -o yaml | kubectl apply -f - >/dev/null
@@ -425,7 +420,7 @@ if [[ "$use_incluster_redis" == "true" ]]; then
         --from-file=redis-password=<(printf '') \
         --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 else
-    redis_key=$(az keyvault secret show --vault-name "$kv_name" --name redis-primary-key --query value -o tsv)
+    redis_key=$(kv_secret_or_tf_output "$kv_name" redis-primary-key "$tf_output" "redis_primary_key.value" "Redis primary key")
     kubectl create secret generic redis-secret -n "$NS_OSMO_CONTROL_PLANE" \
         --from-file=redis-password=<(printf '%s' "$redis_key") \
         --dry-run=client -o yaml | kubectl apply -f - >/dev/null

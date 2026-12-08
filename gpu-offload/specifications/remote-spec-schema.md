@@ -1,7 +1,7 @@
 ---
 title: remote.yaml Schema
 description: Schema and examples for remote.yaml offload specification
-ms.date: 2026-11-03
+ms.date: 2026-12-03
 ms.topic: reference
 ---
 
@@ -34,14 +34,17 @@ keeps the robot container lightweight while GPU capacity is reserved for inferen
 configured without `serverstages`, the controller materializes the default
 unnamed stage.
 
-| Key              | Type             | Required | Purpose                                               |
-|------------------|------------------|----------|-------------------------------------------------------|
-| `serverstages`   | list of objects  | No       | Define named GPU worker pods                          |
-| `remoteclasses`  | list of mappings | No       | Classes whose methods execute in stages               |
-| `remotefuncs`    | list of mappings | No       | Functions that execute in stages                      |
-| `allowedmodules` | list of strings  | No       | Permit additional runtime module imports              |
-| `encryption`     | boolean          | No       | Encrypt and authenticate RPC payloads; default `true` |
-| `networkPolicy`  | boolean          | No       | Restrict server ingress to the namespace              |
+| Key                         | Type             | Required | Purpose                                                                                          |
+|-----------------------------|------------------|----------|--------------------------------------------------------------------------------------------------|
+| `serverstages`              | list of objects  | No       | Define named GPU worker pods                                                                     |
+| `remoteclasses`             | list of mappings | No       | Classes whose methods execute in stages                                                          |
+| `remotefuncs`               | list of mappings | No       | Functions that execute in stages                                                                 |
+| `stubs`                     | mapping          | No       | Server implementations behind client-facing paths; see [stubs](#stubs)                           |
+| `allowedmodules`            | list of strings  | No       | Permit additional runtime module imports                                                         |
+| `encryption`                | boolean          | No       | Encrypt and authenticate RPC payloads; default `true`, or `false` when `tls` is set              |
+| `tls`                       | boolean or map   | No       | Mutual TLS on TCP connections, and keys for Zenoh connections; see [tls](#tls)                   |
+| `networkPolicy`             | boolean          | No       | Restrict server ingress to the namespace                                                         |
+| `networkPolicyAllowedCidrs` | list of strings  | No       | CIDRs outside the cluster also allowed to reach the servers; see [networkPolicy](#networkpolicy) |
 
 ## networkPolicy
 
@@ -63,6 +66,24 @@ serverstages:
 Set `networkPolicy: false` only when the cluster CNI does not enforce Kubernetes
 NetworkPolicy or when another network-security layer manages server ingress.
 NetworkPolicy enforcement is additive and depends on the installed CNI.
+
+`networkPolicyAllowedCidrs` admits clients outside the cluster, such as a
+simulator host or a robot on the lab network, to the server pods. Each entry is
+an IPv4 or IPv6 CIDR, and the policy allows `REMOTERPORT` from those blocks as
+well as from the namespace. The list is a top-level setting; a server stage
+cannot set it. The controller records it on the server Deployment, so the
+policy is rebuilt the same way when the Deployment is reconciled. Pair it with
+`tls`: the policy only opens the port, and the certificate decides who may
+call.
+
+```yaml
+tls: true
+networkPolicyAllowedCidrs:
+  - 192.0.2.0/24
+serverstages:
+  - name: gpu
+    perclient: false
+```
 
 ## encryption
 
@@ -103,6 +124,52 @@ changing the ConfigMap does not mutate an existing client pod template.
 Set `encryption: false` only for trusted development environments that require
 plaintext RPC. NetworkPolicy isolation does not authenticate same-namespace
 peers and does not replace transport authentication.
+
+## tls
+
+`tls` puts every TCP connection between a client and its servers behind mutual
+TLS 1.3. Each process presents one certificate as server and as client and
+verifies the peer's chain against the same authority. Identity comes from the
+certificate, not from a key shared by one workload, so a server can accept
+clients from other workloads and a client can trust a server outside the
+cluster. One CA may sign for a whole cluster, so the chain alone is not
+enough: certificates name their namespace in a URI SAN
+(`spiffe://xavier.offload/ns/<namespace>/...`), and both ends accept a peer
+only from their own namespace. `REMOTER_TLS_PEER_NAMESPACES` (comma-separated,
+`*` for any) adds namespaces. Certificates that name no namespace accept only
+each other.
+
+| Key               | Value                                                                       |
+|-------------------|-----------------------------------------------------------------------------|
+| `true`            | Read the paths from `REMOTER_TLS_CA`, `REMOTER_TLS_CERT`, `REMOTER_TLS_KEY` |
+| `ca`              | PEM bundle the peer's certificate must chain to                             |
+| `cert`, `key`     | This process's PEM certificate and private key                              |
+| `verify_hostname` | Check the server name against its certificate; default `false`              |
+
+Hostname verification is off by default because servers are addressed by pod
+or host IP; enable it when servers have stable names in their certificates.
+With `tls` set, the AES-GCM message layer is redundant and `encryption`
+defaults to `false`; set `encryption: true` alongside `tls` to run both. TLS
+covers the TCP transport; unix sockets stay local and UDP is not wrapped.
+Zenoh connections cross a router, so with `tls` each one agrees on its own
+AES-GCM key, signed with both sides' certificates, and frames are encrypted
+end to end, with the same namespace check (see Zenoh Locations in
+[XAVIER-PORTING.md](../XAVIER-PORTING.md)). The mapping form is for runtimes
+that read `remote.yaml` themselves; the controller accepts only `true` or
+`false`, issues each workload a certificate, and mounts it (see Workload
+certificates in [gpu-offload.specification.md](./gpu-offload.specification.md)).
+Opening a connection costs one handshake, about 1.7 ms on loopback, and per
+frame TLS costs no more than the AES-GCM layer it replaces.
+
+`tls` is a top-level workload setting, like `encryption`. Configure it before
+creating the workload; changing it needs the workload to be recreated.
+
+```yaml
+tls: true
+serverstages:
+  - name: gpu
+    perclient: false
+```
 
 ## allowedmodules
 
@@ -165,10 +232,13 @@ stage pod.
 | Field                   | Type            | Required | Meaning                                                        |
 |-------------------------|-----------------|----------|----------------------------------------------------------------|
 | _(map key)_             | string          | Yes      | Class path in `module.path/ClassName` form                     |
-| `remoteloc`             | string          | Yes      | Target `serverstages` entry `name`                             |
+| `remoteloc`             | string          | Yes¹     | Target `serverstages` entry `name`                             |
+| `instantiateon`         | list of strings | No¹      | Stages (or `host:port` locations) to create each instance on   |
 | `servercallablemethods` | list of strings | No       | Exact names or glob patterns accepted as inbound server calls  |
 | `serverdeniedmethods`   | list of strings | No       | Exact names or glob patterns removed from the server allowlist |
 | `noremotefuncs`         | list of strings | No       | Method names that remain local in the calling process          |
+
+¹ Set exactly one of `remoteloc` and `instantiateon`.
 
 Method patterns use case-sensitive, full-name shell matching. The runtime
 expands patterns against concrete and inherited methods during startup, logs
@@ -197,6 +267,30 @@ remoteclasses:
 `servercallablemethods: ["*"]` accepts every discovered method, including
 inherited and private methods. Use this only when the complete class API is an
 intentional RPC surface.
+
+**Multi-location objects.** With `instantiateon`, constructing an instance runs
+the constructor on every listed location, and the client's object stands for
+all of them. Each method call goes to one of them, chosen by the stage's
+routing weights, so the servers share the calls. Objects returned by factory
+functions are replicated the same way; methods and async calls cannot create
+multi-location objects. When the routing table for the stage
+changes (servers added or removed), the runtime creates the instance on new
+servers by repeating the constructor and releases it on servers that left. If
+a server's connection is lost, calls continue on the remaining instances, and
+the object fails only when none is left.
+
+Each instance keeps its own state, and consecutive calls may land on different
+instances. Use `instantiateon` for stateless services or for state every
+replica can rebuild, not for objects whose calls depend on earlier calls (such
+as a policy with an action queue); for those, use batched shared policies
+(`stubs`) instead.
+
+```yaml
+remoteclasses:
+  - "mypackage.encoder/Encoder":
+      instantiateon: [gpu-a, gpu-b]
+      servercallablemethods: [__init__, encode]
+```
 
 ## remotefuncs
 
@@ -230,6 +324,59 @@ remotefuncs:
       remoteloc: gpu
 ```
 
+## stubs
+
+`stubs` maps a client-facing class or function path to the path the server
+executes instead. Client code and the `remoteclasses`/`remotefuncs` entries stay
+unchanged; the server decorates the mapped implementation and rewrites incoming
+method calls to it. Returned server objects rehydrate on the client as proxies
+of the client-facing class.
+
+| Key           | Value                                    |
+|---------------|------------------------------------------|
+| _(map key)_   | Path the client imports and calls        |
+| _(map value)_ | Path the server executes for that target |
+
+Both sides of an entry must use the same path form: class to class, or function
+to function. Parameters configured on the client-facing entry, including
+`remoteloc`, `singleinstance`, and `servercallablemethods`, apply to the server
+implementation, so list the implementation's method names. The server imports
+the client-facing module as well as the implementation module, because clients
+send arguments typed by the client-facing API and `class2dict` only
+reconstructs types whose defining module is loaded. Methods the client-facing
+class inherits, such as `torch.nn.Module.to`, are rewritten to the
+implementation class as well.
+
+**Example:**
+
+```yaml
+remoteclasses:
+  - "lerobot.policies.act.modeling_act/ACTPolicy":
+      remoteloc: gpu
+      servercallablemethods:
+        - select_action
+        - reset
+        - to
+        - eval
+remotefuncs:
+  - "lerobot.rollout.context//_load_pretrained_policy":
+      remoteloc: gpu
+stubs:
+  "lerobot.policies.act.modeling_act/ACTPolicy": "remoter.adapters.lerobot/BatchedPolicy"
+  "lerobot.rollout.context//_load_pretrained_policy": "remoter.adapters.lerobot//load_batched_policy"
+```
+
+The runtime ships the implementations this example points to. `remoter.batching`
+holds the framework-neutral parts: one shared model per checkpoint, a scheduler
+that merges concurrent requests into one forward pass, a per-process session cap,
+and a cascade that redirects loads to sibling or overflow servers when the cap,
+the GPU, or an external metric says the server is full. `remoter.adapters`
+holds the client-facing surfaces per framework; `remoter.adapters.lerobot`
+mirrors the LeRobot `PreTrainedPolicy` inference API. Both need the `batching`
+extra of the runtime package (torch), which a workload image already satisfies.
+Their settings are listed under Batched Shared Policies in
+[XAVIER-PORTING.md](../XAVIER-PORTING.md).
+
 ## Minimal Valid Example
 
 Complete, internally consistent `remote.yaml` with one shared GPU stage, one
@@ -259,17 +406,20 @@ The following fields in the ConfigMap annotation are deprecated in favor of
 per-stage configuration. They are currently used by the controller but should
 not be relied upon in new code.
 
-| Field                | Type    | Implemented | Purpose                                   |
-|----------------------|---------|-------------|-------------------------------------------|
-| `serverimage`        | string  | Implemented | Image for server deployment               |
-| `serverreplicas`     | integer | Implemented | Number of deployment replicas             |
-| `nodeSelector`       | map     | Implemented | Node selection for server pods            |
-| `securityContext`    | object  | Implemented | Validated security context for containers |
-| `env`                | list    | Implemented | Environment variables for containers      |
-| `remoteableenv`      | list    | Implemented | Client env var names allowed onto server  |
-| `noserverdeployment` | boolean | Implemented | Skip server deployment creation           |
-| `remoteablecm`       | string  | Implemented | ConfigMap name (required)                 |
-| `remoteableconts`    | list    | Implemented | Container names to mutate (optional)      |
+| Field                | Type                | Implemented | Purpose                                                                                                                               |
+|----------------------|---------------------|-------------|---------------------------------------------------------------------------------------------------------------------------------------|
+| `serverimage`        | string              | Implemented | Image for server deployment                                                                                                           |
+| `serverreplicas`     | integer             | Implemented | Number of deployment replicas                                                                                                         |
+| `nodeSelector`       | map or list of maps | Implemented | Node selection for server pods; one Deployment per list entry                                                                         |
+| `securityContext`    | object              | Implemented | Validated security context for containers                                                                                             |
+| `env`                | list                | Implemented | Environment variables for containers                                                                                                  |
+| `remoteableenv`      | list                | Implemented | Client env var names allowed onto server                                                                                              |
+| `noserverdeployment` | boolean             | Implemented | Skip server deployment creation                                                                                                       |
+| `shareable`          | boolean             | Implemented | Server outlives its creator for joined clients (stage, needs `tls`)                                                                   |
+| `sharedworkload`     | string              | Implemented | Join that workload's shareable server as an owner (stage)                                                                             |
+| `placement`          | string              | Implemented | `controller` (default) or `orchestrated`: a placement front asks the orchestrator which server each session uses (stage, needs `tls`) |
+| `remoteablecm`       | string              | Implemented | ConfigMap name (required)                                                                                                             |
+| `remoteableconts`    | list                | Implemented | Container names to mutate (optional)                                                                                                  |
 
 Future work will move configuration into the stage definitions above and deprecate
 these top-level fields.

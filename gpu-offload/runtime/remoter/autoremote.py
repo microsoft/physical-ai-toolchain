@@ -10,7 +10,7 @@ from typing import Any
 # use by sitecustomize.py
 import yaml
 
-from . import msgsock, remoter, rmtclass, rmtconfigkube
+from . import msgsock, msgtcp, msgzenoh, remoter, rmtclass, rmtconfigkube, tlsconfig, zenohauth
 from .simplelog import initlog
 
 
@@ -127,8 +127,35 @@ def allow_configured_modules(cfg: dict[str, Any]) -> None:
         remoter.allow_module(module_name)
 
 
+def configure_transport_security(cfg: dict[str, Any]) -> bool:
+    """Install mutual TLS on the TCP transport when the config asks for it; returns whether it did."""
+    settings = tlsconfig.load_tls_settings(cfg)
+    if settings is None:
+        msgtcp.tls_client_context = None
+        msgtcp.tls_server_context = None
+        msgtcp.tls_peer_policy = None
+        msgzenoh.identity = None
+        return False
+    msgtcp.tls_client_context = tlsconfig.client_context(settings)
+    msgtcp.tls_server_context = tlsconfig.server_context(settings)
+    msgtcp.tls_peer_policy = tlsconfig.peer_policy(settings)
+    # Zenoh frames cross a router, so each Zenoh connection agrees on its own key with this identity
+    msgzenoh.identity = zenohauth.Identity.from_files(settings.ca, settings.cert, settings.key)
+    policy = msgtcp.tls_peer_policy
+    accepted = sorted(policy.extra | {policy.namespace or "(none)"})
+    peers = "any namespace" if policy.any_namespace else ", ".join(accepted)
+    logger.info(
+        f"Enabled mutual TLS (CA {settings.ca}, hostname verification {'on' if settings.verify_hostname else 'off'}, "
+        f"peers from {peers})"
+    )
+    return True
+
+
 def configure_message_encryption(cfg: dict[str, Any]) -> None:
-    encryption_enabled = cfg.get("encryption", True)
+    tls_enabled = configure_transport_security(cfg)
+    # TLS already authenticates and encrypts the TCP stream; the shared-key AES-GCM layer stays
+    # off unless the config asks for both explicitly (Zenoh connections get their own keys)
+    encryption_enabled = cfg.get("encryption", not tls_enabled)
     if not isinstance(encryption_enabled, bool):
         raise ValueError("encryption must be a boolean")
     if not encryption_enabled:

@@ -280,7 +280,7 @@ the same way, so `UR10E_CHECKPOINT_PATH` and `HF_HOME` resolve identically on bo
 | `load_failed` reports `does not match its candidate manifest` | A file was added, removed, or changed after training; redeploy the candidate and its manifest unchanged                          |
 | `load_failed` reports that the weights did not load           | The weights do not fit the pi05 model in this image, for example after a LeRobot version change                                  |
 | `load_failed` reports `are not valid for PI05Config`          | The image's LeRobot 0.4.4 can't parse a 0.6.1 pipeline candidate; move the `ur10e-single` lock to 0.6.1                          |
-| `CodecLimitsError` on `get_action`                            | The observation exceeds the 8 MiB encoded ceiling; reduce camera count or resolution                                             |
+| `CodecLimitsError` on `get_action`                            | The observation exceeds the 8 MiB encoded ceiling; reduce cameras or resolution, or raise `REMOTER_MAX_ENCODED_BYTES`            |
 | `KeyError: 'DISPLAY'` at import                               | Something imported the ur10e-single teleoperator; only `headless` mode stubs `pyautogui`                                         |
 | The arm never moves in `headless` mode                        | `UR10E.active` is still false; homing must complete before servoJ is unlocked                                                    |
 | The action is identical on every step                         | `singleinstance: true` was set on `get_action`; it memoizes the first result and never re-runs the call                          |

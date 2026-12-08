@@ -1,0 +1,28 @@
+[project]
+name = "gpu-offload-orchestrator"
+version = "0.0.0"
+description = "Inference placement orchestrator and Docker host agent (gpu-offload)"
+requires-python = ">=3.12"
+
+dependencies = [
+    "cryptography==50.0.1",
+    "eclipse-zenoh==1.10.1",
+    "kubernetes==35.0.0",
+    "PyYAML==6.0.2",
+]
+
+[project.optional-dependencies]
+test = [
+    "pytest==9.2.0",
+]
+
+[tool.uv]
+package = false
+
+[[tool.uv.index]]
+name = "pypi"
+url = "https://pypi.org/simple"
+default = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

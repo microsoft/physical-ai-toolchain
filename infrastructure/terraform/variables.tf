@@ -77,6 +77,23 @@ variable "should_add_current_user_storage_blob" {
   default     = true
 }
 
+variable "should_assign_cluster_admin" {
+  type        = bool
+  description = "Whether to assign Azure Kubernetes Service RBAC Cluster Admin on the AKS cluster to the operator principal"
+  default     = true
+}
+
+variable "operator_principal_id" {
+  type        = string
+  description = "Object ID of the principal that receives operator role assignments (Key Vault, storage, Grafana, AKS cluster admin). When null, the signed-in user is resolved through Microsoft Graph /me. Set this for non-interactive service principal or managed identity deployments"
+  default     = null
+
+  validation {
+    condition     = var.operator_principal_id == null || can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", var.operator_principal_id))
+    error_message = "operator_principal_id must be null or a UUID object ID."
+  }
+}
+
 variable "should_enable_purge_protection" {
   type        = bool
   description = "Whether to enable purge protection on Key Vault. Set to false for dev/test to allow easy cleanup. WARNING: Once enabled, purge protection cannot be disabled"

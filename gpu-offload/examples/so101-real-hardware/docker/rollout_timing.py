@@ -144,7 +144,7 @@ def _install_profiler() -> _TimingRegistry:
     from lerobot.rollout.robot_wrapper import ThreadSafeRobot
     from lerobot.rollout.strategies import base as base_strategy
     from lerobot.rollout.strategies import core as strategy_core
-    from raw_observation_inference import RawObservationSyncInferenceEngine
+    from remoter.adapters.lerobot_raw_observation import RawObservationSyncInferenceEngine
 
     registry = _TimingRegistry(_parse_report_every())
 
@@ -204,7 +204,7 @@ def _install_profiler() -> _TimingRegistry:
 
 
 def main() -> None:
-    from raw_observation_inference import install_raw_observation_offload
+    from remoter.adapters.lerobot_raw_observation import install_raw_observation_offload
 
     install_raw_observation_offload()
     _install_profiler()
