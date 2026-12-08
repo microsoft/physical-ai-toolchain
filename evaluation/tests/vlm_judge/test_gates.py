@@ -1,15 +1,18 @@
-"""Operator-accuracy rule of the real-model fused RMSNorm gate."""
+"""CPU coverage for benchmark scoring, diagnostics and instrumentation."""
 
 from __future__ import annotations
 
 import json
 import math
+from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 import pytest
 import torch
 from accelerate.hooks import AlignDevicesHook, add_hook_to_module
 from transformers.models.qwen3_vl.modeling_qwen3_vl import Qwen3VLTextRMSNorm
 
+from evaluation.vlm_judge.benchmarks import gates
 from evaluation.vlm_judge.benchmarks.gates import (
     NOISE_FLOOR_FACTOR,
     floor_ratio,
@@ -18,6 +21,11 @@ from evaluation.vlm_judge.benchmarks.gates import (
     operator_sample,
 )
 from evaluation.vlm_judge.fused_rmsnorm import FusedDecodeRMSNorm
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from pytest_mock import MockerFixture
 
 
 class OffloadedNorms(torch.nn.Module):
@@ -100,3 +108,83 @@ def test_given_failure_diagnostics_when_serialized_then_output_is_standard_json(
     text = json.dumps(json_safe({"worst": math.inf, "rows": [math.nan, 0.5], "floor": -math.inf}), allow_nan=False)
 
     assert json.loads(text) == {"worst": "inf", "rows": ["nan", 0.5], "floor": "-inf"}
+
+
+@pytest.mark.parametrize(("gap", "passed"), [(0.5, True), (0.75, False)], ids=["at-boundary", "clear-winner"])
+def test_given_teacher_forced_top_flip_when_scoring_then_reports_affected_row(gap: float, passed: bool) -> None:
+    native = (torch.tensor([[gap, 0.0]]),)
+    forced = (torch.tensor([[gap, 0.0], [0.0, 1.0], [gap, 0.0]]),)
+
+    result = gates._teacher_forced_scores(native, forced, torch.tensor([0]))
+
+    assert result["passed"] is passed
+    expected = [{"step": 0, "gap": gap, "top_matches": [True, False, True], "max_abs_logit_difference": 1.0}]
+    assert result["tolerated_top_flips"] == (expected if passed else [])
+    assert result["disagreements"] == ([] if passed else expected)
+
+
+@pytest.mark.parametrize("steps", [2, 0], ids=["missing-native-token", "empty-run"])
+def test_given_incomplete_teacher_forcing_when_scoring_then_reports_lengths(steps: int) -> None:
+    logits = (torch.tensor([[1.0, 0.0]]),) * steps
+    native_tokens = torch.zeros(steps // 2, dtype=torch.long)
+
+    result = gates._teacher_forced_scores(logits, logits, native_tokens)
+
+    assert not result["passed"]
+    assert result["steps"] == {"native": steps, "forced": steps, "tokens": len(native_tokens)}
+    assert result["max_abs_logit_difference"] == (0.0 if steps else None)
+
+
+@pytest.mark.parametrize("decode", [True, False], ids=["nonfinite-samples", "no-samples"])
+def test_given_unusable_norm_samples_when_writing_summary_then_fails_and_names_the_norms(
+    mocker: MockerFixture, tmp_path: Path, decode: bool
+) -> None:
+    model = OffloadedNorms()
+    measure = mocker.patch.object(gates, "operator_sample", return_value=(math.inf, 0.004))
+    tokens = torch.ones(1, 1 if decode else 3, dtype=torch.long)
+
+    with torch.inference_mode():
+        results = gates._fused_gates(model, lambda: model(input_ids=tokens))
+    output = tmp_path / "results" / "gates.json"
+    exit_code = gates._write_summary(output, episode_index=2, gpu="test-device", gates=results)
+    text = output.read_text()
+    summary = json.loads(text)
+    accuracy = summary["gates"]["operator_relative_l2"]
+
+    assert exit_code == 1
+    assert summary["passed"] is accuracy["passed"] is False
+    assert measure.call_count == (2 if decode else 0)
+    assert accuracy["norms_without_samples"] == ([] if decode else ["norms.0", "norms.1"])
+    assert accuracy["non_finite_samples"] == ({"norms.0": 1, "norms.1": 1} if decode else {})
+    assert accuracy["worst_ratio_to_floor"] == ("inf" if decode else 0.0)
+    assert "Infinity" not in text and "NaN" not in text
+
+
+@pytest.mark.parametrize("fail_during_setup", [True, False], ids=["observer-setup", "generation"])
+def test_given_benchmark_error_when_collecting_norm_samples_then_restores_instrumentation(
+    mocker: MockerFixture, fail_during_setup: bool
+) -> None:
+    model = OffloadedNorms()
+    original_forwards = [(norm.forward, norm._old_forward) for norm in model.norms]
+    original_rms_norm = torch.nn.functional.rms_norm
+    observe = gates.observe_inner_forward
+
+    def fail_on_second_norm(
+        module: torch.nn.Module, observer: Callable[[torch.nn.Module, torch.Tensor], None]
+    ) -> Callable[[], None]:
+        if module is model.norms[1]:
+            raise RuntimeError("observer setup failed")
+        return observe(module, observer)
+
+    if fail_during_setup:
+        mocker.patch.object(gates, "observe_inner_forward", side_effect=fail_on_second_norm)
+    generate = mocker.Mock(side_effect=RuntimeError("generation failed"))
+    expected = "observer setup failed" if fail_during_setup else "generation failed"
+
+    with pytest.raises(RuntimeError, match=expected):
+        gates._fused_gates(model, generate)
+
+    assert generate.call_count == (0 if fail_during_setup else 1)
+    assert torch.nn.functional.rms_norm is original_rms_norm
+    assert not model._forward_pre_hooks and not model._forward_hooks
+    assert [(norm.forward, norm._old_forward) for norm in model.norms] == original_forwards

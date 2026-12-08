@@ -7,6 +7,7 @@ Runs on a CUDA GPU against the production classes only:
 * teacher-forced scores: the batched path is forced along native batch-one greedy
   tokens; at every step each row's top token must equal native's unless native's
   top-two logit gap is at most 0.5, and the largest logit difference is reported.
+  Empty or incomplete score sequences fail with their observed lengths.
   bfloat16 kernels differ with batch shape, so exact token equality with native is
   recorded but not required;
 * parsed decision: ``parse_outcome_response`` returns the same decision for the
@@ -34,8 +35,12 @@ import json
 import math
 import sys
 from collections.abc import Callable, Sequence
+from contextlib import ExitStack
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import torch
 
 NOISE_FLOOR_FACTOR = 2.0
 REFERENCE_L2 = 0.005
@@ -122,6 +127,38 @@ def observe_inner_forward(module: Any, observer: Callable[[Any, Any], None]) -> 
     return undo
 
 
+def _teacher_forced_scores(
+    native: Sequence[torch.Tensor], forced: Sequence[torch.Tensor], native_tokens: torch.Tensor
+) -> dict[str, Any]:
+    import torch
+
+    steps = []
+    paired_steps = zip(native, forced, native_tokens, strict=False)
+    for step, (native_logits, batched_logits, native_token) in enumerate(paired_steps):
+        native_scores = native_logits[0].float()
+        batched_scores = batched_logits.float()
+        top_two = torch.topk(native_scores, 2).values
+        steps.append(
+            {
+                "step": step,
+                "gap": float(top_two[0] - top_two[1]),
+                "top_matches": [int(token) == int(native_token) for token in batched_scores.argmax(-1)],
+                "max_abs_logit_difference": float((batched_scores - native_scores).abs().max()),
+            }
+        )
+    disagreements = [item for item in steps if not all(item["top_matches"]) and item["gap"] > NEAR_TIE_GAP]
+    lengths = {"native": len(native), "forced": len(forced), "tokens": len(native_tokens)}
+    return {
+        "passed": bool(steps) and len(set(lengths.values())) == 1 and not disagreements,
+        "steps": lengths,
+        "near_tie_gap": NEAR_TIE_GAP,
+        "max_abs_logit_difference": max((item["max_abs_logit_difference"] for item in steps), default=None),
+        "near_tie_steps": sum(item["gap"] <= NEAR_TIE_GAP for item in steps),
+        "tolerated_top_flips": [item for item in steps if not all(item["top_matches"]) and item not in disagreements],
+        "disagreements": disagreements,
+    }
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Real-model gates for batching and fused RMSNorm.")
     parser.add_argument("--dataset", required=True)
@@ -139,7 +176,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     from transformers import LogitsProcessor, LogitsProcessorList
 
     from evaluation.vlm_judge.backend import GenerationConfig, _batched_sample_generate
-    from evaluation.vlm_judge.fused_rmsnorm import FusedDecodeRMSNorm, text_norm_classes
     from evaluation.vlm_judge.prompts import OUTCOME_SYSTEM_PROMPT, parse_outcome_response, render_outcome_prompt
     from evaluation.vlm_judge.service import BackendConfig, JudgeService, ServiceConfig
 
@@ -215,30 +251,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             {**scored, "logits_processor": LogitsProcessorList([ForceTokens(native_tokens, length)])},
             3,
         )
-    steps = []
-    for step, (native_logits, batched_logits) in enumerate(zip(reference.logits, forced.logits, strict=False)):
-        native_scores = native_logits[0].float()
-        batched_scores = batched_logits.float()
-        top_two = torch.topk(native_scores, 2).values
-        steps.append(
-            {
-                "step": step,
-                "gap": float(top_two[0] - top_two[1]),
-                "top_matches": [int(token) == int(native_tokens[step]) for token in batched_scores.argmax(-1)],
-                "max_abs_logit_difference": float((batched_scores - native_scores).abs().max()),
-            }
-        )
-    disagreements = [item for item in steps if not all(item["top_matches"]) and item["gap"] > NEAR_TIE_GAP]
-    lengths = {"native": len(reference.logits), "forced": len(forced.logits), "tokens": len(native_tokens)}
-    gates["teacher_forced_scores"] = {
-        "passed": len(set(lengths.values())) == 1 and not disagreements,
-        "steps": lengths,
-        "near_tie_gap": NEAR_TIE_GAP,
-        "max_abs_logit_difference": max(item["max_abs_logit_difference"] for item in steps),
-        "near_tie_steps": sum(item["gap"] <= NEAR_TIE_GAP for item in steps),
-        "tolerated_top_flips": [item for item in steps if not all(item["top_matches"]) and item not in disagreements],
-        "disagreements": disagreements,
-    }
+    gates["teacher_forced_scores"] = _teacher_forced_scores(reference.logits, forced.logits, native_tokens)
     del reference, forced, inputs
     gc.collect()
 
@@ -253,9 +266,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         "batches": batches,
     }
 
-    model = backend._model
+    fused_config = GenerationConfig(max_new_tokens=16, temperature=0.0)
+    gates.update(
+        _fused_gates(
+            backend._model,
+            lambda: backend.generate_samples(**prompt, config=fused_config, n=3),
+        )
+    )
+    return _write_summary(args.output, episode_index=args.episode, gpu=torch.cuda.get_device_name(0), gates=gates)
+
+
+def _fused_gates(model: torch.nn.Module, generate: Callable[[], object]) -> dict[str, dict[str, Any]]:
+    import torch
+
+    from evaluation.vlm_judge.fused_rmsnorm import FusedDecodeRMSNorm, text_norm_classes
+
     names = {module: name for name, module in model.named_modules() if isinstance(module, text_norm_classes())}
-    adapter = FusedDecodeRMSNorm(model)
     counts = {"fused": 0, "single_token_forwards": 0, "other_forwards": 0}
     worst_by_module = dict.fromkeys(names.values(), 0.0)
     samples_by_module = dict.fromkeys(names.values(), 0)
@@ -284,19 +310,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         ratio_by_module[names[module]] = max(ratio_by_module[names[module]], floor_ratio(error, floor))
         samples_by_module[names[module]] += 1
 
-    undo_observers = [observe_inner_forward(module, measure) for module in names]
-    handles = [model.register_forward_pre_hook(count_forward, with_kwargs=True)]
-    torch.nn.functional.rms_norm = counting_rms_norm
-    try:
-        backend.generate_samples(**prompt, config=GenerationConfig(max_new_tokens=16, temperature=0.0), n=3)
-    finally:
-        torch.nn.functional.rms_norm = native_rms_norm
-        for handle in handles:
-            handle.remove()
-        for undo in undo_observers:
-            undo()
-        adapter.remove()
-    gates["fused_dispatch"] = {
+    with ExitStack() as cleanup:
+        cleanup.callback(FusedDecodeRMSNorm(model).remove)
+        for module in names:
+            cleanup.callback(observe_inner_forward(module, measure))
+        cleanup.callback(model.register_forward_pre_hook(count_forward, with_kwargs=True).remove)
+        cleanup.callback(setattr, torch.nn.functional, "rms_norm", native_rms_norm)
+        torch.nn.functional.rms_norm = counting_rms_norm
+        generate()
+
+    dispatch = {
         "passed": counts["fused"] == len(names) * counts["single_token_forwards"] and counts["other_forwards"] >= 1,
         "counts": counts,
         "targets": len(names),
@@ -305,10 +328,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     for name, error in worst_by_module.items():
         kind = name.rsplit(".", 1)[-1]
         worst_by_kind[kind] = max(worst_by_kind.get(kind, 0.0), error)
-    measured = all(samples > 0 for samples in samples_by_module.values())
+    missing_samples = sorted(name for name, count in samples_by_module.items() if not count)
     nonfinite = sorted(name for name, count in nonfinite_by_module.items() if count)
-    gates["operator_relative_l2"] = {
-        "passed": measured and not nonfinite and max(ratio_by_module.values()) <= NOISE_FLOOR_FACTOR,
+    accuracy = {
+        "passed": not missing_samples and not nonfinite and max(ratio_by_module.values()) <= NOISE_FLOOR_FACTOR,
+        "norms_without_samples": missing_samples,
         "non_finite_samples": {name: nonfinite_by_module[name] for name in nonfinite},
         "worst": max(worst_by_module.values()),
         "worst_ratio_to_floor": max(ratio_by_module.values()),
@@ -320,15 +344,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         "floor_by_module": floor_by_module,
         "worst_ratio_by_module": ratio_by_module,
     }
+    return {"fused_dispatch": dispatch, "operator_relative_l2": accuracy}
 
+
+def _write_summary(output: Path, *, episode_index: int, gpu: str, gates: dict[str, dict[str, Any]]) -> int:
     summary = {
-        "episode_index": args.episode,
-        "gpu": torch.cuda.get_device_name(0),
+        "episode_index": episode_index,
+        "gpu": gpu,
         "gates": gates,
         "passed": all(item["passed"] for item in gates.values()),
     }
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(json_safe(summary), indent=1, allow_nan=False) + "\n")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(json_safe(summary), indent=1, allow_nan=False) + "\n")
     print(json.dumps({name: item["passed"] for name, item in gates.items()}))
     return 0 if summary["passed"] else 1
 
