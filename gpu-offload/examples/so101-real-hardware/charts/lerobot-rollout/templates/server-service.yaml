@@ -1,0 +1,23 @@
+{{- if and .Values.offload.enabled .Values.offload.externalClients.enabled (not .Values.offload.server.sharedWorkload) }}
+{{- /* The controller creates the server Deployment as <job>-remote-server-<stage> with app=<that name>;
+       this Service puts it on a node port so clients outside the cluster can reach it. Local
+       traffic policy keeps the client's source address, which the server NetworkPolicy checks. */}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "lerobot-rollout.fullname" . }}-remote-server-{{ .Values.offload.stageName }}
+  labels:
+    {{- include "lerobot-rollout.labels" . | nindent 4 }}
+    app.kubernetes.io/component: offload-server-external
+spec:
+  type: NodePort
+  externalTrafficPolicy: Local
+  selector:
+    app: {{ include "lerobot-rollout.fullname" . }}-remote-server-{{ .Values.offload.stageName }}
+  ports:
+    - name: remoter
+      protocol: TCP
+      port: {{ .Values.offload.port | int }}
+      targetPort: {{ .Values.offload.port | int }}
+      nodePort: {{ .Values.offload.externalClients.nodePort | int }}
+{{- end }}

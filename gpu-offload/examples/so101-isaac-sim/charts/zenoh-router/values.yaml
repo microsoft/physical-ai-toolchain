@@ -1,0 +1,37 @@
+# A Zenoh router (zenohd). Remoter clients and servers connect out to it and address
+# servers by name (zenoh://<name>), so a server needs no inbound route from its clients.
+# Routers connect to each other: a router inside a cluster can join one that both sides
+# can reach, which is how a lab cluster reaches a cloud overflow server (DEMO.md).
+
+image:
+  repository: eclipse/zenoh
+  tag: "1.10.1"          # keep in step with eclipse-zenoh in the remoter runtime
+  pullPolicy: IfNotPresent
+
+# Endpoints to listen on, e.g. tcp/0.0.0.0:7447 or tls/0.0.0.0:7448
+listen:
+  - tcp/0.0.0.0:7447
+# Routers to connect out to, e.g. tls/<public address>:31448
+connect: []
+
+# Secret with ca.pem, cert.pem, and key.pem (from issue_tls_identity.sh). When set, TLS
+# links are mutually authenticated: a tls listener admits only peers holding a
+# certificate from ca.pem, and this router presents its own when it connects to one.
+tls:
+  secretName: ""
+  # check the address in the listener's certificate when connecting
+  verifyNameOnConnect: true
+
+service:
+  type: ClusterIP        # NodePort to reach it from outside the cluster
+  # one entry per listen endpoint; nodePort applies to type NodePort
+  ports:
+    - name: tcp
+      port: 7447
+      nodePort: null
+
+nodeSelector: {}
+tolerations: []
+resources:
+  requests: {cpu: 50m, memory: 64Mi}
+  limits: {memory: 512Mi}

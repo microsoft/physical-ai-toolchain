@@ -36,9 +36,11 @@ Everything else is injected at admission: the `remote.yaml` mount, `REMOTER_CONF
 `SERVERLABEL`, and the generated server Deployment.
 
 > [!NOTE]
-> The generated server runs `python3 -m remoter.autoremote` with `SERVER=true`, which is
-> the condition `sitecustomizer.py` checks before auto-starting. The same image is
-> therefore safe on both sides of the call.
+> The generated server runs `python3 -m remoter.autoremote` with `SERVER=true`,
+> which `sitecustomizer.py` checks before auto-starting. On the client side it
+> also waits for an offload config (`REMOTER_CONFIG`, or `remote.yaml` in the
+> working directory), so commands run without one behave like the upstream
+> tool. The same image is therefore safe on both sides of the call.
 
 ## 🧩 The Offload Boundary
 

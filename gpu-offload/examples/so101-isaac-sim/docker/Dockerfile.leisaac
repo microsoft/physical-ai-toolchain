@@ -1,0 +1,19 @@
+# syntax=docker/dockerfile:1.7
+# Copyright (c) Microsoft Corporation.
+# SPDX-License-Identifier: MIT
+#
+# The fleet image plus LightwheelAI's leisaac tasks, so the same client can run the
+# LeIsaac-SO101-LiftCube-v0 scene the Xavier tutorial fine-tuned SmolVLA on. leisaac is
+# installed without its pinned Isaac Lab dependency: the workshop image already carries
+# Isaac Lab 2.3.2, which its 2.3.0 requirement runs on unchanged. The leisaac_env assets
+# (LightwheelAI/leisaac_env on the Hub) are mounted at run time, see LEISAAC_ASSETS_ROOT.
+#
+#   docker build -f docker/Dockerfile.leisaac --build-context leisaac=/path/to/leisaac \
+#     --build-arg BASE=so101-sim-fleet:latest -t so101-sim-fleet:leisaac docker
+ARG BASE=so101-sim-fleet:latest
+FROM ${BASE}
+COPY --from=leisaac source/leisaac /workspace/leisaac/source/leisaac
+RUN $PYTHON -m pip install --no-cache-dir deepdiff psutil "pygame>=2.5.1,<2.7.0" pyserial feetech-servo-sdk \
+    && $PYTHON -m pip install --no-cache-dir --no-deps -e /workspace/leisaac/source/leisaac \
+    && $PYTHON -m pip show leisaac >/dev/null
+# importing leisaac needs the Isaac Sim runtime (pxr), so the import is checked at run time, not here

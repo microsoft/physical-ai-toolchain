@@ -7,15 +7,18 @@ from __future__ import annotations
 # pylint: disable=missing-module-docstring, W0604, W1203, W0719, broad-exception-raised, R0913, R0917
 import asyncio
 import atexit
+import contextlib
 import copy
 import ctypes
 import importlib
 import inspect
+import json
 import logging
 import multiprocessing
 import os
 import random
 import secrets
+import sys
 import threading
 import time
 import traceback
@@ -30,13 +33,25 @@ from threading import Thread
 from types import ModuleType
 from typing import Any
 
-from . import class2dict, msgqueue, msgsock, msgtcp, msgudp, msgunix, rmtconfig, rmtconfigkube, simplelog
+from . import (
+    class2dict,
+    msgqueue,
+    msgsock,
+    msgtcp,
+    msgudp,
+    msgunix,
+    msgzenoh,
+    rmtconfig,
+    rmtconfigkube,
+    serverstats,
+    simplelog,
+)
 from .k8sutils_compat import utils
 from .safe_codec import (
+    CONFIGURED_LIMITS,
     AdapterContext,
     AdapterRegistry,
     CodecError,
-    CodecLimits,
     TypeAdapter,
 )
 from .safe_codec import (
@@ -55,9 +70,11 @@ class ThreadContext(threading.local):
 
 threadctx = ThreadContext()  # instantiated once per thread
 
-_CODEC_LIMITS = CodecLimits()
+
+_CODEC_LIMITS = CONFIGURED_LIMITS
 _CODEC_REGISTRY = AdapterRegistry()
 _CODEC_CONTEXT = AdapterContext(role="remoter")
+_MULTI_LOCATION_REPLAY_TIMEOUT = 30.0
 
 
 def serialize_payload(obj) -> bytes:
@@ -127,6 +144,10 @@ def normalize_location(loc: str) -> str:
 
 
 # new exception for stopped by user
+class ServerLostError(RuntimeError):
+    """The server that held this call or object went away; the caller must not retry blindly."""
+
+
 class FunctionStoppedException(Exception):
     pass
 
@@ -145,7 +166,215 @@ class RemoteExecutionError(Exception):
 
     def __init__(self, descriptor: RemoteErrorDescriptor) -> None:
         self.descriptor = descriptor
+        self.location: str | None = None  # the server that raised it, once the caller knows
         super().__init__(f"{descriptor.type_name}: {descriptor.message}\n{descriptor.traceback}")
+
+
+MAX_REDIRECTS = 8
+
+
+class RemoteRedirect(Exception):
+    """Raised by a remote function to have the caller repeat the call at another server.
+
+    The server that raises it does not run the function. The caller's runtime
+    re-issues the same call at ``location`` (``tcp://host:port``) with ``kwargs``
+    added to the original keyword arguments, so whatever the call creates is
+    owned by the caller's own connection to that server rather than by a server
+    relaying on its behalf. ``kwargs`` are routing hints for the next server
+    (names starting with ``_``, such as ``_visited``); they never replace an
+    argument the caller passed. ``kwargs`` must be JSON serializable. Synchronous
+    and asynchronous calls follow redirects, at most ``MAX_REDIRECTS`` hops each.
+    """
+
+    def __init__(self, location: str, **kwargs: Any) -> None:
+        if not isinstance(location, str) or not location.startswith(("tcp://", msgzenoh.SCHEME)):
+            raise ValueError(f"redirect location must be tcp://host:port or zenoh://name, got {location!r}")
+        hints = [name for name in kwargs if not name.startswith("_")]
+        if hints:
+            raise ValueError(f"redirect kwargs must be routing hints starting with '_', got {sorted(hints)}")
+        self.location = location
+        self.kwargs = dict(kwargs)
+        super().__init__(json.dumps({"location": location, "kwargs": self.kwargs}, sort_keys=True))
+
+    @classmethod
+    def from_descriptor(cls, descriptor: RemoteErrorDescriptor) -> RemoteRedirect | None:
+        """Rebuild the redirect a server sent, or None if the descriptor is another error."""
+        if descriptor.type_name != cls.__name__:
+            return None
+        try:
+            payload = json.loads(descriptor.message)
+            kwargs = payload.get("kwargs") or {}
+            if not isinstance(kwargs, dict):
+                raise ValueError("redirect kwargs must be an object")
+            return cls(payload["location"], **kwargs)
+        except (ValueError, KeyError, TypeError) as error:
+            raise RemoteExecutionError(descriptor) from error
+
+
+class SessionMoved(Exception):
+    """Sent by a server to a client whose sessions it hands to another server.
+
+    The placement orchestrator marks a client connection as moving; the next call
+    from that connection is not run and comes back with this error instead. The
+    client's runtime then repeats the calls that created its objects on the
+    server that answered (``source`` names it as the client did, for logs) at ``location``, points its
+    proxies at the new objects, releases the old ones, and retries the call
+    there. If repeating them fails, the proxies stay where they were and the
+    call is retried at ``source``, which serves it, since a mark is used once.
+    """
+
+    def __init__(self, location: str, source: str) -> None:
+        if not isinstance(location, str) or not location.startswith(("tcp://", msgzenoh.SCHEME)):
+            raise ValueError(f"move location must be tcp://host:port or zenoh://name, got {location!r}")
+        self.location = location
+        self.source = source
+        super().__init__(json.dumps({"location": location, "source": source}, sort_keys=True))
+
+    @classmethod
+    def from_descriptor(cls, descriptor: RemoteErrorDescriptor) -> SessionMoved | None:
+        if descriptor.type_name != cls.__name__:
+            return None
+        try:
+            payload = json.loads(descriptor.message)
+            return cls(payload["location"], str(payload["source"]))
+        except (ValueError, KeyError, TypeError) as error:
+            raise RemoteExecutionError(descriptor) from error
+
+
+# a call keeps following moves only this often: each move is ordered by the orchestrator
+MAX_MOVES_PER_CALL = 2
+MOVE_MARK_TTL_S = 120.0
+# "0" makes a client rebuild its objects inside the call that met the move, which then
+# waits for it (a model loading on the new server); by default the old server serves
+# that call and the next ones while the objects are rebuilt (see Remoter.followMove)
+MOVE_IN_BACKGROUND_ENV = "REMOTER_MOVE_IN_BACKGROUND"
+# after a background move, calls already sent to the old objects finish before they go
+MOVE_RELEASE_DELAY_S = 10.0
+
+
+def _move_in_background() -> bool:
+    return os.environ.get(MOVE_IN_BACKGROUND_ENV, "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+class _ProxyLock:
+    """Readers: calls reading a proxy's server and object; the writer: a move rewriting them.
+
+    A move changes a proxy's ``uuid_rmt0bf`` and ``rmtloc_rmt0bf`` in two steps; a call
+    reading them between the two would send the new object id to the old server, or the
+    reverse. Calls hold the read side while they pick the location and encode the
+    arguments, never while they wait for a result. A waiting writer stops new readers
+    (moves are rare, calls are not), and a thread already reading may read again (a
+    direct call can make remote calls of its own).
+    """
+
+    def __init__(self) -> None:
+        self._cond = threading.Condition()
+        self._readers = 0
+        self._writer = False
+        self._writers_waiting = 0
+        self._local = threading.local()
+
+    @contextlib.contextmanager
+    def reading(self):
+        depth = getattr(self._local, "depth", 0)
+        if depth == 0:
+            with self._cond:
+                while self._writer or self._writers_waiting:
+                    self._cond.wait()
+                self._readers += 1
+        self._local.depth = depth + 1
+        try:
+            yield
+        finally:
+            self._local.depth = depth
+            if depth == 0:
+                with self._cond:
+                    self._readers -= 1
+                    if self._readers == 0:
+                        self._cond.notify_all()
+
+    @contextlib.contextmanager
+    def writing(self):
+        if getattr(self._local, "depth", 0):
+            raise RuntimeError("a proxy cannot be rewritten while this thread is encoding a call")
+        with self._cond:
+            self._writers_waiting += 1
+            try:
+                while self._writer or self._readers:
+                    self._cond.wait()
+            finally:
+                self._writers_waiting -= 1
+            self._writer = True
+        try:
+            yield
+        finally:
+            with self._cond:
+                self._writer = False
+                self._cond.notify_all()
+
+
+@dataclass
+class CreationRecord:
+    """A call that created remote objects, kept so the objects can be recreated on another server."""
+
+    taskname: str
+    functype: str
+    nowait: bool
+    timeout: float | None
+    func: Callable
+    args: tuple  # proxies stay references, so a replay passes the moved objects
+    kwargs: dict
+    constructor: bool
+    objects: dict[tuple, Any]  # path in the result (() for a constructor's instance) -> proxy
+
+
+def _collect_proxies(value: Any, path: tuple = ()) -> dict[tuple, Any]:
+    """Remote-object proxies in a call result, by their path in it."""
+    if type(value) in remotedclasses and localhasattr(value, "uuid_rmt0bf"):
+        return {path: value}
+    found: dict[tuple, Any] = {}
+    if isinstance(value, (list, tuple)):
+        for index, item in enumerate(value):
+            found.update(_collect_proxies(item, (*path, index)))
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            found.update(_collect_proxies(item, (*path, key)))
+    return found
+
+
+def _substitute_proxies(value: Any, replicas: dict[int, Any]) -> Any:
+    """``value`` with each proxy in ``replicas`` (by id) replaced by its replica, through
+    lists, tuples, and dicts; containers without one are returned as they are."""
+    replica = replicas.get(id(value))
+    if replica is not None:
+        return replica
+    if isinstance(value, (list, tuple)):
+        items = [_substitute_proxies(item, replicas) for item in value]
+        if all(new is old for new, old in zip(items, value, strict=True)):
+            return value
+        if isinstance(value, list):
+            return items
+        return type(value)(*items) if hasattr(value, "_fields") else type(value)(items)
+    if isinstance(value, dict):
+        pairs = {key: _substitute_proxies(item, replicas) for key, item in value.items()}
+        if all(pairs[key] is item for key, item in value.items()):
+            return value
+        return type(value)(pairs)
+    return value
+
+
+@dataclass
+class MultiLocationCreation:
+    creation_id: uuid.UUID
+    taskname: str
+    functype: str
+    nowait: bool
+    func: Callable
+    args: tuple
+    kwargs: dict
+    constructor: bool
+    timeout: float | None
+    objects: dict[tuple, Any]
 
 
 stub_to_class = {}  # stub class to actual class
@@ -162,13 +391,23 @@ def setstubclasses(stub2class: dict[str, str]) -> None:
         module_name, separator, _ = class_path.partition("/")
         if separator:
             allow_module(module_name)
-    for cls in remotedclasses:
-        target_path = stub2class.get(classkey(cls))
-        if target_path is not None:
-            module_name, separator, class_name = target_path.partition("/")
-            if not separator or not module_name or not class_name or "/" in class_name:
-                raise ValueError(f"Stub class target {target_path!r} must use the format 'module/class'")
-            class2dict.register_type_alias(cls, name=f"{module_name}:{class_name}")
+    remoted_by_key = {classkey(cls): cls for cls in remotedclasses}
+    # in configuration order, so the first stub of a server class decodes its state
+    for stub_path, target_path in stub2class.items():
+        cls = remoted_by_key.get(stub_path)
+        if cls is None:
+            continue
+        module_name, separator, class_name = target_path.partition("/")
+        if not separator or not module_name or not class_name or "/" in class_name:
+            raise ValueError(f"Stub class target {target_path!r} must use the format 'module/class'")
+        wire_name = f"{module_name}:{class_name}"
+        owner = class2dict.registered_wire_type(wire_name)
+        if owner is not None and owner is not cls and owner in remotedclasses:
+            # several stubs may stand for one server class (a policy class and a
+            # stand-in for it); its state decodes as the stub registered first
+            logger.debug("Stub %s shares server class %s with %s", stub_path, target_path, classkey(owner))
+            continue
+        class2dict.register_type_alias(cls, name=wire_name)
     stub_to_class.update(stub2class)
     class_to_stub.update({v: k for k, v in stub2class.items()})
 
@@ -314,6 +553,30 @@ allowed_print = False
 is_process = False
 mprunq = None
 mpresults = None
+# With a dispatch hook this server runs nothing itself: every call is handed to
+# hook(key, conn) on the thread pool, which must raise RemoteRedirect to send the caller
+# elsewhere (or another error, which the caller sees). The orchestrator's placement front
+# is such a server. The function is never imported and its arguments never decoded.
+dispatch_hook: Callable[[str, dict | None], None] | None = None
+DISPATCH_WORKERS_ENV = "REMOTER_DISPATCH_WORKERS"
+DEFAULT_DISPATCH_WORKERS = 64  # each waits on a placement, mostly asleep
+_DISPATCHED = object()  # decode_function_call's func_obj for a call the hook will place
+
+
+def set_dispatch_hook(hook: Callable[[str, dict | None], None] | None) -> None:
+    global dispatch_hook
+    dispatch_hook = hook
+
+
+def load_dispatch_hook(spec: str) -> Callable[[str, dict | None], None] | None:
+    """Resolve ``module:function`` from operator configuration (not from a caller)."""
+    spec = spec.strip()
+    if not spec:
+        return None
+    module_name, sep, func_name = spec.partition(":")
+    if not sep or not module_name or not func_name:
+        raise ValueError(f"dispatch hook must be module:function, got {spec!r}")
+    return getattr(importlib.import_module(module_name), func_name)
 
 
 class ModuleNotAllowedError(ImportError):
@@ -449,6 +712,14 @@ remotedclasskey = {}
 
 
 # represents a remoted class on the client side
+@dataclass
+class _ObjectRef:
+    """The two fields ``deallocateClassStub`` reads: an object that a proxy no longer points at."""
+
+    uuid_rmt0bf: uuid.UUID
+    rmtloc_rmt0bf: str
+
+
 class MetaRemotedUUID:
     def __init__(self, x):
         self.uuid_rmt0bf = x.uuid_rmt0bf  # x must be an instance of a class with uuid attribute
@@ -474,6 +745,18 @@ class MetaRemotedUUID:
                 x = getclassinstancefromname(class_to_stub[self.name])
             else:  # on server side, always get actual class
                 x = getclassinstancefromname(self.name)
+            if (
+                not isserver
+                and getattr(type(x), "singleinstance_rmt0bf", False)
+                and getattr(type(x), "instantiateon_rmt0bf", ())
+            ):
+                with singleinstanceclasslock:
+                    if localhasattr(x, "rmtsingletonclaimed_rmt0bf") and object.__getattribute__(
+                        x, "rmtsingletonclaimed_rmt0bf"
+                    ):
+                        x = object.__new__(type(x))
+                    else:
+                        x.rmtsingletonclaimed_rmt0bf = True
         else:
             x = self.obj
         x.uuid_rmt0bf = self.uuid_rmt0bf
@@ -488,6 +771,8 @@ class MetaRemotedUUID:
         x.rmtowner_rmt0bf = False  # set to True for server side once __init__ is called
         x.failed_rmt0bf = False
         x.remotedclasskey_rmt0bf = remotedclasskey[type(x)]
+        x.rmtinstances_rmt0bf = {}
+        x.rmtcreationid_rmt0bf = None
         logger.debug(f"Created instance of type {type(x)} with ID {self.uuid_rmt0bf} at location {self.rmtloc_rmt0bf}")
         return x
 
@@ -611,6 +896,8 @@ def initfields(x):
     x.failed_rmt0bf = False  # only valid on client side
     x.rmtowner_rmt0bf = False  # for both client and server side
     x.remotedclasskey_rmt0bf = remotedclasskey[type(x)]
+    x.rmtinstances_rmt0bf = {}
+    x.rmtcreationid_rmt0bf = None
 
 
 nodehydrate = ["remoter.rmtclass//_getfromremote"]
@@ -722,6 +1009,10 @@ def dehydrate(obj: Any, key: str, remotedclasscache: dict, loc: str, isresult: b
                 obj.rmtloc_rmt0bf = loc
                 obj.rmtowner_rmt0bf = True
         ret = MetaRemotedUUID(obj)
+        if not isresult:
+            instances = object.__getattribute__(obj, "rmtinstances_rmt0bf")
+            if loc in instances:
+                ret = copy.copy(instances[loc])
         logger.info(f"Dehydrating for key {key}")
         logger.info(
             f"Dehydrating remoted class of type {obj.__class__} with ID {obj.uuid_rmt0bf} - dehydrate={dehydratermt} result={isresult}"  # noqa: E501 vendored from microsoft/xavier, not refactored
@@ -755,6 +1046,11 @@ def rehydrate(
         ret = getRemotedClassFromCache(objremoted, remotedclasscache)
         if ret is not None:
             logger.debug(f"Found object with ID {objremoted.uuid_rmt0bf} of type {type(ret)} in cache")
+            # a session created over one connection (for example a cascaded load forwarded
+            # by a sibling server) may be driven over another; register it with the caller
+            # so closing the creating connection does not tear it down underneath the caller
+            if callbackOnCacheAdd is not None and localhasattr(ret, "uuid_rmt0bf"):
+                callbackOnCacheAdd(ret)
             return ret
         # if not in cache, create new instance
         rehydrated = objremoted.getinstance(loc)
@@ -840,7 +1136,7 @@ def encode_function_call(
 
 def decode_function_call(
     payload, conn, remotedClasses, callbackOnCacheAdd
-) -> tuple[Callable | None, dict, tuple, dict, CodecError | None]:
+) -> tuple[Callable | object | None, dict, tuple, dict, CodecError | None]:
     funcargs = {"key": "unknown", "loc": "unknown"}
 
     def authorize(envelope: Any) -> None:
@@ -871,6 +1167,8 @@ def decode_function_call(
         return None, funcargs, (), {}, decode_error
     loc, key, module_name, func_name, class_name, args, kwargs = decoded
     logger.debug(f"=====Decoded function for key {key} to location {loc}=====")
+    if dispatch_hook is not None:
+        return _DISPATCHED, funcargs, (), {}, None
     # rehydrate args on server side
     if conn is not None:  # noqa: SIM108 vendored from microsoft/xavier, not refactored
         clientloc = conn.get("key", "")
@@ -963,7 +1261,7 @@ def functionToMsg(
 
 def msgToFunction(
     msg, conn, remotedClasses, callbackOnCacheAdd
-) -> tuple[uuid.UUID, str, Callable | None, dict, tuple, dict, CodecError | None]:
+) -> tuple[uuid.UUID, str, Callable | object | None, dict, tuple, dict, CodecError | None]:
     msgtype = msg[0]
     assert msgtype == MessageType.FunctionCall, f"Invalid message type: {msgtype}"
     functype = FunctionType.fromint(msg[1])
@@ -1016,10 +1314,35 @@ class Remoter:
             )
         else:
             self.fnservertcp = None
+        # REMOTER_ZENOH_NAME serves this remoter under a Zenoh name too (zenoh://<name>), reached
+        # through a Zenoh router; with USE_TCP=false it is reachable only that way
+        zenoh_name = os.environ.get("REMOTER_ZENOH_NAME", "").strip()
+        if zenoh_name:
+            logger.info(f"Starting Zenoh server for remoter communication as {zenoh_name}")
+            self.fnserverzenoh = msgzenoh.MessageServerZenoh(
+                zenoh_name, self.initconn, partial(self.msgHandler, True, False, None), self.closeconn
+            )
+        else:
+            self.fnserverzenoh = None
+        # REMOTER_DISPATCH_HOOK=module:function sees every call before it is resolved; the
+        # orchestrator's placement front uses it to redirect callers to the server it chose
+        set_dispatch_hook(load_dispatch_hook(os.environ.get("REMOTER_DISPATCH_HOOK", "")))
+        # REMOTER_METRICS_PORT serves this server's sessions and GPU state as JSON
+        metrics_port = os.environ.get("REMOTER_METRICS_PORT", "").strip()
+        if metrics_port:
+            serverstats.set_server(self.connectionStats, self.markMove)
+            serverstats.start(int(metrics_port))
+        # REMOTER_IDLE_EXIT_S ends a server no Deployment restarts once nobody uses it
+        idle_exit_s = float(os.environ.get("REMOTER_IDLE_EXIT_S", "").strip() or 0)
+        if idle_exit_s > 0:
+            serverstats.watch_idle(idle_exit_s)
         self.port = port
         self.rmtport = rmtport
         # create the threadpool
         self.pool: ThreadPoolExecutor | None = None
+        # the dispatch hook's own workers: a placement may wait minutes for a new server,
+        # and must not take the workers every other call runs on
+        self.dispatchPool: ThreadPoolExecutor | None = None
         self.processPool: ProcessPoolExecutor | None = None
         self.poolLock = threading.Lock()
         # also host a queue processor
@@ -1057,6 +1380,19 @@ class Remoter:
         self.runloc = {}
         self.waitevents = {}
         self.loclock = threading.Lock()  # lock for runloc
+        self.multiLocationCreations: dict[uuid.UUID, MultiLocationCreation] = {}
+        self.multiLocationObjectsByUUID: dict[uuid.UUID, Any] = {}
+        self.multiLocationLock = threading.RLock()
+        # client: calls that created remote objects, in order, for moving them (see moveSessions)
+        self.creations: list[CreationRecord] = []
+        self.creationsLock = threading.Lock()
+        self.moveLock = threading.Lock()
+        self.backgroundMoves: set[str] = set()  # servers this client's objects are leaving
+        self.backgroundMovesLock = threading.Lock()
+        self.proxyLock = _ProxyLock()  # a move's proxy rewrite against calls reading proxies
+        # server: client connection -> (where its sessions go, mark expiry), set by the orchestrator
+        self.moveMarks: dict[str, tuple[str, float]] = {}
+        self.moveMarksLock = threading.Lock()
         if locconfig is not None:
             logger.info(f"Using locconfig: {locconfig}")
             self.locconfig = rmtconfig.Config(locconfig, self.updateRunLoc)
@@ -1089,6 +1425,12 @@ class Remoter:
             t.start()
             logger.info(f"Start UDP function server started on port {port}")
             self.serverThreadUDP = t
+        if self.fnserverzenoh is not None:
+            self.fnserverzenoh.start()
+            t = Thread(target=self.fnserverzenoh.serve_forever)
+            t.daemon = True
+            t.start()
+            self.serverThreadZenoh = t
         if Remoter.writeToReadyFile is not None:
             filename, message = Remoter.writeToReadyFile
             if not os.path.exists(filename):
@@ -1117,6 +1459,9 @@ class Remoter:
 
     def updateRunLoc(self, runlocconfig):
         with self.loclock:
+            changed_keys = set(runlocconfig) | (set(self.runloc) - set(runlocconfig))
+            for key in set(self.runloc) - set(runlocconfig):
+                self.runloc[key] = {"choices": [], "weights": []}
             for k, v in runlocconfig.items():
                 self.runloc[k] = {}
                 self.runloc[k]["choices"] = list(v["locations"].keys())
@@ -1145,10 +1490,13 @@ class Remoter:
                     with self.fnlock:
                         tasks = self.tasksByName.get(k, set())
                         for uid in tasks:
+                            if self.tasks[uid].get("pinned"):
+                                continue
                             loc = self.tasks[uid]["loc"]
                             if normalize_location(loc) not in configured_locations:
                                 logger.debug(f"Cancelling function {uid} at location {loc} due to runloc change")
                                 self.cancelRemotedFunction(uid)  # cancel the function if its location is not allowed
+        self.reconcileMultiLocationClasses(changed_keys)
 
     def onlyRunServer(self):
         # run the server only
@@ -1157,13 +1505,28 @@ class Remoter:
             self.serverThreadTCP.join()
         if self.fnserverudp is not None:
             self.serverThreadUDP.join()
+        if self.fnserverzenoh is not None:
+            self.serverThreadZenoh.join()
 
-    def createThreadPool(self, max_workers=6):
-        # create a thread pool for running functions
+    def createThreadPool(self, max_workers=None):
+        # create a thread pool for running functions; every in-flight remote call holds one worker,
+        # so callers that block inside remoted methods (for example batching schedulers) need more
+        if max_workers is None:
+            max_workers = int(remoterparams.get("threadpoolworkers", os.environ.get("REMOTER_THREADPOOL_WORKERS", 6)))
         if self.pool is None:  # initial check to avoid need for lock
             with self.poolLock:
                 if self.pool is None:
                     self.pool = ThreadPoolExecutor(max_workers=max_workers)
+
+    def createDispatchPool(self) -> ThreadPoolExecutor:
+        if self.dispatchPool is None:
+            with self.poolLock:
+                if self.dispatchPool is None:
+                    workers = int(os.environ.get(DISPATCH_WORKERS_ENV, DEFAULT_DISPATCH_WORKERS))
+                    if workers < 1:
+                        raise ValueError(f"{DISPATCH_WORKERS_ENV} must be at least 1")
+                    self.dispatchPool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="dispatch")
+        return self.dispatchPool
 
     def createProcessPool(self, max_workers=6):
         # create a process pool for running functions
@@ -1183,6 +1546,7 @@ class Remoter:
                     "server": True,
                     "lock": threading.Lock(),
                     "alive": True,
+                    "created": time.time(),
                 }
 
     def stopfn(
@@ -1224,12 +1588,24 @@ class Remoter:
             else:
                 logger.error(f"Connection {sockkey} not found in recvconn")
                 return
+        with self.moveMarksLock:
+            self.moveMarks.pop(sockkey, None)
+        # objects another live connection still uses must survive this close
+        with self.connlock:
+            still_referenced: set[uuid.UUID] = set()
+            for other in self.recvconn.values():
+                if other["alive"]:
+                    with other["lock"]:
+                        still_referenced.update(other["classes"])
         with conn["lock"]:
             conn["alive"] = False
             for fnid, fn in conn["fns"].items():
                 logger.debug(f"Stopping function {fnid} -- {fn} since connection closed")
                 self.stopfn(fnid, fn, None)
             for classuid in conn["classes"]:
+                if classuid in still_referenced:
+                    logger.debug(f"Keeping class with ID {classuid}: another live connection uses it")
+                    continue
                 logger.debug(f"Deallocating class with ID {classuid} since connection closed")
                 self.addClassForCleanup(classuid)
 
@@ -1257,13 +1633,30 @@ class Remoter:
                 return
         with conn["lock"]:
             conn["alive"] = False
+            logger.debug(
+                f"Client connection to {loc} closed; waking {len(conn['fnuid'])} pending call(s) and "
+                f"failing {len(conn['classes'])} object(s)"
+            )
             # remove the connection from the recvconn dictionary
             for fnid in conn["fnuid"]:
                 self.setfnevent(fnid)
                 # but keep the result not present in the dictionary so we know the function was not completed
             for classuid, obj in conn["classes"].items():
-                obj.failed_rmt0bf = True
                 self.remotedClassesConn.pop(classuid, None)
+                canonical = self.multiLocationObjectsByUUID.get(classuid, obj)
+                if self.isMultiLocationClass(canonical):
+                    with self.multiLocationLock:
+                        instances = object.__getattribute__(canonical, "rmtinstances_rmt0bf")
+                        if loc in instances and instances[loc].uuid_rmt0bf == classuid:
+                            instances.pop(loc)
+                        self.multiLocationObjectsByUUID.pop(classuid, None)
+                        if instances and canonical.uuid_rmt0bf == classuid:
+                            first_stub = next(iter(instances.values()))
+                            canonical.uuid_rmt0bf = first_stub.uuid_rmt0bf
+                            canonical.rmtloc_rmt0bf = first_stub.rmtloc_rmt0bf
+                        canonical.failed_rmt0bf = not instances
+                else:
+                    canonical.failed_rmt0bf = True
 
     def runfunc(self, func, *args, **kwargs):
         # get the function object
@@ -1277,25 +1670,27 @@ class Remoter:
 
     def cleanupFunctions(self):
         while True:
-            cleanup, args = self.cleanupQueue.get()
-            if cleanup == "fn":
-                fnid, callback, result, ex, funcargs = args  # unpack the tuple
-                logger.debug(f"Cleaning up function with ID {fnid}")
-                # remove from the running tasks
-                with self.fnlock:
-                    self.runningTasks.pop(fnid, None)
-                if callback is not None:
-                    callback(fnid, result, ex, funcargs)
-            elif cleanup == "class":
-                (classuid,) = args  # unpack the tuple
-                logger.debug(f"Cleaning up class with ID {classuid}")
-                with self.fnlock:
-                    if classuid in self.remotedClasses:
-                        logger.info(f"Removing class with ID {classuid}")
-                        # remove the class from the remoted classes
-                        obj = self.remotedClasses[classuid]
-                        remotedclassmetadata.pop(obj, None)
-                        del self.remotedClasses[classuid]
+            self._cleanupOne(*self.cleanupQueue.get())
+
+    def _cleanupOne(self, cleanup: str, args: tuple):
+        # one job per call so no local keeps a released object or result alive while the
+        # loop blocks on the queue; the last object removed used to survive until the next job
+        if cleanup == "fn":
+            fnid, callback, result, ex, funcargs = args  # unpack the tuple
+            logger.debug(f"Cleaning up function with ID {fnid}")
+            # remove from the running tasks
+            with self.fnlock:
+                self.runningTasks.pop(fnid, None)
+            if callback is not None:
+                callback(fnid, result, ex, funcargs)
+        elif cleanup == "class":
+            (classuid,) = args  # unpack the tuple
+            logger.debug(f"Cleaning up class with ID {classuid}")
+            with self.fnlock:
+                obj = self.remotedClasses.pop(classuid, None)
+                if obj is not None:
+                    logger.info(f"Removing class with ID {classuid}")
+                    remotedclassmetadata.pop(obj, None)
 
     def removeFromCleanup(self, fnid: uuid.UUID):
         with self.fnlock:
@@ -1362,6 +1757,11 @@ class Remoter:
                     assert result is None, "__init__ should not return a value"
                     result = args[0].uuid_rmt0bf
             ex = None
+        except RemoteRedirect as e:
+            # not a failure: the function asks the caller to repeat the call at another server
+            logger.info(f"Function {fnid} redirects the caller to {e.location}")
+            result = None
+            ex = e
         except Exception as e:
             # if len(args) > 0:
             #     logger.error(f"Args0: {args[0].__dict__}", color="red")
@@ -1390,12 +1790,19 @@ class Remoter:
         mpresults = _mpresults
         self.funcWrap(*args, **kwargs)
 
-    def getrunloc(self, taskname, actclasskey, key, *args) -> tuple[str, uuid.UUID | None]:
+    def getrunloc(
+        self, taskname, actclasskey, key, *args, located_kwargs: dict | None = None
+    ) -> tuple[str, uuid.UUID | None]:
         isremotedclass, classuid = self.isremotedclass(args)
         if isremotedclass and args[0].failed_rmt0bf:
-            raise Exception("Class is in a failed state -- cannot run function")
+            raise ServerLostError("Class is in a failed state -- its server connection was lost")
 
-        for arg in args:
+        if isremotedclass and self.isMultiLocationClass(args[0]):
+            return self.getMultiLocationRunLoc(taskname, actclasskey, key, args[0])
+
+        # keyword arguments carry located proxies too (for example an inference engine
+        # built with policy=<proxy>), so they must pin the call to the same server
+        for arg in (*args, *((located_kwargs or {}).values())):
             # if a location set, use that location & set the location for the first argument if it is a remoted class
             if localhasattr(arg, "rmtloc_rmt0bf") and arg.rmtloc_rmt0bf is not None:
                 # if any of the remoted class arguments has a location set, use that location
@@ -1461,6 +1868,8 @@ class Remoter:
                     conn = msgudp.MessengerUDP(None, loc, False, None, handlefn, closefn)
                 elif protocol == "tcp":
                     conn = msgtcp.MessengerTCP(None, loc, None, handlefn, closefn)
+                elif protocol == "zenoh":
+                    conn = msgzenoh.MessengerZenoh(loc, None, handlefn, closefn)
                 else:
                     raise Exception(f"Invalid protocol: {protocol}")
                 self.conns[loc] = {
@@ -1509,6 +1918,24 @@ class Remoter:
                     conn["conn"].senddata(msg)
 
     def deallocateClass(self, obj):
+        self.forgetCreation(obj)
+        if self.isMultiLocationClass(obj):
+            with self.multiLocationLock:
+                instances = object.__getattribute__(obj, "rmtinstances_rmt0bf")
+                for stub in list(instances.values()):
+                    self.deallocateClassStub(stub)
+                    self.multiLocationObjectsByUUID.pop(stub.uuid_rmt0bf, None)
+                instances.clear()
+                creation_id = object.__getattribute__(obj, "rmtcreationid_rmt0bf")
+                if creation_id is not None:
+                    record = self.multiLocationCreations.get(creation_id)
+                    if record is not None:
+                        record.objects = {
+                            path: record_obj for path, record_obj in record.objects.items() if record_obj is not obj
+                        }
+                        if not record.objects:
+                            self.multiLocationCreations.pop(creation_id, None)
+            return
         _, classuid = self.isremotedclass((obj,))
         if classuid is not None:
             logger.debug(f"Deallocating class with ID {classuid}")
@@ -1526,12 +1953,36 @@ class Remoter:
                     if conn is not None:
                         conn.senddata(msg)
 
+    def deallocateClassStub(self, stub: MetaRemotedUUID) -> None:
+        classuid = stub.uuid_rmt0bf
+        loc = stub.rmtloc_rmt0bf
+        logger.debug(f"Deallocating class stub with ID {classuid} at {loc}")
+        if self.islocself(loc):
+            self.addClassForCleanup(classuid)
+            return
+        msg = int.to_bytes(MessageType.DeallocateClass, 1, "big") + classuid.bytes
+        if loc == "directqueue":
+            self.fnqueueProc.putMessage(msg)
+            return
+        conn = self.remotedClassesConn.pop(classuid, None)
+        with self.connlock:
+            conninfo = self.conns.get(loc)
+            if conninfo is not None:
+                conninfo["classes"].pop(classuid, None)
+        if conn is None:
+            conn = conninfo["conn"] if conninfo is not None else None
+        if conn is not None:
+            conn.senddata(msg)
+
     def initrmtclassonclient(self, *args):
         if len(args) > 0:  # noqa: SIM102 vendored from microsoft/xavier, not refactored
-            if type(args[0]) in remotedclasses:  # noqa: SIM102 vendored from microsoft/xavier, not refactored
+            if type(args[0]) in remotedclasses:
                 if not localhasattr(args[0], "uuid_rmt0bf") or args[0].uuid_rmt0bf is None:  # not init yet
                     initfields(args[0])
                     logger.debug(f"Initializing remote class on client with id {args[0].uuid_rmt0bf}")
+                if getattr(type(args[0]), "singleinstance_rmt0bf", False) and self.isMultiLocationClass(args[0]):
+                    with singleinstanceclasslock:
+                        args[0].rmtsingletonclaimed_rmt0bf = True
 
     def islocself(self, loc: str) -> bool:
         if loc == "direct":
@@ -1539,6 +1990,8 @@ class Remoter:
         if self.fnservertcp and self.fnservertcp.isself(loc):
             return True
         if self.fnserverudp and self.fnserverudp.isself(loc):
+            return True
+        if getattr(self, "fnserverzenoh", None) and self.fnserverzenoh.isself(loc):
             return True
         if hasattr(self, "sockserver") and self.sockserver.isself(loc):  # noqa: SIM103 vendored from microsoft/xavier, not refactored
             return True
@@ -1553,6 +2006,33 @@ class Remoter:
         func,
         *args,
         _remote_callable_key=None,
+        **kwargs,
+    ) -> tuple[bool, uuid.UUID, asyncio.Event | threading.Event]:
+        # sends the call; waiting for its result happens after, outside the lock
+        with contextlib.ExitStack() as guard:
+            guard.enter_context(self.proxyLock.reading())
+            return self._runRemotedfunction(
+                taskname,
+                functype,
+                nowait,
+                fixedloc,
+                func,
+                *args,
+                _remote_callable_key=_remote_callable_key,
+                _proxy_guard=guard,
+                **kwargs,
+            )
+
+    def _runRemotedfunction(
+        self,
+        taskname,
+        functype,
+        nowait,
+        fixedloc,
+        func,
+        *args,
+        _remote_callable_key=None,
+        _proxy_guard: contextlib.ExitStack | None = None,
         **kwargs,
     ) -> tuple[bool, uuid.UUID, asyncio.Event | threading.Event]:
 
@@ -1570,12 +2050,24 @@ class Remoter:
                 assert False, "Single instance non-remoteable classes cannot run remoted functions"  # noqa: B011 vendored from microsoft/xavier, not refactored
         else:
             actclasskey = None
-        loc, classuid = self.getrunloc(taskname, actclasskey, key, *args)
-        if fixedloc is not None:
-            loc = fixedloc  # override the location if fixedloc is provided
+        use_fixed_location = fixedloc is not None and (
+            not (isremotedclass and self.isMultiLocationClass(args[0])) or func_name == "__init__"
+        )
+        if use_fixed_location:
+            loc = fixedloc
+            if isremotedclass:
+                args[0].rmtloc_rmt0bf = loc
+        else:
+            loc, classuid = self.getrunloc(taskname, actclasskey, key, *args, located_kwargs=kwargs)
+        # a call bound to an explicit location or to a proxy's own server (for example a
+        # session that a cascade placed on an off-cluster server) must not be cancelled
+        # when the routing table for this task is rewritten
+        pinned = use_fixed_location or any(
+            localhasattr(value, "rmtloc_rmt0bf") and value.rmtloc_rmt0bf == loc for value in (*args, *kwargs.values())
+        )
         isasync = inspect.iscoroutinefunction(func)
         uid = uuid.uuid4()
-        taskinfo = {"loc": loc, "func_name": func_name, "args": args}
+        taskinfo = {"loc": loc, "func_name": func_name, "args": args, "pinned": pinned}
         logger.info(
             f"===Running remoted function {key} with ID {uid} -- classuid {classuid} -- location: {loc} -- async: {isasync}===="  # noqa: E501 vendored from microsoft/xavier, not refactored
         )
@@ -1610,6 +2102,8 @@ class Remoter:
                 logger.debug(f"Running function {key} directly without threadpool")
                 functype = FunctionType.Direct
             logger.debug(f"Calling Direct Funcname = {func_name} key = {key}")
+            if _proxy_guard is not None:
+                _proxy_guard.close()  # a local function may run long: moves must not wait for it
             self.callfunction(functype, uid, func, funcargs, self.qcallback, loc, *argsn, **kwargsn)
             return True, uid, event
         else:
@@ -1629,25 +2123,387 @@ class Remoter:
                 self.fnqueueProc.putMessage(msg)
                 return True, uid, event
             else:
-                if isremotedclass and classuid in self.remotedClassesConn:
-                    assert classuid is not None
-                    logger.debug(f"Reuse connection for class {classuid} with ID {uid}")
-                    conn = self.remotedClassesConn[classuid]
-                else:
-                    if isremotedclass:  # noqa: SIM108 vendored from microsoft/xavier, not refactored
-                        obj = args[0]
-                    else:
-                        obj = None
+                obj = args[0] if isremotedclass else None
+                if isremotedclass and args[0].failed_rmt0bf:
+                    self._discardtask(taskname, uid)
+                    raise ServerLostError("Class is in a failed state -- its server connection was lost")
+                # always go through getconn: it reuses the live connection for this location
+                # and records the call ID on it, so a connection close wakes this call too.
+                # The old shortcut through remotedClassesConn skipped that bookkeeping, and a
+                # call in flight when the server died then waited forever.
+                try:
                     conn = self.getconn(loc, uid, classuid, obj)
+                except OSError as error:
+                    self._discardtask(taskname, uid)
+                    raise ServerLostError(f"Cannot reach server {loc} for {taskname}: {error}") from error
                 if isremotedclass:
                     assert classuid is not None
-                    assert not args[0].failed_rmt0bf, "Class is in a failed state -- cannot run function"
                     with self.fnlock:
-                        if classuid not in self.remotedClassesConn:
-                            self.remotedClassesConn[classuid] = conn
+                        self.remotedClassesConn[classuid] = conn
                 # send the message to the server
                 success = conn.senddata(msg)
                 return success, uid, event
+
+    def _discardtask(self, taskname: str, uid: uuid.UUID) -> None:
+        """Forget a call that never reached a server so it does not linger in the task tables."""
+        with self.fnlock:
+            self.events.pop(uid, None)
+            self.tasks.pop(uid, None)
+            if taskname in self.tasksByName:
+                self.tasksByName[taskname].discard(uid)
+
+    def isMultiLocationClass(self, obj: Any) -> bool:
+        return bool(getattr(type(obj), "instantiateon_rmt0bf", ()))
+
+    def normalizeLocation(self, loc: str, key: str, actclasskey: str) -> str:
+        if self.rmtport is not None and self.rmtport != 0 and not loc.startswith("unix:"):
+            protocol = ""
+            addr = loc
+            if "://" in loc:
+                protocol, addr = loc.split("://", 1)
+            host = addr.split(":", 1)[0]
+            loc = f"{protocol}://{host}:{self.rmtport}" if protocol else f"{host}:{self.rmtport}"
+        return modifyloc(loc, key, actclasskey)
+
+    def getInstantiationLocations(self, obj: Any) -> list[str]:
+        cls = type(obj)
+        actclasskey = classkey(cls)
+        taskname = remotedclasskey[cls]
+        configured = list(getattr(cls, "instantiateon_rmt0bf", ()))
+        with self.loclock:
+            runloc = self.runloc.get(taskname)
+            choices = list(runloc["choices"]) if runloc is not None else configured
+        locations = [self.normalizeLocation(loc, actclasskey + "/", actclasskey) for loc in choices]
+        return list(dict.fromkeys(locations))
+
+    def getMultiLocationRunLoc(
+        self,
+        taskname: str,
+        actclasskey: str | None,
+        key: str,
+        obj: Any,
+    ) -> tuple[str, uuid.UUID]:
+        with self.multiLocationLock:
+            instances = object.__getattribute__(obj, "rmtinstances_rmt0bf")
+            if not instances:
+                raise RuntimeError(f"Multi-location class {type(obj)} has no instantiated locations")
+
+            class_key = actclasskey or classkey(type(obj))
+            with self.loclock:
+                runloc = self.runloc.get(taskname)
+                if runloc is None:
+                    choices = list(instances)
+                    weights = [1.0] * len(choices)
+                else:
+                    normalized = [self.normalizeLocation(loc, class_key + "/", class_key) for loc in runloc["choices"]]
+                    available = [
+                        (loc, weight)
+                        for loc, weight in zip(normalized, runloc["weights"], strict=True)
+                        if loc in instances
+                    ]
+                    choices = [loc for loc, _ in available]
+                    weights = [weight for _, weight in available]
+
+            if key in fixedlocs:
+                fixed = self.normalizeLocation(fixedlocs[key], class_key + "/", class_key)
+                if fixed in instances:
+                    choices = [fixed]
+                    weights = [1.0]
+            if not choices:
+                raise RuntimeError(
+                    f"Multi-location class {type(obj)} has no instance at an active location for task {taskname}"
+                )
+            if sum(weights) <= 0:
+                raise RuntimeError(f"Multi-location class {type(obj)} has no location with positive routing weight")
+
+            loc = random.choices(choices, weights)[0]
+            stub = instances[loc]
+            logger.debug(f"Selected multi-location class {type(obj)} instance {stub.uuid_rmt0bf} at {loc}")
+            return loc, stub.uuid_rmt0bf
+
+    def addMultiLocationStub(self, obj: Any, source: Any, creation_id: uuid.UUID) -> None:
+        stub = MetaRemotedUUID(source)
+        instances = object.__getattribute__(obj, "rmtinstances_rmt0bf")
+        instances[stub.rmtloc_rmt0bf] = stub
+        self.multiLocationObjectsByUUID[stub.uuid_rmt0bf] = obj
+        if stub.rmtloc_rmt0bf not in ["direct", "directqueue"]:
+            with self.connlock:
+                conn = self.conns.get(stub.rmtloc_rmt0bf)
+                if conn is not None:
+                    conn["classes"][stub.uuid_rmt0bf] = obj
+        obj.rmtcreationid_rmt0bf = creation_id
+        obj.failed_rmt0bf = False
+        if len(instances) == 1:
+            obj.uuid_rmt0bf = stub.uuid_rmt0bf
+            obj.rmtloc_rmt0bf = stub.rmtloc_rmt0bf
+
+    def collectMultiLocationObjects(self, value: Any, path: tuple = ()) -> dict[tuple, Any]:
+        if type(value) in remotedclasses and self.isMultiLocationClass(value):
+            return {path: value}
+        if isinstance(value, (list, tuple)):
+            objects = {}
+            for index, item in enumerate(value):
+                objects.update(self.collectMultiLocationObjects(item, (*path, index)))
+            return objects
+        if isinstance(value, dict):
+            objects = {}
+            for key, item in value.items():
+                objects.update(self.collectMultiLocationObjects(item, (*path, key)))
+            return objects
+        return {}
+
+    def collectNewMultiLocationObjects(self, value: Any) -> dict[tuple, Any]:
+        return {
+            path: obj
+            for path, obj in self.collectMultiLocationObjects(value).items()
+            if object.__getattribute__(obj, "uuid_rmt0bf") not in self.multiLocationObjectsByUUID
+        }
+
+    def replaceKnownMultiLocationObjects(self, value: Any) -> Any:
+        if type(value) in remotedclasses and self.isMultiLocationClass(value):
+            if getattr(type(value), "singleinstance_rmt0bf", False):
+                cached = singleinstanceclassinstance.get(classkey(type(value)))
+                if cached is not None:
+                    canonical = cached[1]
+                    if (
+                        canonical is not value
+                        and localhasattr(canonical, "rmtsingletonclaimed_rmt0bf")
+                        and object.__getattribute__(canonical, "rmtsingletonclaimed_rmt0bf")
+                    ):
+                        return canonical
+            classuid = object.__getattribute__(value, "uuid_rmt0bf")
+            return self.multiLocationObjectsByUUID.get(classuid, value)
+        if isinstance(value, list):
+            return [self.replaceKnownMultiLocationObjects(item) for item in value]
+        if isinstance(value, tuple):
+            return tuple(self.replaceKnownMultiLocationObjects(item) for item in value)
+        if isinstance(value, dict):
+            return {key: self.replaceKnownMultiLocationObjects(item) for key, item in value.items()}
+        return value
+
+    def createMultiLocationConstructor(
+        self,
+        taskname: str,
+        functype: str,
+        nowait: bool,
+        timeout: float | None,
+        func: Callable,
+        args: tuple,
+        kwargs: dict,
+    ) -> None:
+        canonical = args[0]
+        locations = self.getInstantiationLocations(canonical)
+        if not locations:
+            raise RuntimeError(f"No instantiation locations configured for {type(canonical)}")
+        with self.multiLocationLock:
+            if (
+                getattr(type(canonical), "singleinstance_rmt0bf", False)
+                and localhasattr(canonical, "rmtcreationid_rmt0bf")
+                and object.__getattribute__(canonical, "rmtcreationid_rmt0bf") is not None
+            ):
+                return
+            if getattr(type(canonical), "singleinstance_rmt0bf", False):
+                canonical.rmtsingletonclaimed_rmt0bf = True
+            creation_id = uuid.uuid4()
+            record = MultiLocationCreation(
+                creation_id=creation_id,
+                taskname=taskname,
+                functype=functype,
+                nowait=nowait,
+                func=func,
+                args=copyobj(args[1:]),
+                kwargs=copyobj(kwargs),
+                constructor=True,
+                timeout=timeout,
+                objects={(): canonical},
+            )
+            self.multiLocationCreations[creation_id] = record
+            created: list[MetaRemotedUUID] = []
+            try:
+                for index, loc in enumerate(locations):
+                    instance = canonical if index == 0 else object.__new__(type(canonical))
+                    initfields(instance)
+                    call_args = (instance, *args[1:])
+                    self.runSyncFunctionOnce(taskname, functype, nowait, timeout, loc, func, *call_args, **kwargs)
+                    self.addMultiLocationStub(canonical, instance, creation_id)
+                    created.append(MetaRemotedUUID(instance))
+            except Exception:
+                self.multiLocationCreations.pop(creation_id, None)
+                for stub in created:
+                    self.deallocateClassStub(stub)
+                    self.multiLocationObjectsByUUID.pop(stub.uuid_rmt0bf, None)
+                instances = object.__getattribute__(canonical, "rmtinstances_rmt0bf")
+                instances.clear()
+                canonical.rmtcreationid_rmt0bf = None
+                if getattr(type(canonical), "singleinstance_rmt0bf", False):
+                    canonical.rmtsingletonclaimed_rmt0bf = False
+                canonical.failed_rmt0bf = True
+                raise
+
+    def registerFactoryCreation(
+        self,
+        result: Any,
+        result_loc: str,
+        taskname: str,
+        functype: str,
+        nowait: bool,
+        timeout: float | None,
+        func: Callable,
+        args: tuple,
+        kwargs: dict,
+    ) -> Any:
+        result = self.replaceKnownMultiLocationObjects(result)
+        if args and localhasattr(args[0], "uuid_rmt0bf"):
+            new_objects = self.collectNewMultiLocationObjects(result)
+            if new_objects:
+                for obj in new_objects.values():
+                    self.deallocateClassStub(MetaRemotedUUID(obj))
+                raise RuntimeError("Multi-location creation from remote methods is not supported")
+            return result
+        objects = self.collectNewMultiLocationObjects(result)
+        if not objects:
+            return result
+        if result_loc is None:
+            raise RuntimeError("Multi-location factory creation requires a known execution location")
+
+        with self.multiLocationLock:
+            result = self.replaceKnownMultiLocationObjects(result)
+            objects = self.collectNewMultiLocationObjects(result)
+            if not objects:
+                return result
+            creation_id = uuid.uuid4()
+            record = MultiLocationCreation(
+                creation_id=creation_id,
+                taskname=taskname,
+                functype=functype,
+                nowait=nowait,
+                func=func,
+                args=copyobj(args),
+                kwargs=copyobj(kwargs),
+                constructor=False,
+                timeout=timeout,
+                objects=objects,
+            )
+            self.multiLocationCreations[creation_id] = record
+            try:
+                target_by_path = {path: set(self.getInstantiationLocations(obj)) for path, obj in objects.items()}
+                for path, obj in objects.items():
+                    if result_loc in target_by_path[path]:
+                        self.addMultiLocationStub(obj, obj, creation_id)
+                    else:
+                        self.deallocateClassStub(MetaRemotedUUID(obj))
+
+                target_locations = set().union(*target_by_path.values())
+                for loc in target_locations - {result_loc}:
+                    replica, _ = self.runSyncFunctionOnce(
+                        taskname,
+                        functype,
+                        nowait,
+                        timeout,
+                        loc,
+                        func,
+                        *args,
+                        **kwargs,
+                        return_location=True,
+                    )
+                    replica_objects = self.collectMultiLocationObjects(replica)
+                    if replica_objects.keys() != objects.keys():
+                        raise RuntimeError("Remote creation function returned a different object structure")
+                    for path, obj in objects.items():
+                        replica_obj = replica_objects[path]
+                        if loc in target_by_path[path]:
+                            self.addMultiLocationStub(obj, replica_obj, creation_id)
+                        else:
+                            self.deallocateClassStub(MetaRemotedUUID(replica_obj))
+            except Exception:
+                self.multiLocationCreations.pop(creation_id, None)
+                for obj in objects.values():
+                    instances = object.__getattribute__(obj, "rmtinstances_rmt0bf")
+                    for stub in list(instances.values()):
+                        self.deallocateClassStub(stub)
+                        self.multiLocationObjectsByUUID.pop(stub.uuid_rmt0bf, None)
+                    instances.clear()
+                    obj.rmtcreationid_rmt0bf = None
+                    if getattr(type(obj), "singleinstance_rmt0bf", False):
+                        obj.rmtsingletonclaimed_rmt0bf = False
+                    obj.failed_rmt0bf = True
+                raise
+        return result
+
+    def replayMultiLocationCreation(self, record: MultiLocationCreation, loc: str) -> None:
+        if record.constructor:
+            canonical = record.objects[()]
+            instance = object.__new__(type(canonical))
+            initfields(instance)
+            self.runSyncFunctionOnce(
+                record.taskname,
+                record.functype,
+                record.nowait,
+                record.timeout or _MULTI_LOCATION_REPLAY_TIMEOUT,
+                loc,
+                record.func,
+                instance,
+                *copyobj(record.args),
+                **copyobj(record.kwargs),
+            )
+            self.addMultiLocationStub(canonical, instance, record.creation_id)
+            return
+
+        replica, _ = self.runSyncFunctionOnce(
+            record.taskname,
+            record.functype,
+            record.nowait,
+            record.timeout or _MULTI_LOCATION_REPLAY_TIMEOUT,
+            loc,
+            record.func,
+            *copyobj(record.args),
+            **copyobj(record.kwargs),
+            return_location=True,
+        )
+        replica_objects = self.collectMultiLocationObjects(replica)
+        if replica_objects.keys() != record.objects.keys():
+            raise RuntimeError("Remote creation function returned a different object structure")
+        for path, obj in record.objects.items():
+            replica_obj = replica_objects[path]
+            instances = object.__getattribute__(obj, "rmtinstances_rmt0bf")
+            if loc in self.getInstantiationLocations(obj) and loc not in instances:
+                self.addMultiLocationStub(obj, replica_obj, record.creation_id)
+            else:
+                self.deallocateClassStub(MetaRemotedUUID(replica_obj))
+
+    def reconcileMultiLocationClasses(self, changed_keys: set[str]) -> None:
+        with self.multiLocationLock:
+            for record in list(self.multiLocationCreations.values()):
+                relevant = any(remotedclasskey[type(obj)] in changed_keys for obj in record.objects.values())
+                if not relevant:
+                    continue
+                try:
+                    target_by_path = {
+                        path: set(self.getInstantiationLocations(obj)) for path, obj in record.objects.items()
+                    }
+                    missing_locations = set().union(
+                        *(
+                            target_by_path[path] - set(object.__getattribute__(obj, "rmtinstances_rmt0bf"))
+                            for path, obj in record.objects.items()
+                        )
+                    )
+                    for loc in missing_locations:
+                        self.replayMultiLocationCreation(record, loc)
+                    for path, obj in record.objects.items():
+                        instances = object.__getattribute__(obj, "rmtinstances_rmt0bf")
+                        for loc in set(instances) - target_by_path[path]:
+                            stub = instances.pop(loc)
+                            self.deallocateClassStub(stub)
+                            self.multiLocationObjectsByUUID.pop(stub.uuid_rmt0bf, None)
+                        if instances and obj.rmtloc_rmt0bf not in instances:
+                            first_stub = next(iter(instances.values()))
+                            obj.uuid_rmt0bf = first_stub.uuid_rmt0bf
+                            obj.rmtloc_rmt0bf = first_stub.rmtloc_rmt0bf
+                        obj.failed_rmt0bf = not instances
+                except Exception:
+                    logger.exception(
+                        f"Failed to reconcile multi-location creation {record.creation_id}",
+                    )
 
     def getResult(self, taskname, uid) -> tuple[Any, Exception | None]:
         with self.fnlock:
@@ -1677,7 +2533,9 @@ class Remoter:
                     logger.debug("Result class uuid: " + str(result.uuid_rmt0bf))
                 return result, ex
             else:
-                raise Exception(f"Function {taskname} with uid {uid} not found in results - perhaps connection closed")
+                raise ServerLostError(
+                    f"Function {taskname} with uid {uid} not found in results - the server connection closed"
+                )
 
     def multiprocHandler(self):
         while True:
@@ -1713,6 +2571,47 @@ class Remoter:
         _remote_callable_key=None,
         **kwargs,
     ):
+        """An async remote call; follows redirects and session moves as a sync call does."""
+        _, _, func_name, _ = getfuncname(func)
+        hops = {"redirects": 0, "moves": 0}
+        caller_kwargs = dict(kwargs)
+        while True:
+            try:
+                result = await self._runAsyncFunctionOnce(
+                    taskname,
+                    functype,
+                    nowait,
+                    timeout,
+                    loc,
+                    func,
+                    *args,
+                    _remote_callable_key=_remote_callable_key,
+                    **kwargs,
+                )
+                break
+            except RemoteExecutionError as error:
+                step = self._nextHop(error, taskname, caller_kwargs, hops)
+                if step[0] == "move":
+                    _, answered, destination = step
+                    # recreating the objects makes blocking calls: off the event loop
+                    loc = await asyncio.to_thread(self.followMove, answered, destination, loc)
+                else:
+                    _, loc, kwargs = step
+        self.recordCreation(taskname, functype, nowait, timeout, func, func_name, args, kwargs, result)
+        return result
+
+    async def _runAsyncFunctionOnce(
+        self,
+        taskname,
+        functype,
+        nowait,
+        timeout,
+        loc,
+        func,
+        *args,
+        _remote_callable_key=None,
+        **kwargs,
+    ):
         global is_process
         if is_process:
             raise Exception("Cannot run async function from within a process pool")
@@ -1727,7 +2626,9 @@ class Remoter:
             **kwargs,
         )
         if not success:
-            raise Exception(f"Function {taskname} with uid {uid} not found in results - perhaps connection closed")
+            raise ServerLostError(
+                f"Function {taskname} with uid {uid} not found in results - the server connection closed"
+            )
         event: asyncio.Event = event
         logger.debug(f"Waiting for event with hash {hash(event)}")
         if timeout is not None:
@@ -1739,8 +2640,18 @@ class Remoter:
         else:
             await event.wait()
         logger.debug(f"Event with hash {hash(event)} set")
+        with self.fnlock:
+            result_loc = self.tasks[uid]["loc"]
         result, ex = self.getResult(taskname, uid)
+        if isinstance(ex, RemoteExecutionError):
+            ex.location = result_loc  # the server that answered, which redirects and moves are checked against
         if ex is None:
+            result = self.replaceKnownMultiLocationObjects(result)
+            new_objects = self.collectNewMultiLocationObjects(result)
+            if new_objects:
+                for obj in new_objects.values():
+                    self.deallocateClassStub(MetaRemotedUUID(obj))
+                raise RuntimeError("Async multi-location creation functions are not supported")
             return result
         else:
             raise ex
@@ -1757,7 +2668,7 @@ class Remoter:
         else:
             raise ex
 
-    def runSyncFunction(
+    def runSyncFunctionOnce(
         self,
         taskname,
         functype,
@@ -1766,11 +2677,12 @@ class Remoter:
         loc,
         func,
         *args,
+        return_location=False,
         _remote_callable_key=None,
         **kwargs,
     ):
         if is_process:
-            return self.runSyncFunctionProc(
+            result = self.runSyncFunctionProc(
                 taskname,
                 functype,
                 nowait,
@@ -1780,6 +2692,7 @@ class Remoter:
                 _remote_callable_key=_remote_callable_key,
                 **kwargs,
             )
+            return (result, loc) if return_location else result
         success, uid, event = self.runRemotedfunction(
             taskname,
             functype,
@@ -1791,7 +2704,9 @@ class Remoter:
             **kwargs,
         )
         if not success:
-            raise Exception(f"Function {taskname} with uid {uid} not found in results - perhaps connection closed")
+            raise ServerLostError(
+                f"Function {taskname} with uid {uid} not found in results - the server connection closed"
+            )
         event: threading.Event = event
         if timeout is not None:
             completed = event.wait(timeout)
@@ -1801,16 +2716,290 @@ class Remoter:
                 raise Exception(f"Function {taskname} with uid {uid} timed out after {timeout} seconds")
         else:
             event.wait()
+        with self.fnlock:
+            result_loc = self.tasks[uid]["loc"]
         result, ex = self.getResult(taskname, uid)
+        if isinstance(ex, RemoteExecutionError):
+            ex.location = result_loc  # the server that answered, which redirects and moves are checked against
         # try:
         #     print("Result type:", type(result))
         #     print("ResultDict:", result.__dict__)
         # except Exception:
         #     pass
         if ex is None:
+            if return_location:
+                return result, result_loc
             return result
         else:
             raise ex
+
+    def runSyncFunction(self, taskname, functype, nowait, timeout, loc, func, *args, **kwargs):
+        _, _, func_name, _ = getfuncname(func)
+        if (
+            func_name == "__init__"
+            and len(args) > 0
+            and type(args[0]) in remotedclasses
+            and self.isMultiLocationClass(args[0])
+        ):
+            if loc is not None:
+                raise RuntimeError("Fixed locations are not supported for multi-location constructors")
+            self.createMultiLocationConstructor(taskname, functype, nowait, timeout, func, args, kwargs)
+            return None
+
+        hops = {"redirects": 0, "moves": 0}
+        caller_kwargs = dict(kwargs)
+        while True:
+            try:
+                result, result_loc = self.runSyncFunctionOnce(
+                    taskname,
+                    functype,
+                    nowait,
+                    timeout,
+                    loc,
+                    func,
+                    *args,
+                    return_location=True,
+                    **kwargs,
+                )
+                break
+            except RemoteExecutionError as error:
+                step = self._nextHop(error, taskname, caller_kwargs, hops)
+                if step[0] == "move":
+                    _, answered, destination = step
+                    loc = self.followMove(answered, destination, loc)
+                else:
+                    _, loc, kwargs = step
+        result = self.registerFactoryCreation(
+            result,
+            result_loc,
+            taskname,
+            functype,
+            nowait,
+            timeout,
+            func,
+            args,
+            kwargs,
+        )
+        self.recordCreation(taskname, functype, nowait, timeout, func, func_name, args, kwargs, result)
+        return result
+
+    def _nextHop(self, error: RemoteExecutionError, taskname: str, caller_kwargs: dict, hops: dict) -> tuple:
+        """Where a call goes after ``error``: ("move", answered, destination) or ("redirect", location,
+        kwargs); re-raises ``error`` when it is neither, or a hop limit is reached."""
+        moved = SessionMoved.from_descriptor(error.descriptor)
+        if moved is not None and hops["moves"] < MAX_MOVES_PER_CALL:
+            hops["moves"] += 1
+            # only objects on the server that sent the move go; a server cannot move what another holds
+            return ("move", error.location, moved.location)
+        redirect = RemoteRedirect.from_descriptor(error.descriptor)
+        if redirect is None:
+            raise error
+        hops["redirects"] += 1
+        if hops["redirects"] > MAX_REDIRECTS:
+            raise RuntimeError(
+                f"Function {taskname} was redirected more than {MAX_REDIRECTS} times; last target {redirect.location}"
+            ) from error
+        logger.info(f"Function {taskname} redirected to {redirect.location} (hop {hops['redirects']})", color="cyan")
+        # hints from the previous hop are replaced; the caller's own arguments never are
+        kwargs = {**caller_kwargs, **{k: v for k, v in redirect.kwargs.items() if k not in caller_kwargs}}
+        return ("redirect", redirect.location, kwargs)
+
+    # --- moving a client's objects to another server (SessionMoved) ---------------------
+
+    def recordCreation(self, taskname, functype, nowait, timeout, func, func_name, args, kwargs, result) -> None:
+        """Remember a call that created remote objects, so they can be recreated elsewhere."""
+        if func_name == "__init__" and args and type(args[0]) in remotedclasses:
+            if self.isMultiLocationClass(args[0]):
+                return
+            record = CreationRecord(
+                taskname, functype, nowait, timeout, func, tuple(args[1:]), dict(kwargs), True, {(): args[0]}
+            )
+        else:
+            objects = {
+                path: obj for path, obj in _collect_proxies(result).items() if not self.isMultiLocationClass(obj)
+            }
+            if args and localhasattr(args[0], "uuid_rmt0bf"):
+                # a method made them on its object's server: replayed on the moved object, after
+                # it; objects the method only handed back (itself, or one recorded already) are not
+                with self.creationsLock:
+                    recorded = [item for record in self.creations for item in record.objects.values()]
+                recorded.append(args[0])
+                known = {id(item) for item in recorded} | {item.uuid_rmt0bf for item in recorded}
+                objects = {
+                    path: obj for path, obj in objects.items() if id(obj) not in known and obj.uuid_rmt0bf not in known
+                }
+            if not objects:
+                return
+            record = CreationRecord(
+                taskname, functype, nowait, timeout, func, tuple(args), dict(kwargs), False, objects
+            )
+        with self.creationsLock:
+            self.creations.append(record)
+
+    def forgetCreation(self, obj: Any) -> None:
+        with self.creationsLock:
+            for record in self.creations:
+                record.objects = {path: item for path, item in record.objects.items() if item is not obj}
+            self.creations = [record for record in self.creations if record.objects]
+
+    def movedAway(self, source: str) -> bool:
+        with self.creationsLock:
+            return not any(obj.rmtloc_rmt0bf == source for r in self.creations for obj in r.objects.values())
+
+    def followMove(self, source: str, destination: str, loc: str | None) -> str | None:
+        """Act on a move from ``source`` to ``destination`` met by a call to ``loc``; where it goes next.
+
+        In the background (the default), the call goes back to ``source``, which serves
+        it since a move mark is used once, and so do later calls until every object is
+        ready on ``destination``; the proxies then switch together. The caller never
+        waits for the new server, which may first have to load a model. Otherwise the
+        objects are recreated before the call is repeated, at ``destination`` once moved.
+        """
+        if _move_in_background():
+            self.startMoveSessions(source, destination)
+            return loc
+        self.moveSessions(source, destination)
+        if loc == source and self.movedAway(source):
+            return destination
+        return loc
+
+    def startMoveSessions(self, source: str, destination: str) -> bool:
+        """Move this client's objects off ``source`` on a thread of its own; False when a move
+        off ``source`` is running already."""
+        with self.backgroundMovesLock:
+            if source in self.backgroundMoves:
+                return False
+            self.backgroundMoves.add(source)
+
+        def run() -> None:
+            try:
+                self.moveSessions(source, destination, release_delay_s=MOVE_RELEASE_DELAY_S)
+            except Exception:
+                logger.exception(f"Moving sessions from {source} to {destination} failed")
+            finally:
+                with self.backgroundMovesLock:
+                    self.backgroundMoves.discard(source)
+
+        logger.info(f"Moving sessions from {source} to {destination} while {source} keeps serving", color="cyan")
+        threading.Thread(target=run, name="remoter-move", daemon=True).start()
+        return True
+
+    def moveSessions(self, source: str, destination: str, release_delay_s: float = 0.0) -> bool:
+        """Recreate every object this client holds at ``source`` on ``destination``, in creation order.
+
+        The objects are all made on ``destination`` first: a replay that takes an earlier
+        object as an argument (an engine built around a policy) is given its new copy,
+        found in lists, tuples, and dicts. Only then is each proxy pointed at its new
+        object, all at once, so calls meanwhile still reach ``source`` with every object
+        there. On success the old objects are released, after ``release_delay_s`` (calls
+        sent to them finish first); on any failure the new ones are, and nothing moved.
+        """
+        with self.moveLock:
+            with self.creationsLock:
+                records = [
+                    record
+                    for record in self.creations
+                    if any(obj.rmtloc_rmt0bf == source for obj in record.objects.values())
+                ]
+            if not records:
+                return False  # moved already, by another call of this client
+            started = time.monotonic()
+            replicas: dict[int, Any] = {}  # id(proxy) -> its object on destination
+            made: list[tuple[CreationRecord, dict[tuple, Any]]] = []
+            previous: list[tuple[Any, uuid.UUID, str]] = []  # proxy, its old object, its old server
+            try:
+                for record in records:
+                    args = _substitute_proxies(record.args, replicas)
+                    kwargs = _substitute_proxies(record.kwargs, replicas)
+                    if record.constructor:
+                        instance = object.__new__(type(record.objects[()]))
+                        initfields(instance)
+                        made.append((record, {(): instance}))
+                        self.runSyncFunctionOnce(
+                            record.taskname,
+                            record.functype,
+                            record.nowait,
+                            record.timeout,
+                            destination,
+                            record.func,
+                            instance,
+                            *args,
+                            **kwargs,
+                        )
+                    else:
+                        parent = args[0] if args and localhasattr(args[0], "uuid_rmt0bf") else None
+                        if parent is not None and parent.rmtloc_rmt0bf != destination:
+                            # made by a method of an object that is not moving with it
+                            raise RuntimeError(f"{record.taskname}: its object stays on {parent.rmtloc_rmt0bf}")
+                        replica, _ = self.runSyncFunctionOnce(
+                            record.taskname,
+                            record.functype,
+                            record.nowait,
+                            record.timeout,
+                            destination,
+                            record.func,
+                            *args,
+                            return_location=True,
+                            **kwargs,
+                        )
+                        made.append((record, _collect_proxies(replica)))
+                    if made[-1][1].keys() != record.objects.keys():
+                        raise RuntimeError(f"{record.taskname} returned a different set of objects on {destination}")
+                    replicas.update((id(obj), made[-1][1][path]) for path, obj in record.objects.items())
+                with self.creationsLock:
+                    moving = {id(record) for record in records}
+                    late = [
+                        record
+                        for record in self.creations
+                        if id(record) not in moving
+                        and any(obj.rmtloc_rmt0bf == source for obj in record.objects.values())
+                    ]
+                if late:
+                    # they may hold the old objects: try again at the next mark
+                    raise RuntimeError(f"{late[0].taskname} made an object on {source} during the move")
+                # no call may read a proxy halfway through (new id, old server)
+                with self.proxyLock.writing():
+                    for record, replicas_made in made:
+                        for path, obj in record.objects.items():  # without any the client dropped meanwhile
+                            new = replicas_made[path]
+                            previous.append((obj, obj.uuid_rmt0bf, obj.rmtloc_rmt0bf))
+                            obj.uuid_rmt0bf = new.uuid_rmt0bf
+                            obj.rmtloc_rmt0bf = destination
+                            obj.failed_rmt0bf = False
+                            with self.connlock:
+                                conninfo = self.conns.get(destination)
+                                if conninfo is not None:
+                                    conninfo["classes"][new.uuid_rmt0bf] = obj
+            except Exception as error:
+                with self.proxyLock.writing():
+                    for obj, old_uuid, old_loc in previous:
+                        obj.uuid_rmt0bf, obj.rmtloc_rmt0bf = old_uuid, old_loc
+                for _, replicas_made in made:
+                    for new in replicas_made.values():
+                        with contextlib.suppress(Exception):
+                            self.deallocateClassStub(_ObjectRef(new.uuid_rmt0bf, destination))
+                logger.warning(f"Moving sessions from {source} to {destination} failed, staying: {error}")
+                return False
+            moved = {id(obj) for obj, _, _ in previous}
+            dropped = [  # objects the client let go of while the move ran
+                new
+                for record, replicas_made in made
+                for path, new in replicas_made.items()
+                if id(record.objects.get(path)) not in moved
+            ]
+            logger.info(
+                f"Moved {len(previous)} object(s) from {source} to {destination} in {time.monotonic() - started:.1f} s",
+                color="cyan",
+            )
+        if release_delay_s > 0:
+            time.sleep(release_delay_s)
+        for _, old_uuid, old_loc in reversed(previous):
+            with contextlib.suppress(Exception):  # the old server may be gone already
+                self.deallocateClassStub(_ObjectRef(old_uuid, old_loc))
+        for new in dropped:
+            with contextlib.suppress(Exception):
+                self.deallocateClassStub(_ObjectRef(new.uuid_rmt0bf, destination))
+        return True
 
     def runfunctionrmt(self, taskname, functype, nowait, timeout, fixedloc, func, *args, **kwargs):
         # run a function on a remote server
@@ -1993,9 +3182,93 @@ class Remoter:
             logger.error(f"Failed to decode function call with ID {fnid}: {decode_error}")
             callback(fnid, None, decode_error, funcargs)
             return fnid, None, {}
+        if func_obj is _DISPATCHED:
+            return fnid, None, self.dispatch(fnid, funcargs, callback, conn)
         assert func_obj is not None
+        moved_to = self.takeMoveMark(conn)
+        if moved_to is not None:
+            # not run here: the caller recreates its objects there and repeats the call
+            logger.info(f"Connection {conn['key']} moves to {moved_to}; {funcargs['key']} not run here")
+            callback(fnid, None, SessionMoved(moved_to, funcargs["loc"]), funcargs)
+            return fnid, None, {}
         ret, classuid = self.callfunction(functype, fnid, func_obj, funcargs, callback, None, *args, **kwargs)
         return fnid, classuid, ret
+
+    def markMove(self, connection: str, location: str, ttl_s: float = MOVE_MARK_TTL_S) -> bool:
+        """Send the next call from ``connection`` to ``location`` instead (see SessionMoved)."""
+        SessionMoved(location, "")  # validates the location
+        with self.connlock:
+            if connection not in self.recvconn:
+                return False
+        with self.moveMarksLock:
+            self.moveMarks[connection] = (location, time.monotonic() + ttl_s)
+        logger.info(f"Connection {connection} marked to move to {location}")
+        return True
+
+    def takeMoveMark(self, conn: dict | None) -> str | None:
+        """The location a call from ``conn`` must go to instead; a mark is used once."""
+        if conn is None or not conn.get("server") or not self.moveMarks:
+            return None
+        with self.moveMarksLock:
+            mark = self.moveMarks.pop(conn["key"], None)
+        if mark is None or time.monotonic() > mark[1]:
+            return None
+        return mark[0]
+
+    def connectionStats(self) -> list[dict[str, Any]]:
+        """Each client connection's batched sessions and age, for the orchestrator's choice of whom to move."""
+        registry = sys.modules.get("remoter.batching.registry")
+        now = time.time()
+        with self.connlock:
+            conns = [conn for conn in self.recvconn.values() if conn.get("alive")]
+        stats = []
+        for conn in conns:
+            with conn["lock"]:
+                classuids = list(conn["classes"])
+            with self.fnlock:
+                objects = [self.remotedClasses.get(classuid) for classuid in classuids]
+            sessions = 0
+            if registry is not None:
+                sessions = sum(1 for obj in objects if obj is not None and registry.is_session(obj))
+            with self.moveMarksLock:
+                moving = conn["key"] in self.moveMarks
+            stats.append(
+                {
+                    "connection": conn["key"],
+                    "sessions": sessions,
+                    "objects": len(classuids),
+                    "age_s": round(now - conn.get("created", now), 1),
+                    "moving": moving,
+                }
+            )
+        return stats
+
+    def dispatch(self, fnid: uuid.UUID, funcargs: dict, callback, conn) -> dict:
+        """Hand a call to the dispatch hook on its own thread pool.
+
+        Not on this connection's receive thread: placing a call can take minutes (a
+        new server starting), and that thread also takes the caller's heartbeats. Not
+        on the shared pool either, whose few workers a handful of waiting placements
+        would hold: the hook's pool has ``REMOTER_DISPATCH_WORKERS`` (default 64).
+        """
+        hook = dispatch_hook
+        key = funcargs["key"]
+
+        def run() -> None:
+            error: Exception
+            try:
+                assert hook is not None
+                hook(key, conn)
+                error = RuntimeError(f"the dispatch hook did not redirect {key}")
+            except RemoteRedirect as redirect:
+                logger.info(f"Dispatch hook redirects {key} to {redirect.location}")
+                error = redirect
+            except Exception as failure:  # the caller sees why its call could not be placed
+                logger.error(f"Dispatch hook failed for {key}: {failure}")
+                error = failure
+            callback(fnid, None, error, funcargs)
+
+        return {"threadpooltask": self.createDispatchPool().submit(run)}
 
     # qcallback is on result path
     def qcallback(self, fnid: uuid.UUID, result: Any, ex: Exception | None, funcargs: dict):
