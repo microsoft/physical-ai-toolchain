@@ -136,8 +136,16 @@ fi
 az account get-access-token --output none 2>/dev/null ||
     fatal "Azure CLI is not authenticated; run 'az login --identity' on the Hybrid Runbook Worker"
 
-# shellcheck source=/dev/null
-source "$az_init"
+# Pre-authenticated pipelines export ARM_SUBSCRIPTION_ID; skip the interactive
+# initializer only when it already matches the Azure CLI's active subscription.
+active_subscription_id=$(az account show --query id --output tsv 2>/dev/null || true)
+if [[ -n "${ARM_SUBSCRIPTION_ID:-}" && "${ARM_SUBSCRIPTION_ID}" == "$active_subscription_id" ]]; then
+    info "Using pre-configured ARM_SUBSCRIPTION_ID from the authenticated Azure CLI session"
+else
+    # shellcheck source=/dev/null
+    source "$az_init"
+fi
+unset active_subscription_id
 
 lock_dir=""
 if command -v flock >/dev/null 2>&1; then
@@ -324,15 +332,31 @@ load_configured_tags() {
     configured_tags_json=$(terraform -chdir="$tf_dir" console -var-file=terraform.tfvars <<<'jsonencode(var.tags)' | jq -er '.')
 }
 
+# Fill the caller's local `tag_args` array with key=value `--tags` arguments from configured_tags_json.
+configured_tag_args() {
+    local entry tag_key tag_value
+
+    tag_args=()
+    while IFS= read -r entry; do
+        tag_key=$(jq -er '.key' <<<"$entry")
+        tag_value=$(jq -er '.value' <<<"$entry")
+        tag_args+=("${tag_key}=${tag_value}")
+    done < <(jq -c 'to_entries[]' <<<"$configured_tags_json")
+}
+
 create_resource_group() {
     local resource_group
+    local tag_args=()
+    local create_args=()
 
     resource_group="rg-${resource_prefix}-${environment}-$(read_tfvar instance)"
-    az group create \
-        --name "$resource_group" \
-        --location "$location" \
-        --output none \
-        --only-show-errors
+    create_args=(--name "$resource_group" --location "$location" --output none --only-show-errors)
+    configured_tag_args
+    # Tag at creation so subscriptions with deny-without-tag policies accept the group.
+    if [[ ${#tag_args[@]} -gt 0 ]]; then
+        create_args+=(--tags "${tag_args[@]}")
+    fi
+    az group create "${create_args[@]}"
     info "Created resource group $resource_group"
     write_destroy_context "$resource_group"
     purge_soft_deleted_resources "$resource_group" "$ARM_SUBSCRIPTION_ID"
@@ -420,7 +444,7 @@ purge_soft_deleted_resources() {
 }
 
 configure_resource_group() {
-    local resource_group resource_group_id entry tag_key tag_value
+    local resource_group resource_group_id
     local tag_args=()
 
     resource_group="rg-${resource_prefix}-${environment}-$(read_tfvar instance)"
@@ -431,11 +455,7 @@ configure_resource_group() {
         --only-show-errors)
     [[ -n "$resource_group_id" ]] || fatal "Azure did not return an ID for resource group $resource_group"
 
-    while IFS= read -r entry; do
-        tag_key=$(jq -er '.key' <<<"$entry")
-        tag_value=$(jq -er '.value' <<<"$entry")
-        tag_args+=("${tag_key}=${tag_value}")
-    done < <(jq -c 'to_entries[]' <<<"$configured_tags_json")
+    configured_tag_args
 
     if [[ ${#tag_args[@]} -gt 0 ]]; then
         az tag update \
@@ -983,7 +1003,7 @@ deploy() {
 undeploy() {
     local state_count outputs environment_name instance location key_vault_name resource_group_id aks_id
     local destroy_context kubeconfig resource_group_name deleted_vault_count attempt
-    local context_environment context_instance context_subscription_id
+    local context_environment context_instance context_subscription_id=""
     local captured_subscription_id active_subscription_id live_resource_group_id group_exists
     local resource_group_id_lower context_subscription_id_lower captured_subscription_id_lower
     local active_subscription_id_lower live_resource_group_id_lower

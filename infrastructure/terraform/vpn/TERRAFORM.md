@@ -2,7 +2,7 @@
 title: VPN Gateway Standalone Configuration
 description: "Deploys VPN Gateway for Point-to-Site and Site-to-Site connectivity using data sources to reference existing platform infrastructure."
 author: Microsoft Robotics-AI Team
-ms.date: 2026-10-13
+ms.date: 2026-12-05
 ms.topic: reference
 ---
 
@@ -12,16 +12,16 @@ using data sources to reference existing platform infrastructure.
 
 ## Requirements
 
-| Name      | Version           |
-|-----------|-------------------|
-| terraform | >= 1.9.8, < 2.0   |
-| azurerm   | >= 5.1.0, < 5.8.1 |
+| Name      | Version            |
+|-----------|--------------------|
+| terraform | >= 1.9.8, < 2.0    |
+| azurerm   | >= 5.1.0, < 5.13.1 |
 
 ## Providers
 
-| Name    | Version           |
-|---------|-------------------|
-| azurerm | >= 5.1.0, < 5.8.1 |
+| Name    | Version            |
+|---------|--------------------|
+| azurerm | >= 5.1.0, < 5.13.1 |
 
 ## Resources
 

@@ -8,7 +8,7 @@ from typing import Any
 
 import torch
 from lerobot.configs import FeatureType, PreTrainedConfig
-from raw_observation_inference import RawObservationSyncInferenceEngine, load_pretrained_policy
+from remoter.adapters.lerobot_raw_observation import RawObservationSyncInferenceEngine, load_pretrained_policy
 
 
 def _parse_args() -> argparse.Namespace:

@@ -71,7 +71,7 @@ jobs:
       - name: Run pytest
         id: test
         run: >-
-          uv run --no-sync --frozen pytest -o addopts="" shared/ci/tests scripts/tests/security/test_zap_to_sarif.py -v
+          uv run --no-sync --frozen pytest -o addopts="" shared/ci/tests scripts/tests/security/test_zap_to_sarif.py tests/test_e2e_skills.py -v
           --junitxml=logs/pytest-shared-ci-results.xml
           --cov=shared/ci
           --cov=.github/skills/openssf-badge-audit/scripts

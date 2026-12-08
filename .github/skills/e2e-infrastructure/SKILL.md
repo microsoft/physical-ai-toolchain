@@ -79,11 +79,11 @@ The confirmed driver owns the complete sequence, including bounded Terraform ret
 
 The driver:
 
-1. Sources `prerequisites/az-sub-init.sh`.
+1. Sources `prerequisites/az-sub-init.sh`, unless `ARM_SUBSCRIPTION_ID` is already set and matches the authenticated Azure CLI's active subscription.
 2. Creates a missing `terraform.tfvars` atomically from the bundled template, appends the normalized resource owner to `resource_prefix`, then changes only its final prefix and `instance = "NNN"` assignments. An existing file remains the configuration baseline.
 3. Reuses the current instance when Terraform state is non-empty.
 4. Selects the first globally available username-scoped instance from `001` through `999` when state is empty, failing immediately on Azure API errors.
-5. Creates the selected resource group for Terraform to consume as an existing group and purges soft-deleted Azure ML workspaces and Key Vaults retained from an earlier use of that group.
+5. Creates the selected resource group with the configured Terraform tags, so subscriptions that deny untagged groups accept it, for Terraform to consume as an existing group, and purges soft-deleted Azure ML workspaces and Key Vaults retained from an earlier use of that group.
 6. Merges the configured Terraform tags onto the external resource group while preserving existing tags. Terraform reads the same configured tags from `terraform.tfvars`.
 7. Runs Terraform init, plan, and apply with three bounded attempts against the same state and configuration.
    A failed Azure Managed Redis shell is removed before planning or retrying so a transient capacity failure receives a fresh create request.
@@ -137,7 +137,9 @@ After Terraform succeeds, the driver previews and runs these scripts from `infra
 2. `02-deploy-azureml-extension.sh`
 3. `03-deploy-osmo.sh`
 
-The deployment requires working Key Vault data-plane access, directly or through a private endpoint. Terraform can provision secret resources through ARM, and the OSMO setup script can fall back to a sensitive Terraform output only for the OSMO admin password. PostgreSQL and Managed Redis credentials still use `az keyvault secret show`, and Key Vault CSI mounts remain enabled. Stop when policy blocks those reads; do not describe the deployment as supporting a fully blocked Key Vault data plane.
+The deployment requires working Key Vault data-plane access, directly or through a private endpoint, because Key Vault CSI mounts remain enabled for the OSMO control plane. Terraform can provision secret resources through ARM.
+When the deploy host cannot read Key Vault, `03-deploy-osmo.sh` falls back to sensitive Terraform outputs for the OSMO admin password, PostgreSQL admin password, and Managed Redis primary key to pre-create the Kubernetes secrets.
+Stop when policy blocks Key Vault reads from the cluster; do not describe the deployment as supporting a fully blocked Key Vault data plane.
 
 The OSMO script receives a stable private service IP selected through Azure's VNet availability API. Existing deployments retain the service annotation's current address.
 

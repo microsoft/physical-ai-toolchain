@@ -112,8 +112,8 @@ class SimpleLog:
                 else:
                     homedir = os.path.expanduser("~")
                 logdir = os.path.join(homedir, "logs")
-            if not os.path.exists(logdir):
-                os.makedirs(logdir)
+            # another process in the same container may create it at the same moment
+            os.makedirs(logdir, exist_ok=True)
             filename = os.path.join(logdir, filename)
         self.filename = rollover(filename)
         print(f"Log file: {self.filename} - loglevel: {loglevel}, printlevel: {printlevel}")

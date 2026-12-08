@@ -17,7 +17,7 @@ from threading import Lock
 from types import GetSetDescriptorType, MemberDescriptorType
 from typing import Any
 
-from .safe_codec import CodecLimits, CodecLimitsError
+from .safe_codec import CONFIGURED_LIMITS, CodecLimits, CodecLimitsError
 
 TYPE_KEY = "__type__"
 VALUE_KEY = "__value__"
@@ -84,6 +84,11 @@ def register_type_alias(cls: type[Any], *, name: str) -> None:
     _register_wire_name(cls, name)
 
 
+def registered_wire_type(wire_name: str) -> type[Any] | None:
+    """The class a wire name decodes to, or None if it has none."""
+    return _NAME_TO_TYPE.get(wire_name)
+
+
 def _resolve(path: str) -> type[Any]:
     if not isinstance(path, str):
         raise TypeError("class2dict type name must be a string")
@@ -120,15 +125,13 @@ def _remember_unavailable_tensor_device(device: str) -> None:
 
 
 def _tensor_byte_length(shape: list[int], itemsize: int, max_bytes_length: int) -> int:
-    max_numel = max_bytes_length // itemsize
     numel = 1
     for size in shape:
-        if size and numel > max_numel // size:
-            raise CodecLimitsError(f"tensor bytes exceed max_bytes_length={max_bytes_length}")
         numel *= size
-    if numel > max_numel:
-        raise CodecLimitsError(f"tensor bytes exceed max_bytes_length={max_bytes_length}")
-    return numel * itemsize
+    tensor_bytes = numel * itemsize
+    if tensor_bytes > max_bytes_length:
+        raise CodecLimitsError(f"tensor bytes {tensor_bytes} exceed max_bytes_length={max_bytes_length}")
+    return tensor_bytes
 
 
 def _tensor_to_dict(obj: Any) -> dict[str, Any] | None:
@@ -286,7 +289,7 @@ def from_dict(
     limits: CodecLimits | None = None,
 ) -> Any:
     """Rebuild an object on ``device``, or use the source device with CPU fallback."""
-    limits = limits or CodecLimits()
+    limits = limits or CONFIGURED_LIMITS
     if isinstance(data, _PRIMITIVES):
         return data
     if isinstance(data, list):

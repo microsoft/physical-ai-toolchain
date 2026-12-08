@@ -127,6 +127,73 @@ run "optional_outputs_null_when_disabled" {
   }
 }
 
+run "fallback_secret_outputs_null_when_disabled" {
+  command = plan
+
+  variables {
+    resource_prefix              = run.setup.resource_prefix
+    environment                  = run.setup.environment
+    instance                     = run.setup.instance
+    location                     = run.setup.location
+    should_create_resource_group = true
+    should_deploy_postgresql     = false
+    should_deploy_redis          = false
+  }
+
+  assert {
+    condition     = output.postgresql_admin_password == null
+    error_message = "postgresql_admin_password output should be null when PostgreSQL is disabled"
+  }
+
+  assert {
+    condition     = output.redis_primary_key == null
+    error_message = "redis_primary_key output should be null when Redis is disabled"
+  }
+}
+
+run "fallback_secret_outputs_populated_when_enabled" {
+  command = plan
+
+  override_resource {
+    target          = module.platform.random_password.postgresql
+    override_during = plan
+    values = {
+      result = "mock-postgresql-password"
+    }
+  }
+
+  override_resource {
+    target          = module.platform.azurerm_managed_redis.main
+    override_during = plan
+    values = {
+      id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-test/providers/Microsoft.Cache/redisEnterprise/redis-test"
+      default_database = {
+        primary_access_key = "mock-redis-key"
+      }
+    }
+  }
+
+  variables {
+    resource_prefix              = run.setup.resource_prefix
+    environment                  = run.setup.environment
+    instance                     = run.setup.instance
+    location                     = run.setup.location
+    should_create_resource_group = true
+    should_deploy_postgresql     = true
+    should_deploy_redis          = true
+  }
+
+  assert {
+    condition     = output.postgresql_admin_password == "mock-postgresql-password"
+    error_message = "postgresql_admin_password output should expose the generated PostgreSQL admin password"
+  }
+
+  assert {
+    condition     = output.redis_primary_key == "mock-redis-key"
+    error_message = "redis_primary_key output should expose the Redis primary access key"
+  }
+}
+
 run "aml_compute_clusters_output_populated" {
   command = plan
 
