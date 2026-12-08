@@ -9,7 +9,7 @@ description = "Xavier remoter runtime with safe MessagePack wire codec"
 requires-python = ">=3.12"
 dependencies = [
     "cryptography==50.0.2",
-    "filelock==4.3.0",
+    "filelock==4.3.2",
     "flask==3.1.3",
     "kubernetes==37.0.3",
     "msgpack==1.2.4",
@@ -23,19 +23,19 @@ dependencies = [
 # zenoh:// locations (remoter.msgzenoh): connections through a Zenoh router, for servers
 # that are not reachable from their clients; keep in step with the router image tag
 zenoh = [
-    "eclipse-zenoh==1.10.1",
+    "eclipse-zenoh==1.10.2",
 ]
 # batched shared-policy serving (remoter.batching, remoter.adapters) needs torch; the
 # workload image already carries the framework's own torch, so it is not a base dependency
 batching = [
-    "numpy==2.2.6",
-    "torch==2.11.0",
+    "numpy==2.5.5",
+    "torch==2.15.0",
 ]
 test = [
-    "eclipse-zenoh==1.10.1",
-    "numpy==2.2.6",
+    "eclipse-zenoh==1.10.2",
+    "numpy==2.5.5",
     "pytest==9.2.0",
-    "torch==2.11.0",
+    "torch==2.15.0",
 ]
 
 # tests and local development resolve torch from the CPU index to keep the environment small
