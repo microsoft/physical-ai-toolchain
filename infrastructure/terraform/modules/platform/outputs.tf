@@ -279,7 +279,7 @@ output "redis" {
 
 output "redis_secret_name" {
   description = "Key Vault secret name containing Redis primary access key"
-  value       = try(azurerm_key_vault_secret.redis_primary_key[0].name, null)
+  value       = try(azapi_resource.redis_primary_key[0].name, null)
 }
 
 output "redis_primary_key" {

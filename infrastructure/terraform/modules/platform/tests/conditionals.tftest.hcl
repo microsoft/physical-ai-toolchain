@@ -505,6 +505,26 @@ run "redis_enabled" {
     condition     = length(azurerm_managed_redis.main) == 1
     error_message = "Redis should be created when enabled"
   }
+
+  assert {
+    condition     = length(azapi_resource.redis_primary_key) == 1
+    error_message = "Redis primary key secret should be created via ARM control plane (azapi_resource) when enabled"
+  }
+
+  assert {
+    condition     = azapi_resource.redis_primary_key[0].type == "Microsoft.KeyVault/vaults/secrets@2025-05-01"
+    error_message = "Redis primary key secret should use Microsoft.KeyVault/vaults/secrets@2025-05-01"
+  }
+
+  assert {
+    condition     = azapi_resource.redis_primary_key[0].name == "redis-primary-key"
+    error_message = "Redis primary key secret name should remain redis-primary-key"
+  }
+
+  assert {
+    condition     = output.redis_secret_name == "redis-primary-key"
+    error_message = "redis_secret_name output should expose redis-primary-key when Redis is enabled"
+  }
 }
 
 run "redis_disabled" {
@@ -523,6 +543,16 @@ run "redis_disabled" {
   assert {
     condition     = length(azurerm_managed_redis.main) == 0
     error_message = "Redis should not be created when disabled"
+  }
+
+  assert {
+    condition     = length(azapi_resource.redis_primary_key) == 0
+    error_message = "Redis primary key secret should not be created when Redis is disabled"
+  }
+
+  assert {
+    condition     = output.redis_secret_name == null
+    error_message = "redis_secret_name output should be null when Redis is disabled"
   }
 }
 
