@@ -300,6 +300,18 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("--device-map", default="auto")
     parser.add_argument("--dtype", default="bfloat16")
+    parser.add_argument(
+        "--vote-batching",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="qwen3-vl: decode the outcome votes as one batch after a single prefill",
+    )
+    parser.add_argument(
+        "--fused-decode-rmsnorm",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="qwen3-vl opt-in: fused RMSNorm for decode steps; needs bfloat16 on CUDA, else falls back with a warning",
+    )
     parser.add_argument("--n-frames", type=int, default=12, help="Frames sampled per episode")
     parser.add_argument(
         "--n-outcome-samples",
