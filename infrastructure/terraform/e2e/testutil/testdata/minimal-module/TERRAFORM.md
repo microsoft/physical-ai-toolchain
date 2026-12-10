@@ -2,7 +2,7 @@
 title: Terraform IaC
 description: "Auto-generated Terraform reference documentation"
 author: Microsoft Robotics-AI Team
-ms.date: 2026-12-05
+ms.date: 2026-12-09
 ms.topic: reference
 ---
 

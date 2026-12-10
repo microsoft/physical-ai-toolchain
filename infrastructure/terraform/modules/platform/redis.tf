@@ -40,12 +40,18 @@ resource "azurerm_managed_redis" "main" {
 // Redis Access Key in Key Vault
 // ============================================================
 
-resource "azurerm_key_vault_secret" "redis_primary_key" {
+resource "azapi_resource" "redis_primary_key" {
   count = var.should_deploy_redis ? 1 : 0
 
-  name         = "redis-primary-key"
-  value        = azurerm_managed_redis.main[0].default_database[0].primary_access_key
-  key_vault_id = azurerm_key_vault.main.id
+  type      = "Microsoft.KeyVault/vaults/secrets@2025-05-01"
+  name      = "redis-primary-key"
+  parent_id = azurerm_key_vault.main.id
+
+  body = {
+    properties = {
+      value = azurerm_managed_redis.main[0].default_database[0].primary_access_key
+    }
+  }
 
   depends_on = [azurerm_role_assignment.user_kv_officer]
 }

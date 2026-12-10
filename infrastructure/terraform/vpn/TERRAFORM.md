@@ -2,7 +2,7 @@
 title: VPN Gateway Standalone Configuration
 description: "Deploys VPN Gateway for Point-to-Site and Site-to-Site connectivity using data sources to reference existing platform infrastructure."
 author: Microsoft Robotics-AI Team
-ms.date: 2026-12-05
+ms.date: 2026-12-09
 ms.topic: reference
 ---
 
