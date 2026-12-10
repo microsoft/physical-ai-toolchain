@@ -24,7 +24,23 @@ Closes #
 - [ ] `infrastructure/setup/` - OSMO control plane / Helm
 - [ ] `workflows/` - Training and evaluation workflows
 - [ ] `training/` - Training pipelines and scripts
+- [ ] `data-pipeline/` - Data capture and serialization
+- [ ] `data-management/` - Dataset curation and Dataviewer
+- [ ] `evaluation/` - Model and policy evaluation
+- [ ] `fleet-deployment/` - Fleet image and deployment delivery
+- [ ] `gpu-offload/` - Accelerator offload
+- [ ] `AVOPS/`, `synthetic-data/`, or `fleet-intelligence/` - Physical AI extensions
 - [ ] `docs/` - Documentation
+
+## Threat Model Impact
+
+Select one. For a change that affects an assessed component, update its local model and the aggregate in this pull request.
+
+- [ ] No runtime behavior, identity, trust boundary, data or control flow, model behavior, control, evidence, profile, capability, dependency, actuation, or remote-control behavior changes.
+- [ ] Same-change model updates are included for affected TM IDs: `TM-__`
+- [ ] Threat-model debt is deferred through issue `#___` with an explicit owner, scope, and target date; the applicable security reviewer has accepted that issue-backed exemption.
+
+If no same-change update is made, explain why the selected exemption is safe: <!-- Replace with rationale or state not applicable. -->
 
 ## Testing Performed
 <!-- Describe testing. Check applicable items -->

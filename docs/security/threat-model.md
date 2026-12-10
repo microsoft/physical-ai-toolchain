@@ -1,441 +1,368 @@
 ---
 sidebar_position: 3
-title: Threat Model — Physical AI Toolchain
-description: STRIDE-based threat model covering infrastructure-as-code components, trust boundaries, and remediation roadmap
+title: Threat Model - Physical AI Toolchain
+description: Component-backed STRIDE aggregate for repository, runtime, data, AI, fleet, edge, and deployment security
 author: Microsoft Robotics-AI Team
-ms.date: 2026-09-30
+ms.date: 2026-12-09
 ms.topic: concept
 keywords:
   - threat model
   - STRIDE
-  - security
-  - trust boundaries
-  - remediation
+  - component security
+  - physical AI
   - risk assessment
 ---
+<!-- markdownlint-configure-file { "MD025": false } -->
 
-STRIDE-based threat analysis of the Physical AI Toolchain covering infrastructure-as-code components, trust boundaries, and a prioritized remediation roadmap.
+# Threat Model - Physical AI Toolchain
+
+This repository-wide aggregate curates repository/CI risks, deployment profiles, cross-component relationships, migration lineage, unique residual risk, assurance, and remediation. Eight component `SECURITY.md` files own runtime-local semantics; this document does not copy or count their threats a second time.
 
 > [!IMPORTANT]
-> Threat likelihoods, impacts, ratings, statuses, remediation priorities, and security metrics represent assessment data unless an entry cites current source evidence. They do not certify deployed security. Revalidate the registry, including its evidence and control claims, in a dedicated security assessment.
+> This is a draft source-reference assessment. It does not certify a deployed environment, control effectiveness, risk acceptance, AI/ML fitness, or physical safety. `reviewed-reference` and `deployment-verified` are separate evidence states requiring qualified human and environment-owner review.
 
 ## Executive Summary
 
-This threat model applies the STRIDE framework to the Physical AI Toolchain. The architecture deploys AKS clusters with GPU node pools, Azure Machine Learning, and NVIDIA OSMO for robotics training and inference workloads. The repository also contains runtime services and the user-facing Dataviewer application (`data-management/viewer/`, FastAPI and React); the system is not limited to infrastructure-as-code artifacts.
+The current model registers eleven assessment units: TM-01 for aggregate-owned repository/CI concerns, eight active or partial component models, and two planned-only entries. The component models contribute 174 unique current threats in source-reference state. This aggregate adds seven TM-01 threats and nine cross-component threats, for 190 uniquely counted current threat IDs when TM-01 and cross-component rows are included.
 
-| Area              | Status                                                                  | Evidence                                                                                                                  |
-|-------------------|-------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------|
-| Authentication    | Managed identities, workload identity, and service-specific credentials | OSMO `defaultAdmin` references the `osmo-default-admin` password secret; Azure SDK code uses `DefaultAzureCredential`     |
-| Secret Management | Azure Key Vault (RBAC) + CSI driver                                     | Secrets synced to K8s pods at mount time                                                                                  |
-| Network Isolation | Configurable private endpoints and private AKS                          | AzureML public network access and NAT egress are enabled in root defaults; private AKS does not imply all-private traffic |
-| Encryption        | TLS 1.2+ enforced by Azure                                              | Platform-managed keys for data at rest                                                                                    |
-| Supply Chain      | 95% SHA-pinned GitHub Actions                                           | Dependency review blocks moderate+ vulnerabilities                                                                        |
+| Measure                       | Current record            | Assurance limit                                                |
+|-------------------------------|---------------------------|----------------------------------------------------------------|
+| Registered units              | 11                        | Two are planned design, not assessed runtimes                  |
+| Component models              | 8                         | Seven `active`, one `partial` in the registry                  |
+| Component-local threats       | 174                       | All `draft`; 76 `open` and 98 `partial`                        |
+| Aggregate-owned threats       | 16                        | TM-01 and cross-component synthesis only                       |
+| Unique threat rollup          | 190                       | No historical ID is counted as a separate current risk         |
+| Reviewed references           | 0                         | No model has a full reviewed revision or assessment date       |
+| Deployment-verified assurance | 0 claims established here | Source and reference configuration do not prove live posture   |
+| Highest aggregate rating      | Critical                  | Rating records consequence and likelihood, not review approval |
 
-Historical risk summary (not reassessed): 19 threats identified, with 1 Critical, 6 High, 7 Medium, and 5 Low. Previously recorded key open risks: T-2 (Critical), S-1 (High), T-1 (High).
+The dominant risk concentration is not one cloud service. It is the chain from externally sourced data, code, model, and image artifacts through unreviewed AI decisions and remote execution to physical control. Protocol, signing, schema, and CI controls reduce distinct attack paths, but they do not substitute for qualified review, environment identity, or robot-side safety.
 
-## System Description
+## Authority and Assessment Inventory
 
-### Architecture Components
+The [component registry](../../scripts/security/threat-model-components.json) is authoritative for identity, scope paths, model authority, profile/capability applicability, and review metadata. It is not authoritative for threat semantics. The [threat-model maintenance instruction](../../.github/instructions/threat-model.instructions.md) defines the authoring and same-change contract.
 
-| Category       | Component                      | Details                                                              |
-|----------------|--------------------------------|----------------------------------------------------------------------|
-| Compute        | AKS Cluster                    | Private cluster, CNI networking, GPU node pools (Standard_NC-series) |
-| Data & Storage | Azure Storage Account          | Blob containers for datasets, checkpoints; private endpoint access   |
-| Data & Storage | Azure Database for PostgreSQL  | Flexible server for OSMO metadata; VNet-integrated                   |
-| Data & Storage | Azure Managed Redis            | OSMO state; private endpoint when configured                         |
-| ML & AI        | Azure Machine Learning         | Workspace with managed endpoints; K8s compute attach                 |
-| Identity       | Entra ID + Managed Identities  | User-assigned AKS identity and workload identities                   |
-| Networking     | VNet + NSG + NAT Gateway + VPN | Hub-spoke implied; P2S VPN for operator access                       |
-| Observability  | Azure Monitor + Log Analytics  | Container Insights, Prometheus metrics, AMPLS for private ingestion  |
-| Security       | Azure Key Vault                | RBAC-mode; CSI Secret Store driver syncs secrets to pods             |
-| NVIDIA/OSMO    | OSMO Control Plane + Backend   | Orchestrates distributed training; Envoy proxy optional              |
-| Application    | Dataviewer                     | FastAPI backend and React frontend for dataset analysis              |
+| ID    | Status      | Authority and model                                          | Scope or planned trigger                                                                       | Current local threats |
+|-------|-------------|--------------------------------------------------------------|------------------------------------------------------------------------------------------------|----------------------:|
+| TM-01 | `aggregate` | Aggregate: this document                                     | Repository, CI/CD, release, shared security tooling, profile/capability synthesis              |    16 aggregate-owned |
+| TM-02 | `active`    | [Infrastructure model](../../infrastructure/SECURITY.md)     | `infrastructure/`                                                                              |                    20 |
+| TM-03 | `active`    | [Data-pipeline model](../../data-pipeline/SECURITY.md)       | `data-pipeline/`                                                                               |                    19 |
+| TM-04 | `active`    | [Data-management model](../../data-management/SECURITY.md)   | `data-management/` and Dataviewer                                                              |                    21 |
+| TM-05 | `active`    | [Training model](../../training/SECURITY.md)                 | `training/`                                                                                    |                    21 |
+| TM-06 | `active`    | [Evaluation model](../../evaluation/SECURITY.md)             | `evaluation/`                                                                                  |                    24 |
+| TM-07 | `partial`   | [Fleet-deployment model](../../fleet-deployment/SECURITY.md) | `fleet-deployment/`; active packaging/inference plus planned GitOps/gating                     |                    22 |
+| TM-08 | `active`    | [GPU-offload model](../../gpu-offload/SECURITY.md)           | `gpu-offload/`                                                                                 |                    26 |
+| TM-09 | `active`    | [AVOPS model](../../AVOPS/SECURITY.md)                       | `AVOPS/`                                                                                       |                    21 |
+| TM-10 | `planned`   | Aggregate until runtime exists                               | `synthetic-data/` implementation plus independent deployment/identity/control/review ownership |             0 current |
+| TM-11 | `planned`   | Aggregate until runtime exists                               | Fleet telemetry, drift, retraining, and closed-loop authority with independent ownership       |             0 current |
 
-### Data Flows
+Component-local IDs are referenced from this file as `TM-xx/T-...`, `TM-xx/F-...`, `TM-xx/C-...`, `TM-xx/EV-...`, and `TM-xx/G-...`. The same local threat remains counted in its component only. `T-X-*`, `F-X-*`, `C-X-*`, and `EV-X-*` IDs exist only here and represent relationships or controls whose primary cause/owner spans components.
 
-Training data flows from Azure Blob Storage through AKS pods to GPU compute. Checkpoints and metrics flow back to storage and MLflow tracking. OSMO coordinates multi-node training via its control plane and PostgreSQL metadata store. Private endpoint use depends on service configuration and DNS. Root defaults permit AzureML public network access and NAT Gateway internet egress; external registries and APIs can use public routes.
+The root [vulnerability-disclosure policy](../../SECURITY.md) remains separate from this threat assessment.
 
-Operator access traverses a P2S VPN gateway to the AKS API server private endpoint. CI/CD pipelines authenticate via GitHub OIDC federation to Entra ID managed identities. Terraform state resides locally on the operator workstation (see T-2 for associated risk).
+## Deployment Profiles and Capability Axes
 
-### Security Inheritance
+Profiles describe infrastructure and trust assumptions. Capabilities are orthogonal behavior axes and do not create a new STRIDE category.
 
-| Control                  | Provider             | Configuration Surface           |
-|--------------------------|----------------------|---------------------------------|
-| TLS termination          | Azure platform       | Enforced by default             |
-| Disk encryption at rest  | Azure platform       | Platform-managed keys (PMK)     |
-| Identity federation      | Entra ID             | Workload identity via OIDC      |
-| Network segmentation     | Azure VNet + NSG     | Subnets, private endpoints      |
-| Secret rotation          | Azure Key Vault      | Deployer responsibility         |
-| Cluster patch management | AKS managed upgrades | Deployer selects upgrade policy |
+| ID                              | Meaning                                                                                 | Canonical evidence boundary                                                                                                     |
+|---------------------------------|-----------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------|
+| `DP-LOCAL-DIRECT`               | Local processes and files without a required K3s/cloud control plane                    | Host user, filesystem, endpoint, process, model, and data controls remain operator-owned                                        |
+| `DP-LOCAL-K3S`                  | One local or site K3s/OSMO profile, including loopback/local registries and model paths | ClusterIP/host reachability, kubeconfig, pod/namespace isolation, and local credentials require live evidence                   |
+| `DP-CLOUD-MANAGED`              | Managed AzureML/storage/registry/tracking and AKS/container workloads                   | Provider-inherited control requires named prerequisites; RBAC, network, identity, and resource state remain deployment evidence |
+| `DP-EDGE-GITOPS`                | Single-site edge delivery and orchestration with declarative desired state              | Git/Flux/controller/site identities and rollout/recovery controls are source or planned evidence until deployed                 |
+| `DP-MULTISITE-ARC`              | Arc-connected multi-site identity/connectivity with edge and cloud control              | Arc, VPN/certificate, DNS/network, token, and site ownership require environment evidence                                       |
+| `DP-FLEET-INTELLIGENCE-PLANNED` | Planned telemetry, drift, retraining, and closed-loop cognition                         | `planned-design` only; no source or `deployment-verified` claim                                                                 |
 
-## Trust Boundaries
+| Capability          | Systems that may combine with a profile                           | Current assurance interpretation                                                                  |
+|---------------------|-------------------------------------------------------------------|---------------------------------------------------------------------------------------------------|
+| `CAP-AVOPS-A2`      | TM-09 generation from ODD/VLM/CARLA/Cosmos paths                  | Synthetic output remains untrusted until data/model/output provenance and quality are reviewed    |
+| `CAP-VLM-JUDGE`     | TM-04, TM-06, TM-09                                               | VLM endpoint/model/prompt/output identity and privacy are separate; output is not approval        |
+| `CAP-GPU-OFFLOAD`   | TM-02, TM-07, TM-08                                               | Encrypted/authenticated inference does not establish safe action or latency/failover behavior     |
+| `CAP-HIL-ACTUATION` | TM-02, TM-03, TM-06, TM-07, TM-08                                 | Requires robot/operator/E-stop/limit/freshness/fail-safe controls beyond AI or protocol assurance |
+| `CAP-T5-AUTONOMY`   | TM-07 planned delivery interaction and TM-11 planned intelligence | Not implemented or approved; human-gated authority is the only current supported posture          |
 
-| ID   | Boundary                         | Description                                                                                   |
-|------|----------------------------------|-----------------------------------------------------------------------------------------------|
-| TB-1 | Azure Control Plane ↔ Data Plane | ARM API calls cross into subscription data plane                                              |
-| TB-2 | VNet Perimeter ↔ Internet        | NAT Gateway public egress; VPN ingress; service public access depends on configuration        |
-| TB-3 | AKS ↔ Azure Services             | Private or public service routes according to configuration; managed identity where supported |
-| TB-4 | K8s Namespace Isolation          | OSMO, training, inference workloads in separate namespaces                                    |
-| TB-5 | Operator Workstation ↔ Cluster   | P2S VPN tunnel; `kubectl` via private API server                                              |
-| TB-6 | CI/CD ↔ Repository               | GitHub Actions with OIDC federation; SHA-pinned actions                                       |
-| TB-7 | OSMO Control Plane ↔ Backend     | gRPC between control plane and backend pods                                                   |
-| TB-8 | Training Code ↔ Azure Services   | Python SDK calls via `DefaultAzureCredential`                                                 |
+## System Description and Trust Context
 
-### Credential Delegation Model
+```mermaid
+flowchart LR
+    capture[Data capture<br/>TM-03] --> manage[Curate and inspect<br/>TM-04]
+    avops[Synthetic data<br/>TM-09] --> train[Train and package<br/>TM-05]
+    manage --> train
+    train --> evaluate[Evaluate and judge<br/>TM-06]
+    evaluate --> fleet[Build and deliver<br/>TM-07]
+    fleet --> offload[Remote inference<br/>TM-08]
+    manage --> offload
+    platform[Platform and identity<br/>TM-02] --> capture
+    platform --> train
+    platform --> offload
+    repo[Repository and CI<br/>TM-01] --> train
+    repo --> fleet
+    future[Fleet intelligence<br/>TM-11] -.-> capture
+    future -.-> train
+```
 
-Entra ID issues tokens to managed identities. AKS workload identity federation projects service account tokens to pods. Pods exchange projected tokens for Azure resource access. Key Vault stores secrets and syncs them to Kubernetes Secrets via the CSI driver. The chain: Entra ID → Managed Identities → Workload Identity Federation → Key Vault → K8s Secrets.
+Repository and lifecycle assets do not remain within one provider or trust domain. A representative path can cross a robot/ROS publisher, edge host, operator, Arc/K3s, Azure or local storage, web application, untrusted dataset/model endpoint, GPU training or inference runtime, VLM service, registry, image signer, Git desired state, Kubernetes cluster, and robot driver. Identity, data class, control owner, and evidence state must be resolved at each connector.
 
-## STRIDE Threat Registry
+## Cross-Component Data and Control Flows
 
-The following entries preserve the prior assessment, including claims that require fresh evidence. Absence of a policy manifest in this repository does not prove absence of controls in a deployed cluster. Do not interpret historical Accepted or Resolved statuses as current approval.
+| Flow      | Source                                   | Target                                           | Trust-boundary crossing                                            | Data or asset category                                                     | Transport                                          | Encryption                                                     | Authentication                                   | Authorization                                               | Profile or capability                                   | Evidence owner and state                                                                 | Linked threats                             |
+|-----------|------------------------------------------|--------------------------------------------------|--------------------------------------------------------------------|----------------------------------------------------------------------------|----------------------------------------------------|----------------------------------------------------------------|--------------------------------------------------|-------------------------------------------------------------|---------------------------------------------------------|------------------------------------------------------------------------------------------|--------------------------------------------|
+| `F-X-001` | TM-03 capture/buffer                     | TM-04 curation and TM-05 training                | Edge/site to dataset lifecycle                                     | Episodes, metadata, labels, video, operator/facility context               | Local copy, Blob/ACSA, dataset API                 | Profile-specific                                               | Device/workload/storage/data owner identity      | Dataset and storage roles plus curation scope               | Edge, local, cloud                                      | Data owners; mixed `source-observed`, `planned-design`, `not-assessed`                   | `T-X-001`, `T-X-005`, `T-X-008`            |
+| `F-X-002` | TM-09 synthetic generation               | TM-04 release or TM-05 training                  | VLM/model/simulation to training data authority                    | Synthetic video, prompts, labels, metadata, provenance                     | Local files, Airflow/storage, ODD/registry outputs | Profile-specific                                               | Generation/model/storage identity                | Output and training-data consumer authorization             | `CAP-AVOPS-A2`                                          | Data/AI owners; `source-observed`, `not-assessed`                                        | `T-X-001`, `T-X-005`, `T-X-006`            |
+| `F-X-003` | TM-05 training output                    | TM-06 evaluation and registry consumer           | AI training to validation/promotion boundary                       | Checkpoint, exported policy, run, lineage, metrics                         | MLflow/Azure ML, Blob, OCI/local path              | Provider/local profile-specific                                | Training/evaluation/workspace identity           | Registry, experiment, model download, consumer approval     | Local/cloud                                             | Training/evaluation owners; `source-observed`, `operator-required`                       | `T-X-002`, `T-X-008`                       |
+| `F-X-004` | TM-06 evaluation                         | TM-05 registry or TM-07 model-image build        | Advisory evidence to model/package release                         | Pass/fail, thresholds, VLM result, model/version, evidence                 | Tracking, registry, CLI, local files               | Profile-specific                                               | Evaluator/build/reviewer identities              | Model registry and image build/release roles                | Cloud/local delivery                                    | Evaluation/fleet owners; `source-observed`, `not-assessed`                               | `T-X-002`, `T-X-006`, `T-X-009`            |
+| `F-X-005` | TM-07 image and desired state            | TM-08/edge server and robot runtime              | Supply chain and deployment to executable model                    | Digest, signature/attestation, policy/model, site config, rollout state    | Registry, GitOps/K3s/Arc, model volumes            | Registry/cluster transport                                     | Signer, deployer, controller, node identities    | Admission, source, deployment, model-read, and robot roles  | Edge/multi-site, `CAP-GPU-OFFLOAD`                      | Fleet/platform owners; partial `source-observed`, mostly `planned-design`/`not-assessed` | `T-X-002`, `T-X-003`, `T-X-007`, `T-X-008` |
+| `F-X-006` | Robot sensors/app at site                | TM-08 remote model and result return             | Physical/site trust to remote inference control plane              | Camera/state/task, observations, actions, session/timing                   | ROS/device then TCP/Zenoh and model runtime        | Offload AES-GCM/mTLS when configured; site link operator-owned | Sensor/robot/app/peer/model identities           | ROS, network policy, model call, and robot driver authority | Edge/multi-site, `CAP-GPU-OFFLOAD`, `CAP-HIL-ACTUATION` | Robotics/platform owners; mixed `source-observed` and `not-assessed`                     | `T-X-003`, `T-X-004`, `T-X-007`            |
+| `F-X-007` | TM-02/03/05/06/08 identities and secrets | Cross-component Azure/Kubernetes/model endpoints | Identity federation and secret exchange across control/data planes | Workload tokens, kubeconfig, certificates, keys, storage/model credentials | Kubernetes/Azure/VPN/HTTP/registry                 | Service-specific                                               | Workload, service, operator, provider identities | Scope/subject/audience/role/secret policy                   | Every profile                                           | Platform/identity owners; `reference-configured`, `not-assessed`                         | `T-X-004`, `T-X-005`, `T-X-008`            |
+| `F-X-008` | Runtime/robot telemetry and human review | Planned TM-11 drift/retraining authority         | Production evidence to cognition/closed-loop decision              | Metrics, policy version, labels, drift, task outcome, retraining trigger   | Planned IoT/Fabric/ML pipeline                     | Planned                                                        | Planned site/data/model reviewer identities      | Planned human/autonomy policy                               | `DP-FLEET-INTELLIGENCE-PLANNED`, `CAP-T5-AUTONOMY`      | Aggregate; `planned-design`                                                              | `T-X-009`                                  |
+
+## Trust Bucket B1: Repository, CI, Release, and Shared Security Tooling
+
+TM-01 owns source, workflow, maintainer/release, dependency, validator, and shared evidence controls that no runtime component alone owns.
 
 ### Spoofing
 
-#### S-1: OSMO API Authentication Disabled
-
-| Field            | Value                                                                                                                                      |
-|------------------|--------------------------------------------------------------------------------------------------------------------------------------------|
-| Threat           | OSMO API server deploys with `auth.enabled: false`, allowing unauthenticated gRPC calls                                                    |
-| Affected Assets  | OSMO control plane, backend pods                                                                                                           |
-| Trust Boundary   | TB-7                                                                                                                                       |
-| Likelihood       | High                                                                                                                                       |
-| Impact           | High                                                                                                                                       |
-| Risk Rating      | High                                                                                                                                       |
-| Current Controls | Cluster-internal networking only; namespace isolation                                                                                      |
-| Evidence         | `infrastructure/setup/values/osmo-control-plane.yaml` sets `osmoauth.enabled: false`, `oauth2Proxy.enabled: false`, `authz.enabled: false` |
-| Status           | Open                                                                                                                                       |
-| Remediation      | Enable OSMO auth when vendor provides production-ready auth configuration                                                                  |
-
-#### S-2: PostgreSQL Shared Admin Identity
-
-| Field            | Value                                                                                   |
-|------------------|-----------------------------------------------------------------------------------------|
-| Threat           | PostgreSQL uses a single `psqladmin` identity for all OSMO database operations          |
-| Affected Assets  | Azure Database for PostgreSQL, OSMO metadata                                            |
-| Trust Boundary   | TB-3                                                                                    |
-| Likelihood       | Medium                                                                                  |
-| Impact           | Medium                                                                                  |
-| Risk Rating      | Medium                                                                                  |
-| Current Controls | VNet integration; private endpoint; Key Vault–stored credentials                        |
-| Evidence         | `infrastructure/terraform/modules/platform/postgresql.tf` configures single admin login |
-| Status           | Accepted                                                                                |
-| Rationale        | Single-purpose database serving only OSMO; network isolation limits exposure            |
+A maintainer, workflow identity, signer, registry release, or security artifact can present as an approved source. `T-B1-001` and `T-B1-003` require exact actor, source revision, signer/trust root, and artifact identity rather than trusting a branch, tag, or green check.
 
 ### Tampering
 
-#### T-1: MEK Stored as ConfigMap
-
-| Field            | Value                                                                                          |
-|------------------|------------------------------------------------------------------------------------------------|
-| Threat           | Model Encryption Key (MEK) stored in a Kubernetes ConfigMap, bypassing etcd encryption at rest |
-| Affected Assets  | K8s ConfigMap, trained model artifacts                                                         |
-| Trust Boundary   | TB-4                                                                                           |
-| Likelihood       | Medium                                                                                         |
-| Impact           | High                                                                                           |
-| Risk Rating      | High                                                                                           |
-| Current Controls | RBAC-restricted namespace; cluster-internal access only                                        |
-| Evidence         | OSMO deployment stores MEK in ConfigMap rather than K8s Secret                                 |
-| Status           | Open                                                                                           |
-| Remediation      | Migrate MEK to Kubernetes Secret synced from Key Vault via CSI driver                          |
-
-#### T-2: Terraform State Local Storage
-
-| Field            | Value                                                                                           |
-|------------------|-------------------------------------------------------------------------------------------------|
-| Threat           | Terraform state file stored locally with plaintext secrets including storage keys and passwords |
-| Affected Assets  | `terraform.tfstate` on operator workstation                                                     |
-| Trust Boundary   | TB-5                                                                                            |
-| Likelihood       | High                                                                                            |
-| Impact           | High                                                                                            |
-| Risk Rating      | Critical                                                                                        |
-| Current Controls | `.gitignore` excludes `*.tfstate`; VPN-only access to workstation                               |
-| Evidence         | `infrastructure/terraform/versions.tf` has no remote backend configuration                      |
-| Status           | Open                                                                                            |
-| Remediation      | Configure Azure Storage remote backend with state encryption and locking                        |
-
-#### T-3: AzureML Real-Time Inference Exposure
-
-| Field            | Value                                                                                                                                                                                                                                                                   |
-|------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| Threat           | An extension-hosted real-time inference router can expose model-scoring traffic without transport encryption                                                                                                                                                            |
-| Affected Assets  | AzureML Kubernetes compute                                                                                                                                                                                                                                              |
-| Trust Boundary   | TB-3                                                                                                                                                                                                                                                                    |
-| Likelihood       | Low                                                                                                                                                                                                                                                                     |
-| Impact           | Medium                                                                                                                                                                                                                                                                  |
-| Risk Rating      | Medium                                                                                                                                                                                                                                                                  |
-| Current Controls | The extension enables training and batch scoring only; `enableInference` is `false`. Fresh installs omit inference-router and insecure-connection settings; updates can retain them as inactive stored settings because extension configuration updates merge values    |
-| Evidence         | `infrastructure/setup/config/azureml-aks-config.template.json`; checked-in AzureML consumers submit training and batch jobs and do not provision a real-time online endpoint. Inspect deployed stored values with `az k8s-extension show --query configurationSettings` |
-| Status           | Mitigated                                                                                                                                                                                                                                                               |
-| Rationale        | The repository-managed extension does not deploy a network-facing real-time inference router. The separately retained nginx ingress controller serves OSMO routes                                                                                                       |
+A workflow, dependency, script, image, model reference, generated validation, SBOM/VEX, or threat-model artifact can be changed through source or release tooling. `T-B1-002` covers input/artifact integrity; `T-B1-007` covers bypass of path/contract gates.
 
 ### Repudiation
 
-#### R-1: Training Debug Logging Captures Credentials
-
-| Field            | Value                                                                                                  |
-|------------------|--------------------------------------------------------------------------------------------------------|
-| Threat           | Training scripts log `AZURE_*` environment variables at debug verbosity, exposing tokens               |
-| Affected Assets  | Training pod logs, Log Analytics workspace                                                             |
-| Trust Boundary   | TB-8                                                                                                   |
-| Likelihood       | Medium                                                                                                 |
-| Impact           | Medium                                                                                                 |
-| Risk Rating      | Medium                                                                                                 |
-| Current Controls | Debug logging disabled by default; Log Analytics RBAC                                                  |
-| Evidence         | `training/utils/` modules previously included debug-level credential logging (code refactored)         |
-| Status           | Resolved                                                                                               |
-| Remediation      | Credential logging removed during `training/utils/` refactor; `env.py` no longer logs `AZURE_*` values |
+Repository, CI, release, security scan, model/image build, and review records must identify actor, revision, workflow, artifact digest, review, and result. `T-B1-005` records the remaining cross-system audit gap.
 
 ### Information Disclosure
 
-#### I-1: Storage Access Key Fallback
-
-| Field            | Value                                                                                          |
-|------------------|------------------------------------------------------------------------------------------------|
-| Threat           | Storage account access keys used as fallback when managed identity auth fails                  |
-| Affected Assets  | Azure Storage Account, training datasets                                                       |
-| Trust Boundary   | TB-3                                                                                           |
-| Likelihood       | Medium                                                                                         |
-| Impact           | Medium                                                                                         |
-| Risk Rating      | Medium                                                                                         |
-| Current Controls | Keys stored in Key Vault; private endpoint restricts network access                            |
-| Evidence         | Training scripts fall back to `AZURE_STORAGE_KEY` when `DefaultAzureCredential` is unavailable |
-| Status           | Accepted                                                                                       |
-| Rationale        | Fallback provides operational resilience; keys are Key Vault–managed with rotation capability  |
-
-#### I-2: VPN Shared Keys in Local Terraform State
-
-| Field            | Value                                                                               |
-|------------------|-------------------------------------------------------------------------------------|
-| Threat           | VPN gateway shared secret stored in plaintext within local `terraform.tfstate`      |
-| Affected Assets  | VPN gateway, operator VPN credentials                                               |
-| Trust Boundary   | TB-5                                                                                |
-| Likelihood       | Medium                                                                              |
-| Impact           | Medium                                                                              |
-| Risk Rating      | Medium                                                                              |
-| Current Controls | `.gitignore` excludes state files; workstation access controls                      |
-| Evidence         | `infrastructure/terraform/vpn/` stores VPN shared key as Terraform-managed resource |
-| Status           | Open                                                                                |
-| Remediation      | Resolved by T-2 remediation (remote backend with state encryption)                  |
-
-#### I-3: Redis Access Keys Alongside Private Endpoint
-
-| Field            | Value                                                                                    |
-|------------------|------------------------------------------------------------------------------------------|
-| Threat           | Redis Enterprise exposes access keys even though connectivity uses private endpoints     |
-| Affected Assets  | Azure Cache for Redis, OSMO session data                                                 |
-| Trust Boundary   | TB-3                                                                                     |
-| Likelihood       | Low                                                                                      |
-| Impact           | Low                                                                                      |
-| Risk Rating      | Low                                                                                      |
-| Current Controls | Private endpoint; Key Vault–stored keys; namespace-scoped RBAC                           |
-| Evidence         | Redis module outputs access keys to Terraform state                                      |
-| Status           | Accepted                                                                                 |
-| Rationale        | Private endpoint eliminates network-level exposure; key rotation available via Key Vault |
-
-#### I-4: MLflow Temp Config World-Readable
-
-| Field            | Value                                                                                   |
-|------------------|-----------------------------------------------------------------------------------------|
-| Threat           | MLflow writes tracking configuration to `/tmp` with world-readable permissions          |
-| Affected Assets  | MLflow tracking URI, experiment metadata                                                |
-| Trust Boundary   | TB-8                                                                                    |
-| Likelihood       | Low                                                                                     |
-| Impact           | Low                                                                                     |
-| Risk Rating      | Low                                                                                     |
-| Current Controls | Pod-level isolation; no credentials in tracking config                                  |
-| Evidence         | MLflow integration code writes to `/tmp/mlflow-config`                                  |
-| Status           | Accepted                                                                                |
-| Rationale        | No secrets in config file; pod filesystem isolation limits access to same-pod processes |
-
-#### I-5: Training Environment Variable Debug Logging
-
-| Field            | Value                                                                                           |
-|------------------|-------------------------------------------------------------------------------------------------|
-| Threat           | Training utility modules log environment variables containing Azure credentials at debug level  |
-| Affected Assets  | Pod logs, Log Analytics workspace                                                               |
-| Trust Boundary   | TB-8                                                                                            |
-| Likelihood       | Medium                                                                                          |
-| Impact           | Medium                                                                                          |
-| Risk Rating      | Medium                                                                                          |
-| Current Controls | Debug logging off by default; RBAC on Log Analytics                                             |
-| Evidence         | `training/utils/env.py` (previously `training/rl/utils/env.py`) no longer logs `AZURE_*` values |
-| Status           | Resolved                                                                                        |
-| Remediation      | Credential logging removed during `training/utils/` refactor                                    |
+CI logs, artifacts, dependency data, test fixtures, generated bundles, threat evidence, VEX/SBOM, and release metadata can expose secrets or environment detail. `T-B1-004` requires redaction, artifact retention, and access evidence.
 
 ### Denial of Service
 
-#### D-1: Zero NetworkPolicy Manifests
-
-| Field            | Value                                                                                  |
-|------------------|----------------------------------------------------------------------------------------|
-| Threat           | No Kubernetes NetworkPolicy resources deployed; all pod-to-pod traffic unrestricted    |
-| Affected Assets  | AKS cluster, all workload namespaces                                                   |
-| Trust Boundary   | TB-4                                                                                   |
-| Likelihood       | High                                                                                   |
-| Impact           | High                                                                                   |
-| Risk Rating      | High                                                                                   |
-| Current Controls | Azure CNI network plugin supports NetworkPolicy; namespaces provide logical separation |
-| Evidence         | No `NetworkPolicy` resources in `infrastructure/setup/manifests/`                      |
-| Status           | Open                                                                                   |
-| Remediation      | Define deny-all default policies per namespace; allow-list required traffic flows      |
-
-#### D-2: Single Shared NSG With Zero Custom Rules
-
-| Field            | Value                                                                                        |
-|------------------|----------------------------------------------------------------------------------------------|
-| Threat           | One NSG applied to all subnets with no custom inbound/outbound rules beyond Azure defaults   |
-| Affected Assets  | VNet subnets, all networked resources                                                        |
-| Trust Boundary   | TB-2                                                                                         |
-| Likelihood       | Low                                                                                          |
-| Impact           | Medium                                                                                       |
-| Risk Rating      | Low                                                                                          |
-| Current Controls | Private endpoints eliminate public attack surface; VPN-only ingress                          |
-| Evidence         | `infrastructure/terraform/modules/platform/networking.tf` defines NSG with no custom rules   |
-| Status           | Accepted                                                                                     |
-| Rationale        | Private endpoints and VPN remove public exposure; custom rules add value after traffic audit |
-
-#### D-3: NAT Gateway No Egress Filtering
-
-| Field            | Value                                                                         |
-|------------------|-------------------------------------------------------------------------------|
-| Threat           | NAT Gateway allows unrestricted egress from AKS nodes to the internet         |
-| Affected Assets  | AKS nodes, container images, external APIs                                    |
-| Trust Boundary   | TB-2                                                                          |
-| Likelihood       | Medium                                                                        |
-| Impact           | High                                                                          |
-| Risk Rating      | High                                                                          |
-| Current Controls | NSG default rules; container image pull from ACR via private endpoint         |
-| Evidence         | NAT Gateway configured without Azure Firewall or FQDN filtering               |
-| Status           | Open                                                                          |
-| Remediation      | Add Azure Firewall or NSG egress rules restricting outbound to required FQDNs |
-
-#### D-4: OSMO API Rate Limiting and Proxy Disabled
-
-| Field            | Value                                                                               |
-|------------------|-------------------------------------------------------------------------------------|
-| Threat           | OSMO API deploys with `rateLimit.enabled: false` and `envoy.enabled: false`         |
-| Affected Assets  | OSMO control plane API                                                              |
-| Trust Boundary   | TB-7                                                                                |
-| Likelihood       | Medium                                                                              |
-| Impact           | Medium                                                                              |
-| Risk Rating      | Medium                                                                              |
-| Current Controls | Cluster-internal access only; namespace isolation                                   |
-| Evidence         | OSMO Helm values disable rate limiting and Envoy sidecar proxy                      |
-| Status           | Open                                                                                |
-| Remediation      | Enable Envoy proxy and rate limiting when OSMO vendor provides stable configuration |
+Path-selector omission, workflow/runner outage, dependency/source unavailability, resource-heavy validation, or malicious PR load can stop required security and release checks. `T-B1-006` requires bounded retry/recovery and fail-closed ownership.
 
 ### Elevation of Privilege
 
-#### E-1: Automation Account Contributor Role
+A workflow, action, script, maintainer, release identity, or signing/build role can modify repository, release, deployment, security-artifact, or model/image state beyond the job purpose. `T-B1-001` and `T-B1-007` keep source and gate authorization separate.
 
-| Field            | Value                                                                              |
-|------------------|------------------------------------------------------------------------------------|
-| Threat           | Automation Account assigned `Contributor` role at resource group scope             |
-| Affected Assets  | Azure Automation Account, resource group resources                                 |
-| Trust Boundary   | TB-1                                                                               |
-| Likelihood       | Low                                                                                |
-| Impact           | Medium                                                                             |
-| Risk Rating      | Low                                                                                |
-| Current Controls | Automation runs scheduled maintenance tasks only; no external triggers             |
-| Evidence         | `infrastructure/terraform/modules/platform/automation.tf` assigns Contributor role |
-| Status           | Open                                                                               |
-| Remediation      | Define custom RBAC role scoped to specific maintenance operations                  |
+## Aggregate Threat Registry
 
-#### E-2: OSMO Service Token One-Year Expiry Without Rotation
+### TM-01 repository and CI threats
 
-| Field            | Value                                                                                           |
-|------------------|-------------------------------------------------------------------------------------------------|
-| Threat           | OSMO service token issued with one-year expiry and no automated rotation mechanism              |
-| Affected Assets  | OSMO service authentication, cluster workloads                                                  |
-| Trust Boundary   | TB-7                                                                                            |
-| Likelihood       | Medium                                                                                          |
-| Impact           | High                                                                                            |
-| Risk Rating      | High                                                                                            |
-| Current Controls | Token stored in Key Vault; cluster-internal access                                              |
-| Evidence         | OSMO deployment scripts create long-lived service tokens                                        |
-| Status           | Open                                                                                            |
-| Remediation      | Implement token rotation via Key Vault rotation policy or OSMO vendor short-lived token support |
+| Threat ID  | STRIDE category        | Title and attack scenario                                                                                                                      | Target flow or bucket          | Affected asset, profile, and capability                                        | Likelihood | Impact | Derived risk | Threat status | Evidence state         | Linked controls and evidence         | Residual gap          | Owner                           |
+|------------|------------------------|------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------|--------------------------------------------------------------------------------|------------|--------|--------------|---------------|------------------------|--------------------------------------|-----------------------|---------------------------------|
+| `T-B1-001` | Elevation of Privilege | A workflow, maintainer, release app, or build/signing identity gains broader repository or cloud authority than the job requires               | TM-01 B1, `F-X-005`, `F-X-007` | Source, releases, models, images, deployment, and shared secrets; all profiles | High       | High   | Critical     | `partial`     | `source-observed`      | `C-B1-001`, `EV-B1-001`, `EV-B1-006` | `G-REPO-PRIV-1`       | Repository security owner       |
+| `T-B1-002` | Tampering              | A dependency, action, base image, script, generated artifact, or source reference is changed after review but before build/test/release        | TM-01 B1, `F-X-003`, `F-X-005` | Repository/code/model/image supply chain; all profiles                         | High       | High   | Critical     | `partial`     | `source-observed`      | `C-B1-002`, `EV-B1-001`, `EV-B1-004` | `G-REPO-SUPPLY-1`     | Supply-chain owner              |
+| `T-B1-003` | Spoofing               | A forged tag, signer, release, attestable digest, scan/VEX result, or threat-model artifact appears to be from an approved producer            | TM-01 B1, `F-X-004`, `F-X-005` | Release and model/image authority; cloud/edge delivery                         | High       | High   | Critical     | `partial`     | `reference-configured` | `C-B1-003`, `EV-B1-002`, `EV-B1-005` | `G-REPO-PROVENANCE-1` | Release and security owners     |
+| `T-B1-004` | Information Disclosure | CI logs, artifacts, generated bundles, SBOM/VEX, test data, credentials, or environment diagnostics expose private or deployment-specific data | TM-01 B1, `F-X-007`            | Secrets, data, model, site, and environment metadata                           | High       | High   | Critical     | `open`        | `not-assessed`         | `C-B1-004`, `EV-B1-003`              | `G-REPO-SECRET-1`     | Security and repository owners  |
+| `T-B1-005` | Repudiation            | Source revision, actor, CI job, tests, scan, signing, review, release, and deployment evidence cannot be correlated                            | TM-01 B1, `F-X-005`, `F-X-007` | Repository and release audit; all profiles                                     | Medium     | High   | High         | `open`        | `not-assessed`         | `C-B1-005`, `EV-B1-004`, `EV-B1-006` | `G-REPO-AUDIT-1`      | Security owner                  |
+| `T-B1-006` | Denial of Service      | CI/runner/dependency/scanner/generator outage or resource abuse prevents required validation or release recovery                               | TM-01 B1                       | Repository assurance and release availability                                  | Medium     | High   | High         | `partial`     | `reference-configured` | `C-B1-006`, `EV-B1-004`              | `G-REPO-AVAIL-1`      | Repository owner                |
+| `T-B1-007` | Tampering              | A runtime, identity, trust-boundary, AI, actuation, remote-control, or threat-model change bypasses the relevant validation or review lane     | TM-01 B1, all `F-X-*`          | Source-to-model maintenance and assurance                                      | High       | High   | Critical     | `partial`     | `reference-configured` | `C-B1-007`, `EV-B1-003`, `EV-B1-004` | `G-REPO-GATE-1`       | Repository and component owners |
 
-#### E-3: User Provisioning Grants Excessive Admin Roles
+### Cross-component threats
 
-| Field            | Value                                                                                   |
-|------------------|-----------------------------------------------------------------------------------------|
-| Threat           | `add-user-to-platform.sh` assigns 9+ admin-level RBAC roles to each onboarded user      |
-| Affected Assets  | Azure RBAC, onboarded user identities                                                   |
-| Trust Boundary   | TB-1                                                                                    |
-| Likelihood       | Medium                                                                                  |
-| Impact           | High                                                                                    |
-| Risk Rating      | High                                                                                    |
-| Current Controls | Script requires manual execution by a privileged operator                               |
-| Evidence         | `infrastructure/setup/optional/add-user-to-platform.sh` assigns broad role set          |
-| Status           | Open                                                                                    |
-| Remediation      | Define tiered role profiles (reader, contributor, admin); assign minimum required roles |
+| Threat ID | STRIDE category        | Title and attack scenario                                                                                                                                         | Target flow or bucket                      | Affected asset, profile, and capability                                      | Likelihood | Impact | Derived risk | Threat status | Evidence state         | Linked controls and evidence | Residual gap         | Owner                                |
+|-----------|------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------|------------------------------------------------------------------------------|------------|--------|--------------|---------------|------------------------|------------------------------|----------------------|--------------------------------------|
+| `T-X-001` | Tampering              | Poisoned, mislabeled, spoofed, replayed, or semantically altered captured/synthetic data crosses curation and becomes training input without one approved lineage | `F-X-001`, `F-X-002`                       | Training data and model behavior; all profiles                               | High       | High   | Critical     | `open`        | `not-assessed`         | `C-X-001`, `EV-X-001`        | `G-X-DATA-1`         | Data, AI/ML owners                   |
+| `T-X-002` | Tampering              | A checkpoint, evaluation result, registry version, image, or site rollout is presented as the approved policy without exact end-to-end model identity             | `F-X-003`, `F-X-004`, `F-X-005`            | Model promotion and fleet authority; `CAP-HIL-ACTUATION`                     | High       | High   | Critical     | `open`        | `not-assessed`         | `C-X-002`, `EV-X-002`        | `G-X-MODEL-1`        | Training, evaluation, fleet owners   |
+| `T-X-003` | Elevation of Privilege | Planned delivery/gating or offload/runtime control crosses into robot actuation without an independent gate, limit, E-stop, operator, and fail-safe               | `F-X-005`, `F-X-006`                       | Robot/person/site safety; `CAP-GPU-OFFLOAD`, `CAP-HIL-ACTUATION`             | High       | High   | Critical     | `open`        | `planned-design`       | `C-X-003`, `EV-X-003`        | `G-X-ACTUATION-1`    | Robotics-safety owner                |
+| `T-X-004` | Elevation of Privilege | Confused or excessively broad cloud/Kubernetes/Arc/OSMO/model/robot identities let one component use another component's authority                                | `F-X-006`, `F-X-007`                       | Credentials and control planes; cloud/edge/multi-site                        | High       | High   | Critical     | `partial`     | `reference-configured` | `C-X-004`, `EV-X-004`        | `G-X-IDENTITY-1`     | Identity and platform owners         |
+| `T-X-005` | Information Disclosure | Camera, episode, task, training, evaluation, synthetic, or robot data reaches a VLM/model endpoint or another service with unapproved retention or scope          | `F-X-001`, `F-X-002`, `F-X-004`, `F-X-007` | Sensitive data; `CAP-VLM-JUDGE`, `CAP-AVOPS-A2`                              | High       | High   | Critical     | `open`        | `not-assessed`         | `C-X-005`, `EV-X-005`        | `G-X-AI-PRIVACY-1`   | Privacy and AI/ML owners             |
+| `T-X-006` | Tampering              | VLM/judge, evaluation, or synthetic-model output becomes human or deployment truth and feeds labels/training/retraining without qualified disposition             | `F-X-002`, `F-X-004`                       | AI evidence and policy authority; VLM/AVOPS                                  | High       | High   | Critical     | `partial`     | `source-observed`      | `C-X-006`, `EV-X-006`        | `G-X-AI-AUTHORITY-1` | AI/ML and data owners                |
+| `T-X-007` | Denial of Service      | Network/GPU/model loss, session move, stale result, or failover produces absent, late, repeated, or stale actions at the robot control boundary                   | `F-X-005`, `F-X-006`                       | Remote inference and physical safety; `CAP-GPU-OFFLOAD`, `CAP-HIL-ACTUATION` | High       | High   | Critical     | `open`        | `not-assessed`         | `C-X-007`, `EV-X-007`        | `G-X-STALE-1`        | Robotics-safety and platform owners  |
+| `T-X-008` | Repudiation            | Source, model, endpoint, workflow, image, site, robot, action, review, and outcome cannot be correlated across independent component records                      | `F-X-001` through `F-X-007`                | Repository and runtime audit chain; all profiles                             | Medium     | High   | High         | `open`        | `not-assessed`         | `C-X-008`, `EV-X-008`        | `G-X-AUDIT-1`        | Security and component owners        |
+| `T-X-009` | Elevation of Privilege | Planned telemetry/drift/retraining is mistaken for authorized autonomy or closed-loop production behavior before TM-11 has implementation and review ownership    | `F-X-008`                                  | Fleet intelligence and model deployment authority; `CAP-T5-AUTONOMY`         | High       | High   | Critical     | `open`        | `planned-design`       | `C-X-009`, `EV-X-009`        | `G-X-T5-1`           | Fleet, AI/ML, robotics-safety owners |
 
-#### E-4: GitHub App Token Elevated Repository Permissions
+## Aggregate Control and Evidence Register
 
-| Field            | Value                                                                                         |
-|------------------|-----------------------------------------------------------------------------------------------|
-| Threat           | GitHub App token used in workflows has elevated repository permissions beyond immediate need  |
-| Affected Assets  | GitHub Actions workflows, repository contents                                                 |
-| Trust Boundary   | TB-6                                                                                          |
-| Likelihood       | Low                                                                                           |
-| Impact           | Low                                                                                           |
-| Risk Rating      | Low                                                                                           |
-| Current Controls | SHA-pinned actions; OIDC federation; branch protection rules                                  |
-| Evidence         | Workflow files request `contents: write` and other elevated permissions                       |
-| Status           | Accepted                                                                                      |
-| Rationale        | Permissions required for release-please and dependency review workflows; scoped to repository |
+| Control ID | Purpose                                                                                                                                                          | Owner                              | Linked threats       | Implementation or required location                                                         | Evidence IDs and state                                                           | Residual effect                                                                              | Linked gaps                      |
+|------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------|----------------------|---------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------|----------------------------------|
+| `C-B1-001` | Require least-privilege workflow, maintainer, build, sign, release, cloud, and model/image roles with reviewable assignments                                     | Repository and security owners     | `T-B1-001`           | Workflow permissions, GitHub/Entra/repository policy, cloud role definitions, signing setup | `EV-B1-001`, `EV-B1-006`; `reference-configured`, live scope `not-assessed`      | Source permissions do not prove effective branch, organization, tenant, or signer policy     | `G-REPO-PRIV-1`                  |
+| `C-B1-002` | Pin actions/images/dependencies/model/source references and block private or mutable release inputs by configured policy                                         | Supply-chain owner                 | `T-B1-002`           | Pinning, dependency-feed, lock, SBOM, and digest checks                                     | `EV-B1-001`, `EV-B1-005`; `source-observed`                                      | Pinning identifies bytes/ref but not publisher, review, or vulnerability reachability        | `G-REPO-SUPPLY-1`                |
+| `C-B1-003` | Bind model/image/package/review/security artifacts to immutable digest, signer, source revision, and expected consumer identity                                  | Release and security owners        | `T-B1-003`           | Release verification, model image signing/attestation, VEX, and review records              | `EV-B1-002`, `EV-B1-005`; `source-observed` with live trust roots `not-assessed` | Attestation is producer evidence, not risk acceptance or model/physical approval             | `G-REPO-PROVENANCE-1`            |
+| `C-B1-004` | Exclude credentials/environment values and private source data from tracked artifacts; redact and restrict logs/artifacts/evidence                               | Security owner                     | `T-B1-004`           | Secret scanning, repository instructions, logging/redaction tests, artifact retention       | `EV-B1-003`; mixed `source-observed` and `not-assessed`                          | Automated scanning does not prove every log, external service, or generated file is safe     | `G-REPO-SECRET-1`                |
+| `C-B1-005` | Correlate commit, actor, workflow/run, artifact digest, security result, review, and deployment reference                                                        | Security and release owners        | `T-B1-005`           | Git/CI/release APIs, attestations, retained review evidence                                 | `EV-B1-004`, `EV-B1-006`; `not-assessed`                                         | Current checks are distributed records, not one immutable release/audit manifest             | `G-REPO-AUDIT-1`                 |
+| `C-B1-006` | Keep required validation available, bounded, recoverable, and fail-closed for security/release gates                                                             | Repository owner                   | `T-B1-006`           | Workflow contracts, Pester/Markdown/PowerShell/CI checks, retry and failure ownership       | `EV-B1-004`; `reference-configured`                                              | Green/available checks establish structure, not semantic or deployment correctness           | `G-REPO-AVAIL-1`                 |
+| `C-B1-007` | Select structural and review evidence for every registered runtime scope and shared control surface; require same-change model updates or issue-backed exemption | Repository and component owners    | `T-B1-007`           | Threat-model instruction, registry, CI selector, PR/security review guidance                | `EV-B1-003`, `EV-B1-004`; `reference-configured`                                 | Selection prompts and structural validation cannot determine semantic threat-model freshness | `G-REPO-GATE-1`                  |
+| `C-X-001`  | Bind dataset identity, approved curation/release, origin/synthetic label, content/revision, and training consumer before use                                     | Data and AI/ML owners              | `T-X-001`            | TM-03/TM-04/TM-05/TM-09 release and lineage controls                                        | `EV-X-001`; `source-observed`, consumer evidence `not-assessed`                  | Existing hashes/revisions do not prove data truth, consent, or poisoning resistance          | `G-X-DATA-1`                     |
+| `C-X-002`  | Require exact checkpoint/model/version/evaluation/image/digest and qualified human release decision across promotion                                             | Training, evaluation, fleet owners | `T-X-002`            | TM-05 registry, TM-06 output, TM-07 image/signing/admission                                 | `EV-X-002`; `source-observed`, end-to-end authority `not-assessed`               | Individual artifacts are not one approved promotion record                                   | `G-X-MODEL-1`                    |
+| `C-X-003`  | Keep physical rollout/action behind independent operator, evaluation, signature/admission, limit, E-stop, watchdog, and safe-state controls                      | Robotics-safety owner              | `T-X-003`, `T-X-007` | TM-06/TM-07/TM-08 qualified safety and deployment controls                                  | `EV-X-003`; mostly `planned-design` or `not-assessed`                            | Current protocol/default/auth/evaluation controls are not physical safety controls           | `G-X-ACTUATION-1`, `G-X-STALE-1` |
+| `C-X-004`  | Map subject/audience/role/secret scope across Azure, K8s, Arc, OSMO, model endpoints, registry, signer, and robot/site identities                                | Identity and platform owners       | `T-X-004`            | TM-02/TM-03/TM-07/TM-08 component identity and role evidence                                | `EV-X-004`; `reference-configured`                                               | Cross-component confused-deputy and excessive-role behavior remains deployment-owned         | `G-X-IDENTITY-1`                 |
+| `C-X-005`  | Define endpoint, model, data category, residency, retention, key scope, egress, and human use policy before VLM/model data transfer                              | Privacy and AI/ML owners           | `T-X-005`            | TM-04/TM-06/TM-09 endpoint and data-owner evidence                                          | `EV-X-005`; `not-assessed`                                                       | Endpoint/model configurations cannot prove provider or live privacy behavior                 | `G-X-AI-PRIVACY-1`               |
+| `C-X-006`  | Preserve machine/human origin, uncertainty, prompt/model/input identity, sample review, and explicit downstream approval                                         | AI/ML and data owners              | `T-X-006`            | TM-04/TM-06/TM-09 judge/curation and TM-05 consumer contracts                               | `EV-X-006`; `source-observed`, qualified approval `not-assessed`                 | Lifecycle state can be bypassed by a consumer that treats model output as truth              | `G-X-AI-AUTHORITY-1`             |
+| `C-X-007`  | Require robot-side action freshness, latency budget, duplicate/stale rejection, stop state, move/failover policy, and recovery test                              | Robotics-safety owner              | `T-X-007`            | TM-02/TM-07/TM-08 timing, offload, gate, and driver controls                                | `EV-X-007`; `not-assessed`                                                       | Network/model health and retry are not safe physical-state guarantees                        | `G-X-STALE-1`                    |
+| `C-X-008`  | Preserve component-composite IDs and correlate build/model/run/site/action/review evidence without copying semantic ownership                                    | Security and component owners      | `T-X-008`            | Registry, component references, aggregate flows, release and runtime audit records          | `EV-X-008`; `reference-configured`, live audit `not-assessed`                    | Stable IDs do not make component logs immutable or complete                                  | `G-X-AUDIT-1`                    |
+| `C-X-009`  | Keep fleet intelligence and autonomy planned until runtime, independent ownership, human-gate design, and qualified review exist                                 | Fleet, AI/ML, safety owners        | `T-X-009`            | TM-11 registry entry and planned fleet-intelligence aggregate section                       | `EV-X-009`; `planned-design`                                                     | This is an authority boundary, not an implemented autonomy control                           | `G-X-T5-1`                       |
 
-## Assurance Argument
+| Evidence ID | Claim                                                                                                                                                   | Source or location                                                           | Owner                         | Date       | Profile                                | State                                           |
+|-------------|---------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------|-------------------------------|------------|----------------------------------------|-------------------------------------------------|
+| `EV-B1-001` | Workflows, dependency/image pinning, permission contracts, and configured scans are checked into shared repository surfaces                             | `.github/workflows/`, `scripts/security/`, `scripts/ci/`                     | Repository/supply-chain owner | 2026-12-09 | All                                    | `source-observed`                               |
+| `EV-B1-002` | Build/release helpers can use digest-pinned images, signatures, SBOM/VEX, and OCI referrers at selected boundaries                                      | TM-07 model publication controls and repository release verification         | Release/security owner        | 2026-12-09 | Cloud delivery                         | `reference-configured`                          |
+| `EV-B1-003` | Same-change and secret/data restrictions exist in scoped repository instructions and contributor/security guidance                                      | `.github/instructions/`, `docs/contributing/security-review.md`, PR template | Repository/security owner     | 2026-12-09 | All                                    | `source-observed`                               |
+| `EV-B1-004` | Path selection and Pester/Markdown/PowerShell/JSON/CI checks provide structural execution lanes                                                         | `scripts/ci/ci-contract.json`, package scripts, workflows                    | Repository owner              | 2026-12-09 | All                                    | `source-observed`                               |
+| `EV-B1-005` | Pinning, public-feed, image, SHA, VEX, OpenSSF, and code-security scripts cover selected supply/release surfaces                                        | `scripts/security/` and workflows                                            | Security owner                | 2026-12-09 | All                                    | `source-observed`                               |
+| `EV-B1-006` | Effective maintainer branch policy, workflow identity, signer trust, artifact access, and release audit are not established in repository-only evidence | GitHub/Azure/registry runtime                                                | Security/release owner        | 2026-12-09 | All                                    | `not-assessed`                                  |
+| `EV-X-001`  | Component source contains dataset/release identity, curation, safe download, or synthetic-plan checks at TM-03/04/05/09                                 | Component models TM-03/TM-04/TM-05/TM-09                                     | Data owners                   | 2026-12-09 | Data lifecycle                         | `source-observed`                               |
+| `EV-X-002`  | Model/checkpoint/run/evaluation/image/version identities exist independently in TM-05/TM-06/TM-07                                                       | Component models TM-05/TM-06/TM-07                                           | AI/ML/fleet owners            | 2026-12-09 | Local/cloud                            | `source-observed`                               |
+| `EV-X-003`  | Current physical-control examples and checks do not implement an independent end-to-end delivery/actuation safety gate                                  | TM-06/TM-07/TM-08                                                            | Robotics-safety owner         | 2026-12-09 | `CAP-HIL-ACTUATION`                    | `not-assessed` / planned                        |
+| `EV-X-004`  | Components name workload/operator/service identities but effective cross-component subject/audience/role mapping is environment evidence                | TM-02/TM-03/TM-05/TM-07/TM-08                                                | Identity/platform owners      | 2026-12-09 | Cloud/edge                             | `reference-configured`                          |
+| `EV-X-005`  | VLM and AVOPS components identify endpoint/model/input data but endpoint retention/egress terms remain operator evidence                                | TM-04/TM-06/TM-09                                                            | Privacy/AI owners             | 2026-12-09 | VLM/AVOPS                              | `not-assessed`                                  |
+| `EV-X-006`  | AI outputs retain model/input/application provenance in selected lifecycle code but human/consumer authority is not common across components            | TM-04/TM-05/TM-06/TM-09                                                      | AI/ML/data owners             | 2026-12-09 | AI lifecycle                           | `source-observed`                               |
+| `EV-X-007`  | Offload and robot/runtime components expose heartbeats, moves, latency, readiness, and examples but not a component-neutral safe-stale control          | TM-07/TM-08 and TM-06 HiL boundary                                           | Safety/platform owners        | 2026-12-09 | `CAP-GPU-OFFLOAD`, `CAP-HIL-ACTUATION` | `not-assessed`                                  |
+| `EV-X-008`  | Stable component and aggregate IDs provide traceability across records; live audit correlation is not established                                       | Registry and eight component models                                          | Security owner                | 2026-12-09 | All                                    | `source-observed` identity, live `not-assessed` |
+| `EV-X-009`  | TM-10 and TM-11 are planned registry entries and no runtime/control claim is present for synthetic framework inheritance or closed-loop retraining      | Registry and planned-only authority                                          | Aggregate owner               | 2026-12-09 | Planned profiles                       | `planned-design`                                |
 
-Goal Structuring Notation (GSN) elements from the prior assessment. Current architectural facts constrain the claims; assurance has not been re-established.
+## Unique Risk Rollup
 
-| Element | Statement                                                                                                             |
-|---------|-----------------------------------------------------------------------------------------------------------------------|
-| G0      | Security adequacy requires a new assessment covering infrastructure, runtime services, and the Dataviewer application |
-| G1      | Managed identities and workload federation coexist with password-based OSMO bootstrap authentication                  |
-| G2      | Secrets are stored in Azure Key Vault with RBAC authorization and synced via CSI driver                               |
-| G3      | Private endpoints, VPN, and NSGs coexist with configurable public service access and NAT egress                       |
-| G4      | Supply chain integrity is maintained through SHA-pinned actions and dependency review                                 |
-| E1      | 19 STRIDE threats identified; 7 Accepted with compensating controls, 2 Resolved, 10 Open with remediation roadmap     |
-| E2      | OpenSSF Passing ~85%; 25 Silver criteria assessed (5 Met, 5 Delegated, 13 N/A, 1 Gap)                                 |
-| A1      | Deployer follows `docs/operations/security-guide.md` hardening checklist                                              |
-| A2      | OSMO vendor provides auth/rate-limiting enablement path in future releases                                            |
+Component threats are counted once at their local owner. Aggregate references do not duplicate them. Current totals exclude all historical `S/T/R/I/D/E` IDs until the one-time migration ledger below gives an explicit disposition.
+
+| Owner                | Total | Critical | High | Medium | Open | Partial | Gap rows |
+|----------------------|------:|---------:|-----:|-------:|-----:|--------:|---------:|
+| TM-01 aggregate      |    16 |       13 |    3 |      0 |    9 |       7 |       16 |
+| TM-02                |    20 |       14 |    3 |      3 |    9 |      11 |       20 |
+| TM-03                |    19 |       14 |    4 |      1 |    7 |      12 |       19 |
+| TM-04                |    21 |       15 |    6 |      0 |    5 |      16 |       20 |
+| TM-05                |    21 |       17 |    4 |      0 |    6 |      15 |       16 |
+| TM-06                |    24 |       21 |    3 |      0 |   10 |      14 |       23 |
+| TM-07                |    22 |       18 |    4 |      0 |   16 |       6 |       19 |
+| TM-08                |    26 |       21 |    5 |      0 |   12 |      14 |       24 |
+| TM-09                |    21 |       17 |    4 |      0 |   11 |      10 |       19 |
+| Current unique total |   190 |      150 |   36 |      4 |   85 |     105 |      176 |
+
+| Current evidence state | Count | Meaning for this aggregate                                                                 |
+|------------------------|------:|--------------------------------------------------------------------------------------------|
+| `source-observed`      |    85 | Checked-in implementation or configuration was observed; live effectiveness is not implied |
+| `reference-configured` |    35 | Checked-in reference expresses a control or prerequisite; deployment match is unknown      |
+| `provider-inherited`   |     0 | No current threat row treats a provider control as the sole proven condition               |
+| `deployment-verified`  |     0 | No environment-owner evidence was supplied for this draft                                  |
+| `operator-required`    |     3 | Correct posture depends on operator actions not proven here                                |
+| `planned-design`       |    14 | Design intent without current runtime evidence; not a mitigated control                    |
+| `not-assessed`         |    53 | Required evidence was unavailable or not evaluated                                         |
+
+No current threat is marked `mitigated`, `accepted`, `resolved`, or `not-applicable` because no qualified review and no risk-acceptance record has been supplied. Counts can change after evidence review; structural validation cannot lower a rating or convert state.
+
+## Aggregate Gaps and Residual Risk
+
+The 176 gap rows have one semantic owner. The aggregate rollup highlights system relationships; component files remain authoritative for local details.
+
+| Aggregate gap         | Scope                       | Affected owner gaps/threats                               | Residual consequence                                                               | Owner                          | Required next evidence                                                           |
+|-----------------------|-----------------------------|-----------------------------------------------------------|------------------------------------------------------------------------------------|--------------------------------|----------------------------------------------------------------------------------|
+| `G-REPO-PRIV-1`       | Repository/release identity | `T-B1-001`, component signing/build identities            | Source or artifact can be changed with excessive authority                         | Repository security owner      | Effective actor, branch, role, signer, and release approval evidence             |
+| `G-REPO-SUPPLY-1`     | Supply chain                | `T-B1-002`, TM-07/TM-08/TM-09 build/model inputs          | Pinned wrong or malicious content can remain authoritative                         | Supply-chain owner             | Approved origins and live inventory/provenance comparison                        |
+| `G-REPO-PROVENANCE-1` | Release chain               | `T-B1-003`, `T-X-002`, `G-X-MODEL-1`                      | Component-consistent package can lack producer/consumer approval                   | Release and security owners    | One expected source-to-model-to-image identity manifest                          |
+| `G-REPO-SECRET-1`     | Shared evidence             | `T-B1-004`, `T-X-005`, component endpoint/credential gaps | Sensitive source, data, endpoint, or live value can leave intended boundary        | Security/privacy owner         | Redaction, role, retention, and egress review                                    |
+| `G-REPO-AUDIT-1`      | Cross-system audit          | `T-B1-005`, `T-X-008`, component logs/receipts            | Actor, revision, model, site, action, and review cannot be reconstructed           | Security owner                 | Composite audit contract with immutable retention and correlation                |
+| `G-REPO-AVAIL-1`      | Structural gates            | `T-B1-006`, TM-01 controls and CI selectors               | Required checks can be unavailable, slow, or falsely treated as semantic assurance | Repository owner               | Availability/coverage ownership and explicit non-security-approval statement     |
+| `G-REPO-GATE-1`       | Maintenance coverage        | `T-B1-007`, P06 selector/instruction work                 | Significant runtime/trust/model changes can bypass model and review updates        | Repository/component owners    | Registered path coverage plus human PR attestation                               |
+| `G-X-DATA-1`          | Data lineage                | `T-X-001`, TM-03/04/05/09 poisoning/quality gaps          | Approved-looking but wrong data can shape policy behavior                          | Data/AI owner                  | Dataset/release/model/provenance acceptance                                      |
+| `G-X-MODEL-1`         | Model promotion             | `T-X-002`, TM-05/06/07 model identity gaps                | A different or unreviewed policy can reach evaluation/delivery                     | AI/ML/fleet owners             | Exact promotion manifest and qualified human decision                            |
+| `G-X-ACTUATION-1`     | Physical control            | `T-X-003`, TM-06/07/08 physical gaps                      | A valid network/model/deployment output can become unsafe motion                   | Robotics-safety owner          | Separate physical safety case, E-stop, limits, operator, stale/fail-safe tests   |
+| `G-X-IDENTITY-1`      | Cross-component identity    | `T-X-004`, TM-02/03/07/08 role gaps                       | Confused deputy or broad role crosses otherwise separate components                | Identity/platform owner        | End-to-end subject/audience/role/secret mapping and denial tests                 |
+| `G-X-AI-PRIVACY-1`    | AI egress                   | `T-X-005`, TM-04/06/09 endpoint gaps                      | Sensitive media/data can leave approved boundaries                                 | Privacy/AI owner               | Exact endpoint/provider/region/retention/key/consumer evidence                   |
+| `G-X-AI-AUTHORITY-1`  | AI output authority         | `T-X-006`, judge/AVOPS/training gaps                      | Machine output becomes perceived human or safety truth                             | AI/ML/data owner               | Qualified sample review, uncertainty, explicit application and consumer policy   |
+| `G-X-STALE-1`         | Remote physical control     | `T-X-007`, TM-07/08 stale-action gaps                     | Late, moved, duplicate, or unavailable inference can reach unsafe control state    | Robotics-safety/platform owner | Measured latency budget and robot-side stale/reject/stop/recovery evidence       |
+| `G-X-AUDIT-1`         | Composite provenance        | `T-X-008`, all component audit gaps                       | Source-to-action evidence is not one reproducible record                           | Security/component owners      | Composite record or independent correlation with component IDs                   |
+| `G-X-T5-1`            | Planned autonomy            | `T-X-009`, TM-10/TM-11 planned entries                    | Roadmap design can be treated as implemented or autonomous authority               | Fleet/AI/safety owners         | Runtime plus independent identity/control/review ownership and human gate design |
+
+## Planned Design: TM-10 and TM-11
+
+TM-10 and TM-11 stay aggregate-owned because neither currently has runtime evidence meeting the split criterion.
+
+| ID    | Planned state                                                                        | Prohibited current claim                                                                         | Conversion trigger                                                                           |
+|-------|--------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------|
+| TM-10 | Placeholder `synthetic-data/` framework; AVOPS is not its implementation             | No assumption that TM-09 controls, dependencies, data paths, or models apply to TM-10            | Implementation plus independent deployment, identity, control ownership, or review ownership |
+| TM-11 | Fleet intelligence, telemetry, drift, retraining, and closed-loop decision authority | No `source-observed`, `reference-configured`, mitigated, or deployment assurance for T5 behavior | Implementation plus independent deployment, identity, control ownership, or review ownership |
+
+The aggregate keeps both entries visible so planned capabilities are not silently omitted, while avoiding invented current controls.
+
+## Historical Migration Ledger
+
+A disposition is assigned to each of the 19 legacy rows exactly once. The ledger preserves audit lineage, but no prior Open, Accepted, Mitigated, or Resolved status becomes current state. A migrated old ID is an alias to one current owner threat and is not counted again; `superseded` means the specific historical cause changed or is subsumed; `not-applicable` means current source does not support that old cause.
+
+| Legacy ID | Legacy title                                     | New owner and reference               | Disposition      | Current-source reassessment evidence and rationale                                                                                                                                                                                                                  | Legacy status carried forward? |
+|-----------|--------------------------------------------------|---------------------------------------|------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------|
+| `S-1`     | OSMO API authentication disabled                 | `TM-02/T-B2-005`                      | `migrated`       | Current OSMO values still show auth/Envoy/OAuth controls disabled for the selected development profile; the current threat owns unauthenticated/reachable local or cluster services and `G-LOCAL-1`. The deployment impact remains evidence-owned.                  | No                             |
+| `S-2`     | PostgreSQL shared admin identity                 | `TM-02/T-B1-004`                      | `migrated`       | Current Terraform declares one PostgreSQL `psqladmin` login and role/credential control remains part of broad identity grants and secret scope; `G-ELEVATION-1` owns the current residual risk.                                                                     | No                             |
+| `T-1`     | MEK stored as ConfigMap                          | `TM-02/T-B2-002`                      | `migrated`       | Current OSMO setup still creates and reuses the MEK ConfigMap. The current cause is runtime/control-plane configuration tampering and secret-equivalent storage, linked through `G-ADMISSION-1` and `G-INFO-2`.                                                     | No                             |
+| `T-2`     | Terraform state local storage                    | `TM-02/T-B1-003`                      | `migrated`       | The Terraform roots still lack a remote backend declaration. Current state, plan, bundle, and secret disclosure is owned once by `T-B1-003`; `G-INFO-1` requires protected backend/output evidence.                                                                 | No                             |
+| `T-3`     | AzureML real-time inference exposure             | TM-02; no equivalent current threat   | `not-applicable` | Current setup and templates select `enableInference=false`, and no checked-in consumer provisions a network-facing real-time inference router. Live stored extension settings still require operator verification but are not a current source-observed threat row. | No                             |
+| `R-1`     | Training debug logging captures credentials      | `TM-05/T-B1-005`                      | `superseded`     | The specific `AZURE_*` debug logging cause was removed. Broader credential/data/model logging and output disclosure remains assessed by the current threat, so the old row is an alias lineage rather than a second count.                                          | No                             |
+| `I-1`     | Storage access-key fallback                      | TM-05; no equivalent current fallback | `not-applicable` | Current training source uses `DefaultAzureCredential` and optional managed-identity selection; no `AZURE_STORAGE_KEY` fallback remains in the scoped training code. Broader credential handling remains in `TM-05/T-B1-005`, not this old cause.                    | No                             |
+| `I-2`     | VPN shared keys in local Terraform state         | `TM-02/T-B1-003`                      | `migrated`       | This is the same state/secret disclosure cause as legacy `T-2`, reassessed once under `T-B1-003`; the historical alias remains in this ledger and is not counted again.                                                                                             | No                             |
+| `I-3`     | Redis access keys alongside private endpoint     | `TM-02/T-B1-003`                      | `migrated`       | Current Redis Terraform emits/accesses the primary key and still requires protected state/Key Vault/runtime evidence. It aliases the same state/secret disclosure owner rather than adding a separate cause.                                                        | No                             |
+| `I-4`     | MLflow temp config world-readable                | `TM-05/T-B1-005`                      | `migrated`       | LeRobot bootstrap still writes `/tmp/mlflow_config.env`; the current file does not show a token, but mode, path, endpoint metadata, and same-container readers remain within secret/operational disclosure evidence.                                                | No                             |
+| `I-5`     | Training environment variable debug logging      | `TM-05/T-B1-005`                      | `superseded`     | The specific implementation is covered by legacy `R-1` and the credential-value logger was removed. The broader current disclosure threat remains owned once by `T-B1-005`.                                                                                         | No                             |
+| `D-1`     | Zero NetworkPolicy manifests                     | `TM-02/T-B2-005`                      | `migrated`       | Current infrastructure source still relies on CNI capability and logical namespace separation without a comprehensive cluster NetworkPolicy set for infrastructure workloads. Current pod/service reachability is owned by `T-B2-005` and `G-LOCAL-1`.              | No                             |
+| `D-2`     | Single shared NSG with zero custom rules         | `TM-02/T-B1-005`                      | `migrated`       | Current platform networking creates one NSG without custom rules and relies on endpoint/VPN/NAT configuration. The current profile-specific network availability/exposure risk is `T-B1-005` with `G-NETWORK-1`.                                                    | No                             |
+| `D-3`     | NAT Gateway no egress filtering                  | `TM-02/T-B1-005`                      | `migrated`       | Current NAT Gateway and subnet association do not establish outbound FQDN filtering. The old cause is reassessed once with the network-mode and egress-gap evidence.                                                                                                | No                             |
+| `D-4`     | OSMO API rate limiting and proxy disabled        | `TM-02/T-B2-007`                      | `migrated`       | Current OSMO reference and upgrade paths retain disabled rate-limit/Envoy/auth sidecars for the selected profile. Capacity and unavailable/broad API behavior remain under `T-B2-007` and `G-CAPACITY-1`.                                                           | No                             |
+| `E-1`     | Automation Account Contributor role              | `TM-02/T-B1-004`                      | `migrated`       | Automation Terraform currently assigns PostgreSQL `Contributor` and an AKS contributor role to the automation identity. Current broad-identity escalation is owned by `T-B1-004`.                                                                                   | No                             |
+| `E-2`     | OSMO service token one-year expiry               | `TM-02/T-B3-001`                      | `superseded`     | Current HiL setup requires an explicit future token expiry and stores expiry metadata. The original one-year cause is replaced, while live expiry/revocation remains part of the current edge-identity gap `G-EDGE-IDENTITY-1`.                                     | No                             |
+| `E-3`     | User provisioning grants excessive roles         | `TM-02/T-B1-004`                      | `migrated`       | The onboarding script still assigns multiple high-impact roles and allows only selective skips. Current broad role assignment and effective privilege are owned once by `T-B1-004`.                                                                                 | No                             |
+| `E-4`     | GitHub App token elevated repository permissions | `TM-01/T-B1-001`                      | `migrated`       | Current release workflows create a GitHub App token and declare write permissions for release automation. The current repository/CI privilege threat is source-observed and live app scope remains `G-REPO-PRIV-1`.                                                 | No                             |
+
+Migration totals: 19/19, with 14 `migrated`, 3 `superseded`, 2 `not-applicable`, 0 `not-reassessed`, 0 duplicate old IDs, and 0 omitted old IDs. Current unique risk totals remain 190; old aliases do not add rows.
+
+## Accepted and Transferred Risks
+
+No current threat has a qualified accepted-risk decision, so this aggregate does not claim risk acceptance. Provider-inherited or operator-required controls remain evidence transfers with named prerequisites and owners:
+
+| Transfer type      | Current treatment                                                                                                           | Owner evidence required                                            |
+|--------------------|-----------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------|
+| Provider-inherited | Name the provider/service/control and deployment prerequisite; do not convert reference configuration to live effectiveness | Service/environment owner                                          |
+| Operator-required  | Keep the action and owner explicit; use `operator-required`, `not-assessed`, or an open gap until evidence exists           | Environment/component owner                                        |
+| Planned-design     | Preserve as intent, not a control or mitigation                                                                             | Implementing component and reviewer                                |
+| Accepted risk      | None recorded for current threat IDs                                                                                        | Qualified owner decision, scope, expiry/review, and cited evidence |
+
+## Assurance and Review State
+
+The assurance argument is incomplete by design because semantic and live evidence gates have not run.
+
+| Assurance element         | Current statement                                                                                     | Evidence boundary                                                                    |
+|---------------------------|-------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------|
+| Source completeness       | Eight component models cover all registered runtime roots and planned entries remain visible          | Structural/source assessment, not semantic approval                                  |
+| STRIDE completeness       | Every component trust bucket has all six STRIDE H3 sections and explicit risks/gaps                   | Human-qualified semantic review is still required                                    |
+| Identity/control linkage  | Current threats, flows, controls, evidence, gaps, owners, and profile/capability context are authored | Structural validator can test references, not effectiveness                          |
+| AI/ML assurance           | Distinct AI causes and overlays identify data/model/judge/generation/feedback risk                    | No model quality, privacy, fairness, endpoint, or human decision approval            |
+| Physical-safety assurance | HiL/gate/offload/command dependencies are explicit gaps                                               | No robot safety approval, E-stop, command-limit, latency, or live hardware assurance |
+| Deployment assurance      | All reviewed-reference/deployment evidence is pending                                                 | No `deployment-verified` claim in this draft                                         |
+| Review state              | 0 reviewed-reference; 0 PASS; 0 INCOMPLETE; 11 registry entries pending                               | Future review must use one exact full Git revision and cited gaps                    |
+
+A structural pass means contract consistency only. It does not mean the threat set is complete, controls work, risk is accepted, a model is safe, a deployment matches reference configuration, or a robot can be actuated.
 
 ## Remediation Roadmap
 
-| Priority | Item                             | Threats Addressed | Effort      | Key Dependency            |
-|----------|----------------------------------|-------------------|-------------|---------------------------|
-| 1        | Terraform Remote Backend         | T-2, I-2          | Low-Medium  | Storage account           |
-| 2        | Automation Least Privilege       | E-1               | Low         | Custom role definition    |
-| 3        | MEK Migration (ConfigMap→Secret) | T-1               | Medium      | OSMO vendor verification  |
-| 4        | NetworkPolicy Manifests          | D-1               | Medium      | Traffic audit             |
-| 5        | NSG Rules                        | D-2               | Medium-High | NSG Flow Logs observation |
+These are follow-up work items, not completed implementation in this assessment.
 
-## Security Metrics
+| Priority | Work                                                                                                             | Related current risks                                          | Evidence needed to close                                                                        |
+|----------|------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------|-------------------------------------------------------------------------------------------------|
+| 1        | Establish independent physical control authority for TM-06/07/08                                                 | `T-X-003`, `T-X-007`, `G-X-ACTUATION-1`, `G-X-STALE-1`         | Qualified safety design, operator/E-stop/limits/watchdog, hardware and fault evidence           |
+| 2        | Establish least-privilege cross-component identities and live RBAC/secret scope                                  | `T-X-004`, TM-02/03/07/08 identity gaps                        | Effective role, subject/audience, secret/network, revocation and deny tests                     |
+| 3        | Bind dataset/model/evaluation/image provenance into one promotion manifest                                       | `T-X-001`, `T-X-002`, `G-X-DATA-1`, `G-X-MODEL-1`              | Expected identities/digests, human review, consumer verification                                |
+| 4        | Complete data/model endpoint privacy and egress policy for VLM/AVOPS                                             | `T-X-005`, `T-X-006`, `G-X-AI-PRIVACY-1`, `G-X-AI-AUTHORITY-1` | Endpoint/provider terms, retention, region/key scope, approved samples and human use            |
+| 5        | Restore fail-closed image verification and signing-enforced admission                                            | TM-07 `G-VERIFY-1`, `T-X-002`                                  | Verifier implementation, signer/trust policy, rejected-unsigned evidence                        |
+| 6        | Implement and review fleet GitOps/gating/rollback as a separate delivery control plane                           | TM-07, `T-X-003`                                               | Source/controller/site identity, gate criteria/authority, rollout and recovery tests            |
+| 7        | Scope GPU-offload RBAC/transport/metrics/placement and measure target latency/capacity                           | `T-X-007`, TM-08 gaps                                          | Namespace roles, peer/key/cert policy, metrics access, load/move/fault evidence                 |
+| 8        | Pin and review external AVOPS workflow/model/source/output authority                                             | TM-09, `T-X-001`, `T-X-005`                                    | Exact external commit/artifacts, publisher approval, generated-data manifest and privacy review |
+| 9        | Establish deployment-owned evidence collection for identities, network, storage, certificates, and observability | All environment-sensitive gaps                                 | Redacted profile evidence tied to one environment and revision                                  |
+| 10       | Complete qualified model reviews, migration dispositions, and review metadata                                    | All P07 gates                                                  | Full revision review with cited PASS/INCOMPLETE gaps                                            |
 
-Historical values and targets below are retained without remeasurement.
+## Metrics
 
-| Metric                   | Current    | Target      |
-|--------------------------|------------|-------------|
-| OpenSSF Passing badge    | ~85%       | 100%        |
-| OpenSSF Silver badge     | ~30%       | 80%         |
-| SHA-pinned actions       | 95%        | 100%        |
-| STRIDE threats mitigated | 9/19 (47%) | 15/19 (79%) |
-| Critical threats open    | 1          | 0           |
-| High threats open        | 6          | 2           |
+| Metric                                     |          Current |                   Target | Interpretation                       |
+|--------------------------------------------|-----------------:|-------------------------:|--------------------------------------|
+| Registered component coverage              | 11/11 identified |                    11/11 | Includes 2 planned entries           |
+| Active/partial component models            |      8/8 present |                      8/8 | Presence only                        |
+| Structurally reviewed references           |     0/8 complete |            8/8 qualified | Pending P07 human review             |
+| Current unique threats with owner/gap link |              190 |  Recomputed after change | Draft assessment, not security score |
+| Current accepted risks                     |                0 | Only qualified decisions | No acceptance inferred from old rows |
+| `deployment-verified` threats              |                0 |     Environment-specific | Repository evidence is insufficient  |
+| Historical migration coverage              |            19/19 |                    19/19 | Ledger evidence, not risk status     |
 
 ## References
 
-* [SECURITY.md](https://github.com/microsoft/physical-ai-toolchain/blob/main/SECURITY.md) — Microsoft security policy and deployer additions
-* [Security Guide](../operations/security-guide.md) — security configuration inventory and hardening checklist
-* [STRIDE Threat Modeling](https://learn.microsoft.com/azure/security/develop/threat-modeling-tool-threats) — Microsoft STRIDE reference
-* [OpenSSF Best Practices](https://www.bestpractices.dev/en/criteria) — badge criteria
-* [CIS Kubernetes Benchmark](https://www.cisecurity.org/benchmark/kubernetes) — AKS hardening baseline
-
----
-
-<!-- markdownlint-disable MD036 -->
-*🤖 Crafted with precision by ✨Copilot following brilliant human instruction,
-then carefully refined by our team of discerning human reviewers.*
-<!-- markdownlint-enable MD036 -->
+* [Component registry](../../scripts/security/threat-model-components.json): identity, profile/capability, authority, and review state
+* [Repository architecture](../contributing/architecture.md): lifecycle, local/cloud, OSMO, and deployment profiles
+* [Tier model](../design/tier-model.md): T0-T5, AVOPS axis, fleet delivery/intelligence boundary, and autonomy vocabulary
+* [Security review guide](../contributing/security-review.md): human security review practice
+* [Vulnerability disclosure policy](../../SECURITY.md): vulnerability reporting destination
+* [Security guide](../operations/security-guide.md): deployment hardening and operator responsibilities

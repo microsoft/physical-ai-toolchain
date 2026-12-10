@@ -3,7 +3,7 @@ sidebar_position: 1
 title: Security Documentation
 description: Index of security documentation including threat model and deployment security guide
 author: Microsoft Robotics-AI Team
-ms.date: 2026-10-07
+ms.date: 2026-12-09
 ms.topic: overview
 keywords:
   - security
@@ -19,30 +19,46 @@ Security documentation for the Physical AI Toolchain covering threat analysis, d
 
 ## 📄 Documents
 
-| Document                                                                                | Description                                                      |
-|-----------------------------------------------------------------------------------------|------------------------------------------------------------------|
-| [Threat Model](threat-model.md)                                                         | STRIDE-based threat analysis and remediation roadmap             |
-| [Deployment Security Guide](../operations/security-guide.md)                            | Security configuration inventory and deployment responsibilities |
-| [Release Verification](release-verification.md)                                         | Verify release artifact provenance and SBOM attestations         |
-| [Workflow Permissions](workflow-permissions.md)                                         | GitHub Actions permission scopes and OSSF Scorecard exceptions   |
-| [SECURITY.md](https://github.com/microsoft/physical-ai-toolchain/blob/main/SECURITY.md) | Vulnerability disclosure and reporting process                   |
+| Document                                                     | Description                                                                       |
+|--------------------------------------------------------------|-----------------------------------------------------------------------------------|
+| [Threat Model](threat-model.md)                              | Repository aggregate for profiles, cross-component risk, migration, and assurance |
+| [Deployment Security Guide](../operations/security-guide.md) | Security configuration inventory and deployment responsibilities                  |
+| [Release Verification](release-verification.md)              | Verify release artifact provenance and SBOM attestations                          |
+| [Workflow Permissions](workflow-permissions.md)              | GitHub Actions permission scopes and OSSF Scorecard exceptions                    |
+| [Vulnerability reporting](../../SECURITY.md)                 | Microsoft security policy and vulnerability-reporting process                     |
+
+## 🧩 Threat-Model Authority
+
+The canonical [component registry](../../scripts/security/threat-model-components.json) identifies eleven assessment units. Eight active or partial runtime roots own local STRIDE meaning in their `SECURITY.md` files; the [repository aggregate](threat-model.md) owns TM-01 repository/CI risk, deployment profiles, cross-component threats, unique risk rollup, historical migration, and assurance.
+
+| Component                        | Local model                                                  | State     |
+|----------------------------------|--------------------------------------------------------------|-----------|
+| TM-02 Cloud/local platform       | [Infrastructure model](../../infrastructure/SECURITY.md)     | `active`  |
+| TM-03 Edge data capture          | [Data-pipeline model](../../data-pipeline/SECURITY.md)       | `active`  |
+| TM-04 Data management            | [Data-management model](../../data-management/SECURITY.md)   | `active`  |
+| TM-05 Training                   | [Training model](../../training/SECURITY.md)                 | `active`  |
+| TM-06 Evaluation                 | [Evaluation model](../../evaluation/SECURITY.md)             | `active`  |
+| TM-07 Fleet delivery             | [Fleet-deployment model](../../fleet-deployment/SECURITY.md) | `partial` |
+| TM-08 GPU offload                | [GPU-offload model](../../gpu-offload/SECURITY.md)           | `active`  |
+| TM-09 AVOPS synthetic generation | [AVOPS model](../../AVOPS/SECURITY.md)                       | `active`  |
+
+TM-10 `synthetic-data/` and TM-11 fleet intelligence remain `planned` aggregate-owned entries. They are not assessed runtimes and do not inherit controls from AVOPS or fleet delivery.
 
 ## 🔒 Security Posture
 
-This reference architecture deploys AKS clusters with GPU node pools, Azure Machine Learning, and NVIDIA OSMO for robotics training and inference. All components are infrastructure-as-code artifacts; no hosted service or user-facing application exists.
+The repository contains infrastructure, a FastAPI/React Dataviewer, data capture and curation, training, evaluation, VLM judging, AVOPS synthetic generation, fleet-image/inference tooling, GPU offload, and physical-control examples. Local-direct, local-K3s, managed-cloud, edge-GitOps, and multi-site Arc profiles do not share one identity, network, evidence, or safety boundary.
 
 The [threat model](threat-model.md) documents:
 
-- 19 threats across STRIDE categories
-- Security controls mapped to each threat
-- Trust boundary analysis across IaC, cluster, and ML pipeline layers
-- Prioritized remediation roadmap
+- Component-local flows, assets, adversaries, STRIDE threats, controls, evidence, gaps, and owners
+- Cross-component data/model/identity/actuation flows and a deduplicated current risk rollup
+- Profile, capability, threat-status, and evidence-state dimensions as separate fields
+- A 19/19 historical migration ledger without carrying prior risk status forward
+- A reference assessment, assurance limits, and explicit human/deployment evidence gates
 
-The [security guide](../operations/security-guide.md) documents:
+A structural check or reviewed Markdown reference does not certify live deployment security, control effectiveness, risk acceptance, model fitness, or physical safety. Environment evidence remains operator-owned, and qualified security, AI/ML, privacy, supply-chain, and robotics-safety review remains required where applicable.
 
-- Default security configurations shipped with the architecture
-- Deployment team responsibilities before, during, and after provisioning
-- Security considerations checklist with Azure documentation references
+The [security guide](../operations/security-guide.md) documents default security configurations and deployment-team responsibilities. Use the root [vulnerability-reporting policy](../../SECURITY.md) for private vulnerability disclosure; do not report a vulnerability as a threat-model gap.
 
 ## 🛠️ Operational Scripts
 
@@ -53,12 +69,15 @@ Automated security and freshness checks that run on GitHub Actions schedules and
 | [`scripts/security/Modules/PinnedToolVersions.psm1`](../../scripts/security/Modules/PinnedToolVersions.psm1)                                                      | `check-binary-freshness.yml`, `check-binary-integrity.yml`          | Provide literal tool version discovery across tracked shell, PowerShell, JSON, and JSONC files                                                                                        |
 | [`scripts/security/Test-BinaryFreshness.ps1`](https://github.com/microsoft/physical-ai-toolchain/blob/main/scripts/security/Test-BinaryFreshness.ps1)             | `check-binary-integrity.yml`                                        | Verify pinned binary SHA-256 hashes and detect Helm chart version drift (SARIF output)                                                                                                |
 | [`scripts/security/Test-DependencyPinning.ps1`](https://github.com/microsoft/physical-ai-toolchain/blob/main/scripts/security/Test-DependencyPinning.ps1)         | `dependency-pinning-scan.yml`                                       | Validate exact pins for GitHub Actions, packages, inline pip/uv installs, workflow container images, and AzureML environment assets (Dockerfile base images: OpenSSF Scorecard)       |
+| [`scripts/security/Test-ThreatModelConsistency.ps1`](../../scripts/security/Test-ThreatModelConsistency.ps1)                                                      | `pester-tests.yml`                                                  | Fail closed on registry, frontmatter, STRIDE, ID, reference, risk, review-state, planned-scope, and migration-coverage drift                                                          |
 | [`scripts/security/Test-PublicDependencyFeeds.ps1`](https://github.com/microsoft/physical-ai-toolchain/blob/main/scripts/security/Test-PublicDependencyFeeds.ps1) | `public-dependency-feeds.yml`                                       | Reject private mirrors, non-canonical registries, credentialed package URLs, insecure package-manager settings, and missing or weak npm/uv lockfile integrity                         |
 | [`scripts/security/Test-SHAStaleness.ps1`](https://github.com/microsoft/physical-ai-toolchain/blob/main/scripts/security/Test-SHAStaleness.ps1)                   | `sha-staleness-check.yml`                                           | Detect SHA pins that have drifted behind upstream release tags                                                                                                                        |
 | [`scripts/update-chart-hashes.sh`](https://github.com/microsoft/physical-ai-toolchain/blob/main/scripts/update-chart-hashes.sh)                                   | Run manually after chart bumps                                      | Refresh pinned Helm chart versions and SHA-256 hashes in `infrastructure/setup/defaults.conf`                                                                                         |
 | [`scripts/update-image-digests.sh`](https://github.com/microsoft/physical-ai-toolchain/blob/main/scripts/update-image-digests.sh)                                 | `check-image-digest-freshness.yml` (weekly); manual after tag bumps | Detect registry digest drift and refresh `@sha256` pins and derived AzureML environment versions across tracked non-Dockerfile surfaces; excludes gh-aw lock files and test artifacts |
 
 Script parameters vary by check: `Test-BinaryFreshness.ps1` uses `-SarifFile` and `-ConfigPreview`, `Test-DependencyPinning.ps1` uses `-Format sarif -OutputPath <path>`, `Test-SHAStaleness.ps1` uses `-OutputFormat` and `-OutputPath`, and `update-image-digests.sh` uses `--check --sarif-output <path>`.
+
+Run `pwsh -NoProfile -File scripts/security/Test-ThreatModelConsistency.ps1 -FailOnViolation` after threat-model or component changes. The existing `pester-tests.yml` lane runs the focused Pester suite for registered runtime scopes and threat-model or shared control surfaces; it does not add a second validator invocation. A passing result proves structural consistency only, not threat completeness, control effectiveness, live deployment posture, risk acceptance, model fitness, or physical safety.
 
 `check-binary-freshness.yml` uses `PinnedToolVersions.psm1` to discover configured tool pins without per-file workflow registration. Discovery excludes `scripts/tests/Fixtures/` and `*.Tests.ps1` while retaining executable test helpers.
 
