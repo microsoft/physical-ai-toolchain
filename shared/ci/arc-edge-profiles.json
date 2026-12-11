@@ -14,6 +14,18 @@
         "physical-ai.microsoft.com/gpu-stack": "l4t-cu126"
       }
     },
+    "edge-sbsa-cu130-64g": {
+      "description": "ARM64 SBSA GPU host with 64 GB unified memory (Jetson AGX Orin on JetPack 7, Ubuntu 24.04, CUDA 13)",
+      "os": "linux",
+      "arch": "arm64",
+      "gpu_stack": "sbsa-cu130",
+      "memory_class": "medium",
+      "node_selector": {
+        "kubernetes.io/os": "linux",
+        "kubernetes.io/arch": "arm64",
+        "physical-ai.microsoft.com/gpu-stack": "sbsa-cu130"
+      }
+    },
     "edge-sbsa-cu130-128g": {
       "description": "ARM64 SBSA GPU host with 128 GB unified memory (DGX Spark, Jetson Thor), CUDA 13",
       "os": "linux",

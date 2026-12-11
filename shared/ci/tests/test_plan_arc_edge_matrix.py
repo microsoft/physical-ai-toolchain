@@ -29,6 +29,7 @@ def _load_planner() -> ModuleType:
 planner = _load_planner()
 
 ORIN = {"key": "orin-01", "cluster_name": "orin-01-k3s", "profile": "edge-l4t-cu126"}
+ORIN_SBSA = {"key": "orin-jp7-01", "cluster_name": "orin-jp7-01-k3s", "profile": "edge-sbsa-cu130-64g"}
 SPARK = {"key": "spark-01", "cluster_name": "spark-01-k3s", "profile": "edge-sbsa-cu130-128g"}
 RTX = {"key": "rtx-01", "cluster_name": "rtx_01", "profile": "edge-amd64-cu130", "resource_group": "rg-ci-edge"}
 WINDOWS = {"key": "win-01", "cluster_name": "win-01", "profile": "edge-win-amd64-cpu"}
@@ -95,7 +96,7 @@ class TestPlanMatrix:
         self, tmp_path: Path
     ) -> None:
         # Act
-        code, matrix, _ = _run(tmp_path, [SPARK, ORIN])
+        code, matrix, _ = _run(tmp_path, [SPARK, ORIN, ORIN_SBSA])
 
         # Assert
         assert code == 0
@@ -103,6 +104,9 @@ class TestPlanMatrix:
             ("orin-01", "hil-cpu-smoke"),
             ("orin-01", "hil-no-command"),
             ("orin-01", "jetson-l4t-gpu-smoke"),
+            ("orin-jp7-01", "arm64-sbsa-cu130-smoke"),
+            ("orin-jp7-01", "hil-cpu-smoke"),
+            ("orin-jp7-01", "hil-no-command"),
             ("spark-01", "arm64-sbsa-cu130-smoke"),
             ("spark-01", "hil-cpu-smoke"),
             ("spark-01", "hil-no-command"),

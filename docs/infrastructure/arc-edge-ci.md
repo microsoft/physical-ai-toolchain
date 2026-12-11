@@ -3,7 +3,7 @@ sidebar_position: 12
 title: Arc Edge Hardware Verification
 description: Run least-privilege verification Jobs on Azure Arc-enabled edge Kubernetes clusters from Azure Pipelines, GitHub Actions, or a workstation
 author: Microsoft Robotics-AI Team
-ms.date: 2026-12-07
+ms.date: 2026-12-10
 ms.topic: how-to
 keywords:
   - azure-arc
@@ -50,21 +50,22 @@ The `ci-edge-job-runner` Role can create, read, and delete Jobs and read pods, e
 
 `shared/ci/arc-edge-profiles.json` is the source of truth for capability profiles, suites, and digest-pinned container images. `scripts/update-image-digests.sh` keeps its image digests current.
 
-| Profile                | Hardware                                      | Node label (`physical-ai.microsoft.com/gpu-stack`) |
-|------------------------|-----------------------------------------------|----------------------------------------------------|
-| `edge-l4t-cu126`       | Jetson Orin on JetPack 6 (Ubuntu 22.04)       | `l4t-cu126`                                        |
-| `edge-sbsa-cu130-128g` | ARM64 SBSA GPU host such as DGX Spark or Thor | `sbsa-cu130`                                       |
-| `edge-amd64-cu130`     | x86_64 GPU workstation or GPU-passthrough VM  | `amd64-cu130`                                      |
-| `edge-linux-cpu`       | x86_64 CPU-only Linux host                    | `none`                                             |
-| `edge-win-amd64-cpu`   | Windows x86_64 node; no suite targets it yet  | not used                                           |
+| Profile                | Hardware                                               | Node label (`physical-ai.microsoft.com/gpu-stack`) |
+|------------------------|--------------------------------------------------------|----------------------------------------------------|
+| `edge-l4t-cu126`       | Jetson Orin on JetPack 6 (Ubuntu 22.04)                | `l4t-cu126`                                        |
+| `edge-sbsa-cu130-64g`  | Jetson AGX Orin on JetPack 7 (Ubuntu 24.04, 64 GB)     | `sbsa-cu130`                                       |
+| `edge-sbsa-cu130-128g` | ARM64 SBSA GPU host such as DGX Spark or Thor (128 GB) | `sbsa-cu130`                                       |
+| `edge-amd64-cu130`     | x86_64 GPU workstation or GPU-passthrough VM           | `amd64-cu130`                                      |
+| `edge-linux-cpu`       | x86_64 CPU-only Linux host                             | `none`                                             |
+| `edge-win-amd64-cpu`   | Windows x86_64 node; no suite targets it yet           | not used                                           |
 
-| Suite                    | Runs on                | Checks                                                       |
-|--------------------------|------------------------|--------------------------------------------------------------|
-| `hil-cpu-smoke`          | Any Linux profile      | Non-root, expected CPU architecture, no GPU device exposed   |
-| `hil-no-command`         | Any Linux profile      | UR10E-shaped HiL dry run rejects every command, applies none |
-| `jetson-l4t-gpu-smoke`   | `edge-l4t-cu126`       | Tegra release and GPU runtime are visible                    |
-| `arm64-sbsa-cu130-smoke` | `edge-sbsa-cu130-128g` | `nvidia-smi` lists the GPU                                   |
-| `amd64-cu130-gpu-smoke`  | `edge-amd64-cu130`     | `nvidia-smi` lists the GPU                                   |
+| Suite                    | Runs on                                       | Checks                                                       |
+|--------------------------|-----------------------------------------------|--------------------------------------------------------------|
+| `hil-cpu-smoke`          | Any Linux profile                             | Non-root, expected CPU architecture, no GPU device exposed   |
+| `hil-no-command`         | Any Linux profile                             | UR10E-shaped HiL dry run rejects every command, applies none |
+| `jetson-l4t-gpu-smoke`   | `edge-l4t-cu126`                              | Tegra release and GPU runtime are visible                    |
+| `arm64-sbsa-cu130-smoke` | `edge-sbsa-cu130-64g`, `edge-sbsa-cu130-128g` | `nvidia-smi` lists the GPU                                   |
+| `amd64-cu130-gpu-smoke`  | `edge-amd64-cu130`                            | `nvidia-smi` lists the GPU                                   |
 
 ## ⚙️ One-Time Azure Setup
 
@@ -97,7 +98,7 @@ Bind the federation to a protected environment that requires maintainer approval
 
 ## 🔌 Onboard an Edge Device
 
-Edge devices run Ubuntu 22.04 or 24.04. Upgrade a Jetson Orin on JetPack 5 (Ubuntu 20.04) to JetPack 6.2.1 first, because Ubuntu 20.04 is past Azure Arc agent support.
+Edge devices run Ubuntu 22.04 or 24.04. Upgrade a Jetson Orin on JetPack 5 (Ubuntu 20.04) to JetPack 6.2.1 (Ubuntu 22.04, `l4t-cu126`) or JetPack 7.2 (Ubuntu 24.04, `sbsa-cu130`) first, because Ubuntu 20.04 is past Azure Arc agent support.
 
 A lab operator prepares K3s with [Ubuntu HiL Host and K3s Setup](../data-pipeline/edge-k3s-setup.md), runs `data-pipeline/setup/hil/05-enable-k3s-gpu.sh` on GPU hosts, and then connects the cluster with the CI grant and node label:
 
@@ -186,7 +187,7 @@ Adding a device needs no code change:
 A GPU workstation or a GPU-passthrough VM uses `edge-amd64-cu130`. New capability classes need a profile and suite in `shared/ci/arc-edge-profiles.json`.
 
 > [!NOTE]
-> Rendered Jobs run under PodSecurity `baseline` enforcement with `restricted` warnings, as UID 65534, with a read-only root filesystem. Confirm these settings on the first Jetson Orin onboarded with JetPack 6.2.1, where GPU devices come from the NVIDIA container runtime in CSV mode. If GPU device nodes are not readable by that user, fix device group permissions on the host rather than running the Job as root.
+> Rendered Jobs run under PodSecurity `baseline` enforcement with `restricted` warnings, as UID 65534, with a read-only root filesystem. Confirm these settings on the first Jetson Orin onboarded with JetPack 6.2.1 or JetPack 7.2. If GPU device nodes are not readable by that user, fix device group permissions on the host rather than running the Job as root.
 
 ## 📚 Related Documentation
 
