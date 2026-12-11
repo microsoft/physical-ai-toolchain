@@ -347,7 +347,15 @@
     },
     "pester": {
       "patterns": [
-        "\\.(ps1|psm1|psd1)$"
+        "\\.(ps1|psm1|psd1)$",
+        "^(infrastructure|data-pipeline|data-management|training|evaluation|fleet-deployment|gpu-offload|AVOPS|synthetic-data|fleet-intelligence)/",
+        "^\\.github/",
+        "^release-please-(config|manifest)\\.json$",
+        "^docs/security/(threat-model|README)\\.md$",
+        "^docs/contributing/security-review\\.md$",
+        "^scripts/",
+        "^workflows/",
+        "^shared/"
       ],
       "groups": [
         "container-scan"

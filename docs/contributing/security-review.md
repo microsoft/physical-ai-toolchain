@@ -3,7 +3,7 @@ sidebar_position: 10
 title: Security Review Process
 description: Security checklist, credential handling, and vulnerability reporting for contributions
 author: Microsoft Robotics-AI Team
-ms.date: 2026-09-19
+ms.date: 2026-12-09
 ms.topic: how-to
 ---
 
@@ -57,6 +57,18 @@ Contributions touching these areas require security review:
 * [ ] Terraform code scanned with Checkov or tfsec
 * [ ] No critical or high vulnerabilities introduced
 * [ ] Dependency versions current and patched
+
+### Threat-Model Currency
+
+For changes in a registered runtime scope, shared CI or release scope, or a threat-model control surface, identify the affected component IDs in `scripts/security/threat-model-components.json` before review.
+
+* [ ] Affected local `SECURITY.md` models and the repository aggregate are updated in the same change when runtime behavior, identity, a trust boundary, data or control flow, model behavior, control, evidence, profile, capability, dependency, actuation, remote-control behavior, or physical-safety assumptions change
+* [ ] `pwsh -NoProfile -File scripts/security/Test-ThreatModelConsistency.ps1 -FailOnViolation` passes
+* [ ] Any deferred update has a linked issue with an owner, scope, and target date, plus explicit acceptance by the applicable security reviewer
+* [ ] No structural pass is represented as live-deployment assurance, control-effectiveness proof, risk acceptance, model approval, or safety approval
+* [ ] Human and environment-owned review gates remain pending until the required qualified reviewers and live evidence are available
+
+The validator is a structural consistency gate. It does not determine threat severity, prove a control works, inspect a live environment, authorize physical actuation, or replace security, AI/ML, privacy, supply-chain, or robotics-safety review.
 
 ## How to Report Security Issues
 

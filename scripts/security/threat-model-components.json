@@ -1,0 +1,445 @@
+{
+  "schemaVersion": 1,
+  "deploymentProfiles": [
+    "DP-LOCAL-DIRECT",
+    "DP-LOCAL-K3S",
+    "DP-CLOUD-MANAGED",
+    "DP-EDGE-GITOPS",
+    "DP-MULTISITE-ARC",
+    "DP-FLEET-INTELLIGENCE-PLANNED"
+  ],
+  "capabilities": [
+    "CAP-AVOPS-A2",
+    "CAP-VLM-JUDGE",
+    "CAP-GPU-OFFLOAD",
+    "CAP-HIL-ACTUATION",
+    "CAP-T5-AUTONOMY"
+  ],
+  "threatStatuses": [
+    "open",
+    "partial",
+    "mitigated",
+    "accepted",
+    "resolved",
+    "not-applicable"
+  ],
+  "evidenceStates": [
+    "source-observed",
+    "reference-configured",
+    "provider-inherited",
+    "deployment-verified",
+    "operator-required",
+    "planned-design",
+    "not-assessed"
+  ],
+  "components": [
+    {
+      "id": "TM-01",
+      "name": "Repository, CI/CD, release, and shared security tooling",
+      "status": "aggregate",
+      "scopePaths": [
+        ".github/",
+        "scripts/",
+        "shared/",
+        "workflows/",
+        "docs/security/"
+      ],
+      "modelPath": "docs/security/threat-model.md",
+      "modelAuthority": "aggregate",
+      "ownerRoles": [
+        "repository maintainer",
+        "security owner"
+      ],
+      "deploymentProfiles": [
+        "DP-LOCAL-DIRECT",
+        "DP-LOCAL-K3S",
+        "DP-CLOUD-MANAGED",
+        "DP-EDGE-GITOPS",
+        "DP-MULTISITE-ARC",
+        "DP-FLEET-INTELLIGENCE-PLANNED"
+      ],
+      "capabilities": [
+        "CAP-AVOPS-A2",
+        "CAP-VLM-JUDGE",
+        "CAP-GPU-OFFLOAD",
+        "CAP-HIL-ACTUATION",
+        "CAP-T5-AUTONOMY"
+      ],
+      "requiredReviewRoles": [
+        "repository owner",
+        "security reviewer"
+      ],
+      "reviewStatus": "draft",
+      "reviewVerdict": "pending",
+      "lastReviewedRevision": null,
+      "assessmentDate": null,
+      "redirects": [],
+      "issueNumber": null,
+      "exemptionReason": null
+    },
+    {
+      "id": "TM-02",
+      "name": "Cloud and local platform orchestration",
+      "status": "active",
+      "scopePaths": [
+        "infrastructure/"
+      ],
+      "modelPath": "infrastructure/SECURITY.md",
+      "modelAuthority": "component",
+      "ownerRoles": [
+        "component owner",
+        "platform owner"
+      ],
+      "deploymentProfiles": [
+        "DP-LOCAL-K3S",
+        "DP-CLOUD-MANAGED",
+        "DP-EDGE-GITOPS",
+        "DP-MULTISITE-ARC"
+      ],
+      "capabilities": [
+        "CAP-GPU-OFFLOAD",
+        "CAP-HIL-ACTUATION"
+      ],
+      "requiredReviewRoles": [
+        "component owner",
+        "platform reviewer",
+        "identity and network reviewer",
+        "security reviewer",
+        "environment owner"
+      ],
+      "reviewStatus": "draft",
+      "reviewVerdict": "pending",
+      "lastReviewedRevision": null,
+      "assessmentDate": null,
+      "redirects": [],
+      "issueNumber": null,
+      "exemptionReason": null
+    },
+    {
+      "id": "TM-03",
+      "name": "Edge data capture and transfer pipeline",
+      "status": "active",
+      "scopePaths": [
+        "data-pipeline/"
+      ],
+      "modelPath": "data-pipeline/SECURITY.md",
+      "modelAuthority": "component",
+      "ownerRoles": [
+        "component owner",
+        "data owner"
+      ],
+      "deploymentProfiles": [
+        "DP-LOCAL-DIRECT",
+        "DP-LOCAL-K3S",
+        "DP-CLOUD-MANAGED",
+        "DP-EDGE-GITOPS",
+        "DP-MULTISITE-ARC"
+      ],
+      "capabilities": [
+        "CAP-HIL-ACTUATION"
+      ],
+      "requiredReviewRoles": [
+        "component owner",
+        "platform reviewer",
+        "security reviewer",
+        "data owner",
+        "environment owner"
+      ],
+      "reviewStatus": "draft",
+      "reviewVerdict": "pending",
+      "lastReviewedRevision": null,
+      "assessmentDate": null,
+      "redirects": [],
+      "issueNumber": null,
+      "exemptionReason": null
+    },
+    {
+      "id": "TM-04",
+      "name": "Data management and Dataviewer",
+      "status": "active",
+      "scopePaths": [
+        "data-management/"
+      ],
+      "modelPath": "data-management/SECURITY.md",
+      "modelAuthority": "component",
+      "ownerRoles": [
+        "component owner",
+        "data owner"
+      ],
+      "deploymentProfiles": [
+        "DP-LOCAL-DIRECT",
+        "DP-LOCAL-K3S",
+        "DP-CLOUD-MANAGED"
+      ],
+      "capabilities": [
+        "CAP-VLM-JUDGE"
+      ],
+      "requiredReviewRoles": [
+        "frontend and backend owners",
+        "security reviewer",
+        "AI/ML reviewer",
+        "privacy or data owner"
+      ],
+      "reviewStatus": "draft",
+      "reviewVerdict": "pending",
+      "lastReviewedRevision": null,
+      "assessmentDate": null,
+      "redirects": [],
+      "issueNumber": null,
+      "exemptionReason": null
+    },
+    {
+      "id": "TM-05",
+      "name": "Training and model packaging",
+      "status": "active",
+      "scopePaths": [
+        "training/"
+      ],
+      "modelPath": "training/SECURITY.md",
+      "modelAuthority": "component",
+      "ownerRoles": [
+        "component owner",
+        "AI/ML owner"
+      ],
+      "deploymentProfiles": [
+        "DP-LOCAL-DIRECT",
+        "DP-LOCAL-K3S",
+        "DP-CLOUD-MANAGED"
+      ],
+      "capabilities": [],
+      "requiredReviewRoles": [
+        "component owner",
+        "security reviewer",
+        "AI/ML reviewer",
+        "supply-chain reviewer",
+        "environment owner"
+      ],
+      "reviewStatus": "draft",
+      "reviewVerdict": "pending",
+      "lastReviewedRevision": null,
+      "assessmentDate": null,
+      "redirects": [],
+      "issueNumber": null,
+      "exemptionReason": null
+    },
+    {
+      "id": "TM-06",
+      "name": "Evaluation and VLM judging",
+      "status": "active",
+      "scopePaths": [
+        "evaluation/"
+      ],
+      "modelPath": "evaluation/SECURITY.md",
+      "modelAuthority": "component",
+      "ownerRoles": [
+        "component owner",
+        "AI/ML owner"
+      ],
+      "deploymentProfiles": [
+        "DP-LOCAL-DIRECT",
+        "DP-LOCAL-K3S",
+        "DP-CLOUD-MANAGED",
+        "DP-EDGE-GITOPS",
+        "DP-MULTISITE-ARC"
+      ],
+      "capabilities": [
+        "CAP-VLM-JUDGE",
+        "CAP-HIL-ACTUATION"
+      ],
+      "requiredReviewRoles": [
+        "component owner",
+        "security reviewer",
+        "AI/ML reviewer",
+        "robotics-safety reviewer",
+        "environment owner"
+      ],
+      "reviewStatus": "draft",
+      "reviewVerdict": "pending",
+      "lastReviewedRevision": null,
+      "assessmentDate": null,
+      "redirects": [],
+      "issueNumber": null,
+      "exemptionReason": null
+    },
+    {
+      "id": "TM-07",
+      "name": "Fleet delivery and robot inference",
+      "status": "partial",
+      "scopePaths": [
+        "fleet-deployment/"
+      ],
+      "modelPath": "fleet-deployment/SECURITY.md",
+      "modelAuthority": "component",
+      "ownerRoles": [
+        "component owner",
+        "fleet owner"
+      ],
+      "deploymentProfiles": [
+        "DP-LOCAL-K3S",
+        "DP-CLOUD-MANAGED",
+        "DP-EDGE-GITOPS",
+        "DP-MULTISITE-ARC"
+      ],
+      "capabilities": [
+        "CAP-HIL-ACTUATION",
+        "CAP-T5-AUTONOMY"
+      ],
+      "requiredReviewRoles": [
+        "component owner",
+        "security reviewer",
+        "supply-chain reviewer",
+        "robotics-safety reviewer",
+        "fleet owner",
+        "environment owner"
+      ],
+      "reviewStatus": "draft",
+      "reviewVerdict": "pending",
+      "lastReviewedRevision": null,
+      "assessmentDate": null,
+      "redirects": [],
+      "issueNumber": null,
+      "exemptionReason": "Registry status remains partial until the planned delivery design is implemented and reassessed."
+    },
+    {
+      "id": "TM-08",
+      "name": "GPU-offload remote inference",
+      "status": "active",
+      "scopePaths": [
+        "gpu-offload/"
+      ],
+      "modelPath": "gpu-offload/SECURITY.md",
+      "modelAuthority": "component",
+      "ownerRoles": [
+        "component owner",
+        "platform owner"
+      ],
+      "deploymentProfiles": [
+        "DP-LOCAL-K3S",
+        "DP-CLOUD-MANAGED",
+        "DP-EDGE-GITOPS",
+        "DP-MULTISITE-ARC"
+      ],
+      "capabilities": [
+        "CAP-GPU-OFFLOAD",
+        "CAP-HIL-ACTUATION"
+      ],
+      "requiredReviewRoles": [
+        "component owner",
+        "security reviewer",
+        "platform or Kubernetes reviewer",
+        "robotics-safety reviewer",
+        "environment owner"
+      ],
+      "reviewStatus": "draft",
+      "reviewVerdict": "pending",
+      "lastReviewedRevision": null,
+      "assessmentDate": null,
+      "redirects": [],
+      "issueNumber": null,
+      "exemptionReason": null
+    },
+    {
+      "id": "TM-09",
+      "name": "AVOPS synthetic data generation",
+      "status": "active",
+      "scopePaths": [
+        "AVOPS/"
+      ],
+      "modelPath": "AVOPS/SECURITY.md",
+      "modelAuthority": "component",
+      "ownerRoles": [
+        "component owner",
+        "AI/ML owner"
+      ],
+      "deploymentProfiles": [
+        "DP-LOCAL-DIRECT",
+        "DP-LOCAL-K3S",
+        "DP-CLOUD-MANAGED"
+      ],
+      "capabilities": [
+        "CAP-AVOPS-A2",
+        "CAP-VLM-JUDGE"
+      ],
+      "requiredReviewRoles": [
+        "component owner",
+        "security reviewer",
+        "supply-chain reviewer",
+        "AI/ML reviewer",
+        "environment owner"
+      ],
+      "reviewStatus": "draft",
+      "reviewVerdict": "pending",
+      "lastReviewedRevision": null,
+      "assessmentDate": null,
+      "redirects": [],
+      "issueNumber": null,
+      "exemptionReason": null
+    },
+    {
+      "id": "TM-10",
+      "name": "Synthetic-data framework placeholder",
+      "status": "planned",
+      "scopePaths": [
+        "synthetic-data/"
+      ],
+      "modelPath": "docs/security/threat-model.md",
+      "modelAuthority": "aggregate",
+      "ownerRoles": [
+        "repository maintainer"
+      ],
+      "deploymentProfiles": [
+        "DP-CLOUD-MANAGED"
+      ],
+      "capabilities": [
+        "CAP-AVOPS-A2",
+        "CAP-VLM-JUDGE"
+      ],
+      "requiredReviewRoles": [
+        "repository owner",
+        "security reviewer",
+        "AI/ML reviewer"
+      ],
+      "reviewStatus": "draft",
+      "reviewVerdict": "pending",
+      "lastReviewedRevision": null,
+      "assessmentDate": null,
+      "redirects": [],
+      "issueNumber": null,
+      "exemptionReason": "Planned scope remains aggregate-owned until an independently deployed runtime has identity, control, and review ownership."
+    },
+    {
+      "id": "TM-11",
+      "name": "Fleet intelligence and closed-loop retraining",
+      "status": "planned",
+      "scopePaths": [
+        "fleet-intelligence/"
+      ],
+      "modelPath": "docs/security/threat-model.md",
+      "modelAuthority": "aggregate",
+      "ownerRoles": [
+        "repository maintainer",
+        "fleet owner"
+      ],
+      "deploymentProfiles": [
+        "DP-FLEET-INTELLIGENCE-PLANNED"
+      ],
+      "capabilities": [
+        "CAP-T5-AUTONOMY"
+      ],
+      "requiredReviewRoles": [
+        "repository owner",
+        "security reviewer",
+        "AI/ML reviewer",
+        "robotics-safety reviewer",
+        "fleet owner"
+      ],
+      "reviewStatus": "draft",
+      "reviewVerdict": "pending",
+      "lastReviewedRevision": null,
+      "assessmentDate": null,
+      "redirects": [],
+      "issueNumber": null,
+      "exemptionReason": "Planned scope remains aggregate-owned until an independently deployed runtime has identity, control, and review ownership."
+    }
+  ]
+}

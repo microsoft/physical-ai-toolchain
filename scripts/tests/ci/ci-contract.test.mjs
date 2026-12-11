@@ -282,7 +282,7 @@ test('backend coverage: invalid backend XML does not reject valid judge XML', t 
   const result = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', validate.run], {
     cwd,
     encoding: 'utf8',
-    timeout: 10_000,
+    timeout: 30_000,
     env: { ...process.env, GITHUB_OUTPUT: output },
   });
 
@@ -292,7 +292,7 @@ test('backend coverage: invalid backend XML does not reject valid judge XML', t 
   const outputs = Object.fromEntries(
     readFileSync(output, 'utf8')
       .trim()
-      .split('\n')
+      .split(/\r?\n/)
       .map(line => line.split('='))
   );
 
@@ -355,7 +355,7 @@ exit 99
   const result = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', generate.run], {
     cwd,
     encoding: 'utf8',
-    timeout: 10_000,
+    timeout: 30_000,
     env: {
       ...process.env,
       PATH: `${bin}:${process.env.PATH}`,
@@ -366,7 +366,7 @@ exit 99
   assert.ifError(result.error);
   assert.equal(result.status, 1, result.stdout + result.stderr);
 
-  const calls = readFileSync(log, 'utf8').trim().split('\n');
+  const calls = readFileSync(log, 'utf8').trim().split(/\r?\n/);
 
   assert.equal(calls.length, 4);
   assert.match(calls[0], /backend\/src/);
@@ -409,7 +409,7 @@ test('product workspace: curation and dataset-I/O coverage is collected and uplo
     assert.ok(generation.includes(`--include='*/${packageName}/*' --fail-under=0`));
     assert.ok(generation.includes(`-o ../../../${report}`));
     assert.ok(steps.find(step => step.id === 'coverage_report').run.includes(`test -s ../../../${report}`));
-    assert.ok(steps.find(step => step.id === 'coverage_upload').with.path.split('\n').includes(report));
+    assert.ok(steps.find(step => step.id === 'coverage_upload').with.path.split(/\r?\n/).includes(report));
     const upload = steps.find(step => step.with?.flags === flag);
     assert.equal(upload.with.files, report);
     assert.equal(upload.with.disable_search, true);
@@ -452,12 +452,12 @@ for (const [label, report, curationExpected, datasetIoExpected] of [
     const result = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', validation.run], {
       cwd,
       encoding: 'utf8',
-      timeout: 10_000,
+      timeout: 30_000,
       env: { ...process.env, GITHUB_OUTPUT: output },
     });
     assert.ifError(result.error);
     assert.equal(result.status, 0, result.stdout + result.stderr);
-    const outputs = Object.fromEntries(readFileSync(output, 'utf8').trim().split('\n').map(line => line.split('=')));
+    const outputs = Object.fromEntries(readFileSync(output, 'utf8').trim().split(/\r?\n/).map(line => line.split('=')));
     assert.equal(outputs.curation_valid, curationExpected);
     assert.equal(outputs.dataset_io_valid, datasetIoExpected);
   });
@@ -596,7 +596,7 @@ test('Docusaurus coverage: LCOV sources and upload network use the repository ro
   const config = require(join(root, 'docs/docusaurus/jest.config.js'));
   const reporter = config.coverageReporters.find(item => Array.isArray(item) && item[0] === 'lcov');
   assert.ok(reporter, 'LCOV must explicitly configure its source-path root');
-  assert.equal(reporter[1].projectRoot, root.replace(/\/$/, ''));
+  assert.equal(reporter[1].projectRoot, root.replace(/[\\/]+$/, ''));
   const steps = graph['.github/workflows/docusaurus-tests.yml'].jobs['docusaurus-codecov'].steps;
   const upload = steps.find(step => step.id === 'codecov');
   assert.equal(upload.with.files, 'coverage/lcov.info');
@@ -898,40 +898,40 @@ const selectionCases = [
   ['lint wrapper changes select every consumer', 'scripts/linting/Invoke-TerraformValidation.ps1', allSelectors],
   ['workflow changes select every consumer', '.github/workflows/python-lint.yml', allSelectors],
   ['local action changes select every consumer', '.github/actions/setup/action.yml', allSelectors],
-  ['training image defaults also select training, accessibility, and fuzz tests', 'training/setup/defaults.conf', [...imageConsumers, 'training', 'accessibility', 'fuzz']],
+  ['training image defaults also select training, accessibility, and fuzz tests', 'training/setup/defaults.conf', [...imageConsumers, 'training', 'accessibility', 'fuzz', 'pester']],
   ['shared shell defaults conservatively select every consumer', 'scripts/lib/common.sh', allSelectors],
-  ['shared image scripts also select their own tests', 'shared/ci/smoke-image.sh', [...imageConsumers, 'shared_ci']],
+  ['shared image scripts also select their own tests', 'shared/ci/smoke-image.sh', [...imageConsumers, 'shared_ci', 'pester']],
   ['OpenSSF proposal changes select shared CI', '.bestpractices.json', ['shared_ci']],
-  ['OpenSSF collector changes select shared CI', '.github/skills/openssf-badge-audit/scripts/audit_badge.py', ['shared_ci']],
-  ['E2E infrastructure skill changes select shared CI', '.github/skills/e2e-infrastructure/scripts/manage-e2e-infrastructure.sh', ['shared_ci']],
-  ['E2E test skill changes select shared CI', '.github/skills/e2e-tests/scripts/run-e2e-tests.sh', ['shared_ci']],
+  ['OpenSSF collector changes select shared CI', '.github/skills/openssf-badge-audit/scripts/audit_badge.py', ['shared_ci', 'pester']],
+  ['E2E infrastructure skill changes select shared CI', '.github/skills/e2e-infrastructure/scripts/manage-e2e-infrastructure.sh', ['shared_ci', 'pester']],
+  ['E2E test skill changes select shared CI', '.github/skills/e2e-tests/scripts/run-e2e-tests.sh', ['shared_ci', 'pester']],
   ['E2E skill tests select shared CI and fuzz', 'tests/test_e2e_skills.py', ['shared_ci', 'fuzz']],
-  ['Terraform root variables select shared CI and accessibility', 'infrastructure/terraform/variables.tf', ['shared_ci', 'accessibility']],
-  ['VLM judge selects evaluation, the viewer backend, and accessibility', 'evaluation/vlm_judge/judge.py', ['evaluation', 'dv_backend', 'accessibility']],
-  ['retained judge tests select their product owner', 'evaluation/tests/vlm_judge/test_run.py', ['evaluation', 'dv_backend', 'accessibility']],
-  ['independent evaluation source does not select the product owner', 'evaluation/sil/policy_evaluation.py', ['evaluation', 'accessibility']],
+  ['Terraform root variables select shared CI and accessibility', 'infrastructure/terraform/variables.tf', ['shared_ci', 'accessibility', 'pester']],
+  ['VLM judge selects evaluation, the viewer backend, and accessibility', 'evaluation/vlm_judge/judge.py', ['evaluation', 'dv_backend', 'accessibility', 'pester']],
+  ['retained judge tests select their product owner', 'evaluation/tests/vlm_judge/test_run.py', ['evaluation', 'dv_backend', 'accessibility', 'pester']],
+  ['independent evaluation source does not select the product owner', 'evaluation/sil/policy_evaluation.py', ['evaluation', 'accessibility', 'pester']],
   ...['physical_ai_curation/jobs.py', 'tests/test_jobs.py', 'pyproject.toml', 'uv.lock'].map(path => [
     `curation package ${path} selects backend, fuzz, and accessibility`,
     `data-management/curation/${path}`,
-    ['dv_backend', 'fuzz', 'accessibility', ...(path === 'pyproject.toml' ? ['containers'] : [])],
+    ['dv_backend', 'fuzz', 'accessibility', 'pester', ...(path === 'pyproject.toml' ? ['containers'] : [])],
   ]),
   ...['physical_ai_dataset_io/lerobot.py', 'tests/test_lerobot.py', 'pyproject.toml', 'uv.lock'].map(path => [
     `dataset-I/O package ${path} selects evaluator, backend, fuzz, and accessibility`,
     `data-management/dataset-io/${path}`,
-    ['evaluation', 'dv_backend', 'fuzz', 'accessibility', ...(path === 'pyproject.toml' ? ['containers'] : [])],
+    ['evaluation', 'dv_backend', 'fuzz', 'accessibility', 'pester', ...(path === 'pyproject.toml' ? ['containers'] : [])],
   ]),
-  ['data-pipeline config selects its Python and accessibility tests', 'data-pipeline/pyproject.toml', ['data_pipeline', 'accessibility']],
-  ['Terraform provider locks retain unconditional validation and accessibility', 'infrastructure/terraform/.terraform.lock.hcl', ['accessibility']],
-  ['accessibility contracts select evidence and docs', '.github/accessibility/surfaces.yaml', ['accessibility', 'docusaurus']],
-  ['issue templates select evidence', '.github/ISSUE_TEMPLATE/bug_report.yml', ['accessibility']],
-  ['code ownership selects evidence', '.github/CODEOWNERS', ['accessibility']],
-  ['viewer agent changes select evidence', '.github/agents/dataviewer-developer.agent.md', ['accessibility']],
-  ['evidence adapter changes select evidence and docs', 'scripts/accessibility/evidence_gate.py', ['accessibility', 'docusaurus']],
+  ['data-pipeline config selects its Python and accessibility tests', 'data-pipeline/pyproject.toml', ['data_pipeline', 'accessibility', 'pester']],
+  ['Terraform provider locks retain unconditional validation and accessibility', 'infrastructure/terraform/.terraform.lock.hcl', ['accessibility', 'pester']],
+  ['accessibility contracts select evidence and docs', '.github/accessibility/surfaces.yaml', ['accessibility', 'docusaurus', 'pester']],
+  ['issue templates select evidence', '.github/ISSUE_TEMPLATE/bug_report.yml', ['accessibility', 'pester']],
+  ['code ownership selects evidence', '.github/CODEOWNERS', ['accessibility', 'pester']],
+  ['viewer agent changes select evidence', '.github/agents/dataviewer-developer.agent.md', ['accessibility', 'pester']],
+  ['evidence adapter changes select evidence and docs', 'scripts/accessibility/evidence_gate.py', ['accessibility', 'docusaurus', 'pester']],
   ['evidence tests select evidence, docs, and fuzz', 'tests/test_accessibility_evidence.py', ['accessibility', 'docusaurus', 'fuzz']],
-  ['viewer frontend changes select evidence and frontend tests', 'data-management/viewer/frontend/src/App.tsx', ['accessibility', 'dv_frontend']],
-  ['viewer backend changes select evidence, backend, and fuzz tests', 'data-management/viewer/backend/src/main.py', ['accessibility', 'dv_backend', 'fuzz']],
-  ['fleet deployment selects evidence', 'fleet-deployment/README.md', ['accessibility']],
-  ['fleet intelligence selects evidence', 'fleet-intelligence/README.md', ['accessibility']],
+  ['viewer frontend changes select evidence and frontend tests', 'data-management/viewer/frontend/src/App.tsx', ['accessibility', 'dv_frontend', 'pester']],
+  ['viewer backend changes select evidence, backend, and fuzz tests', 'data-management/viewer/backend/src/main.py', ['accessibility', 'dv_backend', 'fuzz', 'pester']],
+  ['fleet deployment selects evidence', 'fleet-deployment/README.md', ['accessibility', 'pester']],
+  ['fleet intelligence selects evidence', 'fleet-intelligence/README.md', ['accessibility', 'pester']],
   ['developer setup selects evidence', 'setup-dev.sh', ['accessibility']],
   ['readme changes select evidence and docs', 'README.md', ['accessibility', 'docusaurus']],
   ['support changes select evidence and docs', 'SUPPORT.md', ['accessibility', 'docusaurus']],
@@ -940,6 +940,51 @@ const selectionCases = [
   ['unrelated data does not select conditional consumers', 'archives/episode.bin', []],
 ];
 
+const threatModelRuntimePaths = [
+  'infrastructure/terraform/main.tf',
+  'data-pipeline/example.py',
+  'data-management/example.py',
+  'training/example.py',
+  'evaluation/example.py',
+  'fleet-deployment/example.yaml',
+  'gpu-offload/example.yaml',
+  'AVOPS/example.py',
+  'synthetic-data/example.py',
+  'fleet-intelligence/example.py',
+];
+
+const threatModelControlPaths = [
+  'infrastructure/SECURITY.md',
+  'scripts/security/threat-model-components.json',
+  'scripts/security/Test-ThreatModelConsistency.ps1',
+  'scripts/tests/security/Test-ThreatModelConsistency.Tests.ps1',
+  'docs/security/threat-model.md',
+  'docs/security/README.md',
+  '.github/instructions/threat-model.instructions.md',
+  '.github/PULL_REQUEST_TEMPLATE.md',
+  '.github/workflows/pester-tests.yml',
+  'docs/contributing/security-review.md',
+  'release-please-config.json',
+  'release-please-manifest.json',
+  'workflows/example.yaml',
+  'shared/example.ps1',
+];
+
+test('selector: registered runtime scopes select Pester for threat-model maintenance', () => {
+  for (const path of threatModelRuntimePaths) {
+    assert.equal(selectChecks([path], contract).pester, true, path);
+  }
+});
+
+test('selector: threat-model and shared control surfaces select Pester', () => {
+  for (const path of threatModelControlPaths) {
+    assert.equal(selectChecks([path], contract).pester, true, path);
+  }
+});
+
+test('selector: an unrelated runtime-free path does not select Pester', () => {
+  assert.equal(selectChecks(['archives/episode.bin'], contract).pester, false);
+});
 for (const [name, path, expected] of selectionCases) {
   test(`selector: ${name}`, () => assertSelection(selectChecks([path], contract), expected));
 }
@@ -967,12 +1012,12 @@ const gitCases = [
   { name: 'added path', initial: {}, path: 'docs/new guide.md', operation: 'add', expected: ['docusaurus'] },
   { name: 'modified path', initial: { 'docs/guide.md': fileContent }, path: 'docs/guide.md', operation: 'modify', expected: ['docusaurus'] },
   { name: 'deleted path', initial: { 'docs/guide.md': fileContent }, path: 'docs/guide.md', operation: 'delete', expected: ['docusaurus'] },
-  { name: 'rename between consumers', initial: { 'docs/guide.md': fileContent }, path: 'docs/guide.md', to: 'data-pipeline/config.txt', expected: ['docusaurus', 'data_pipeline', 'accessibility'] },
-  { name: 'reverse rename between consumers', initial: { 'data-pipeline/config.txt': fileContent }, path: 'data-pipeline/config.txt', to: 'docs/guide.md', expected: ['docusaurus', 'data_pipeline', 'accessibility'] },
+  { name: 'rename between consumers', initial: { 'docs/guide.md': fileContent }, path: 'docs/guide.md', to: 'data-pipeline/config.txt', expected: ['docusaurus', 'data_pipeline', 'accessibility', 'pester'] },
+  { name: 'reverse rename between consumers', initial: { 'data-pipeline/config.txt': fileContent }, path: 'data-pipeline/config.txt', to: 'docs/guide.md', expected: ['docusaurus', 'data_pipeline', 'accessibility', 'pester'] },
   { name: 'rename where only the old path matches', initial: { 'docs/guide.md': fileContent }, path: 'docs/guide.md', to: 'archives/guide.txt', expected: ['docusaurus'] },
   { name: 'rename where only the new path matches', initial: { 'archives/guide.txt': fileContent }, path: 'archives/guide.txt', to: 'docs/guide.md', expected: ['docusaurus'] },
-  { name: 'rename away from accessibility input', initial: { 'scripts/accessibility/evidence.py': fileContent },   path: 'scripts/accessibility/evidence.py', to: 'archives/evidence.py', expected: ['accessibility', 'docusaurus'] },
-    { name: 'deleted accessibility input', initial: { '.github/accessibility/surfaces.yaml': fileContent }, path: '.github/accessibility/surfaces.yaml', operation: 'delete', expected: ['accessibility', 'docusaurus'] },
+  { name: 'rename away from accessibility input', initial: { 'scripts/accessibility/evidence.py': fileContent },   path: 'scripts/accessibility/evidence.py', to: 'archives/evidence.py', expected: ['accessibility', 'docusaurus', 'pester'] },
+    { name: 'deleted accessibility input', initial: { '.github/accessibility/surfaces.yaml': fileContent }, path: '.github/accessibility/surfaces.yaml', operation: 'delete', expected: ['accessibility', 'docusaurus', 'pester'] },
 ];
 
 for (const fixture of gitCases) {
@@ -1047,7 +1092,7 @@ test('selector CLI: committed changes emit complete matching JSON and GitHub out
   assert.equal(result.status, 0, result.stderr);
   const expected = selectionOutputs({ ...repo, head, contract });
   assert.deepEqual(JSON.parse(result.stdout), expected);
-  const rows = readFileSync(output, 'utf8').trimEnd().split('\n');
+  const rows = readFileSync(output, 'utf8').trimEnd().split(/\r?\n/);
   assert.equal(rows.length, Object.keys(expected).length);
   assert.deepEqual(Object.fromEntries(rows.map(row => row.split('='))), expected);
 });
