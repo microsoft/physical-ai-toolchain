@@ -59,13 +59,13 @@ The `ci-edge-job-runner` Role can create, read, and delete Jobs and read pods, e
 | `edge-linux-cpu`       | x86_64 CPU-only Linux host                             | `none`                                             |
 | `edge-win-amd64-cpu`   | Windows x86_64 node; no suite targets it yet           | not used                                           |
 
-| Suite                    | Runs on                                       | Checks                                                       |
-|--------------------------|-----------------------------------------------|--------------------------------------------------------------|
-| `hil-cpu-smoke`          | Any Linux profile                             | Non-root, expected CPU architecture, no GPU device exposed   |
-| `hil-no-command`         | Any Linux profile                             | UR10E-shaped HiL dry run rejects every command, applies none |
-| `jetson-l4t-gpu-smoke`   | `edge-l4t-cu126`                              | Tegra release and GPU runtime are visible                    |
-| `arm64-sbsa-cu130-smoke` | `edge-sbsa-cu130-64g`, `edge-sbsa-cu130-128g` | `nvidia-smi` lists the GPU                                   |
-| `amd64-cu130-gpu-smoke`  | `edge-amd64-cu130`                            | `nvidia-smi` lists the GPU                                   |
+| Suite                    | Runs on                                       | Checks                                                                                              |
+|--------------------------|-----------------------------------------------|-----------------------------------------------------------------------------------------------------|
+| `hil-cpu-smoke`          | Any Linux profile                             | Non-root, expected CPU architecture, no GPU device exposed                                          |
+| `hil-no-command`         | Any Linux profile                             | UR10E-shaped HiL dry run rejects every command, applies none                                        |
+| `jetson-l4t-gpu-smoke`   | `edge-l4t-cu126`                              | Tegra release visible; `nvidia-smi` succeeds when present, otherwise a Jetson GPU device node opens |
+| `arm64-sbsa-cu130-smoke` | `edge-sbsa-cu130-64g`, `edge-sbsa-cu130-128g` | `nvidia-smi` lists the GPU                                                                          |
+| `amd64-cu130-gpu-smoke`  | `edge-amd64-cu130`                            | `nvidia-smi` lists the GPU                                                                          |
 
 ## ⚙️ One-Time Azure Setup
 
@@ -139,12 +139,14 @@ The planner fails closed on malformed JSON, unknown profiles, duplicate keys or 
 
 The planner appends one `matrix-json={"include":[...]}` line, plus `matrix-count`, to `--github-output`. Each entry carries `key`, `cluster_name`, `profile`, `suite`, `os`, `arch`, and `gpu_stack`, plus `resource_group` when set.
 
-| CI system       | Matrix wiring                                                                                                                                          |
-|-----------------|--------------------------------------------------------------------------------------------------------------------------------------------------------|
-| GitHub Actions  | `strategy.matrix: ${{ fromJSON(needs.plan.outputs.matrix-json) }}`; serialize per device with `concurrency: arc-edge-${{ matrix.cluster_name }}`       |
-| Azure Pipelines | Convert `include` to an object map keyed by target and suite, publish it with `task.setvariable ... isOutput=true`, and set `lockBehavior: sequential` |
+| CI system       | Matrix wiring                                                                                                                                                           |
+|-----------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| GitHub Actions  | `strategy.matrix: ${{ fromJSON(needs.plan.outputs.matrix-json) }}`; serialize per device with `concurrency: { group: arc-edge-${{ matrix.cluster_name }}, queue: max }` |
+| Azure Pipelines | Convert `include` to an object map keyed by target and suite, publish it with `task.setvariable ... isOutput=true`, and set `lockBehavior: sequential`                  |
 
-Each matrix job renders the manifest before signing in, then runs the Job through a loopback proxy:
+A scalar GitHub Actions `concurrency` group keeps only one pending job and cancels the rest, so a GPU target's three suites could lose one without running. `queue: max` lets every suite wait its turn; do not combine it with `cancel-in-progress: true`. Where queueing is unavailable, run a device's suites one after another inside a single per-device job instead.
+
+Each matrix job renders the manifest before signing in, then runs the Job through a loopback proxy. The proxy startup wait is bounded by `ARC_PROXY_STARTUP_TIMEOUT_SECONDS` (default 120):
 
 ```bash
 python3 shared/ci/render_arc_edge_job.py --profile "$PROFILE" --suite "$SUITE" \
@@ -152,15 +154,27 @@ python3 shared/ci/render_arc_edge_job.py --profile "$PROFILE" --suite "$SUITE" \
 
 # Sign in with the federated CI identity here, after rendering.
 az extension add --name connectedk8s --version 1.11.6 --yes
+startup_timeout="${ARC_PROXY_STARTUP_TIMEOUT_SECONDS:-120}"
+[[ "$startup_timeout" =~ ^[1-9][0-9]*$ ]] || { echo "ARC_PROXY_STARTUP_TIMEOUT_SECONDS must be a positive integer" >&2; exit 1; }
 kubeconfig="$TMP_DIR/arc-kubeconfig"
+proxy_log="$TMP_DIR/arc-proxy.log"
 az connectedk8s proxy --resource-group "$ARC_RESOURCE_GROUP" --name "$CLUSTER_NAME" \
-  --file "$kubeconfig" --port 47011 &
+  --file "$kubeconfig" --port 47011 >"$proxy_log" 2>&1 &
 proxy_pid=$!
-trap 'kubectl --kubeconfig "$kubeconfig" -n ci-edge-verify delete job "$JOB_NAME" --ignore-not-found --wait=false
-      kill "$proxy_pid"; rm -f "$kubeconfig"' EXIT
+trap 'kubectl --kubeconfig "$kubeconfig" --request-timeout=30s -n ci-edge-verify delete job "$JOB_NAME" --ignore-not-found --wait=false
+      kill "$proxy_pid" 2>/dev/null; rm -f "$kubeconfig"' EXIT
 
-until kubectl --kubeconfig "$kubeconfig" -n ci-edge-verify auth can-i create jobs >/dev/null 2>&1; do sleep 2; done
-kubectl --kubeconfig "$kubeconfig" apply -f "$TMP_DIR/arc-edge-job.json"
+deadline=$((SECONDS + startup_timeout))
+until kubectl --kubeconfig "$kubeconfig" --request-timeout=10s -n ci-edge-verify auth can-i create jobs >/dev/null 2>&1; do
+  if ! kill -0 "$proxy_pid" 2>/dev/null; then
+    echo "Arc proxy exited before it became ready:" >&2; cat "$proxy_log" >&2; exit 1
+  fi
+  if (( SECONDS >= deadline )); then
+    echo "Arc proxy was not ready within ${startup_timeout}s:" >&2; cat "$proxy_log" >&2; exit 1
+  fi
+  sleep 2
+done
+kubectl --kubeconfig "$kubeconfig" --request-timeout=30s apply -f "$TMP_DIR/arc-edge-job.json"
 ```
 
 Poll `.status.succeeded` and `.status.failed` on the Job with a timeout rather than waiting only for completion, so a failed pod ends the run immediately. Capture `kubectl logs job/<name>` before the trap deletes the Job. Each suite prints one `ARC_EDGE_RESULT=` JSON line on success.

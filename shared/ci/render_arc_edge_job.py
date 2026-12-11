@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (c) Microsoft Corporation.
 # SPDX-License-Identifier: MIT
+# cspell:ignore igpu nvgpu nvhost
 """Render an ephemeral Kubernetes Job that runs one Arc edge verification suite.
 
 The Job runs as a non-root user with a read-only root filesystem, no service
@@ -90,7 +91,17 @@ case "$result" in *'"rejection_code":"NO_COMMAND_TRANSPORT"'*) ;; *) fail "comma
 _L4T_GPU_SMOKE = """\
 [ -r /etc/nv_tegra_release ] || fail "/etc/nv_tegra_release is not visible; check the NVIDIA container runtime"
 head -n 1 /etc/nv_tegra_release
-if command -v nvidia-smi >/dev/null 2>&1; then nvidia-smi || true; fi
+if command -v nvidia-smi >/dev/null 2>&1; then
+  nvidia-smi || fail "nvidia-smi could not access the GPU"
+else
+  gpu_node=""
+  for device in /dev/nvgpu/igpu0/ctrl /dev/nvhost-ctrl-gpu; do
+    if [ -e "$device" ]; then gpu_node="$device"; break; fi
+  done
+  [ -n "$gpu_node" ] || fail "no Jetson GPU device node is visible; check the NVIDIA container runtime"
+  { : <>"$gpu_node"; } 2>/dev/null || fail "cannot open $gpu_node; check GPU device permissions"
+  echo "Jetson GPU device: $gpu_node"
+fi
 """
 
 _GPU_SMOKE = """\

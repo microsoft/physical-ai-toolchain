@@ -1,6 +1,6 @@
 # Copyright (c) Microsoft Corporation.
 # SPDX-License-Identifier: MIT
-# cspell:ignore sbsa rocm
+# cspell:ignore sbsa rocm igpu nvgpu nvhost
 """Unit tests for the Arc edge verification Job renderer."""
 
 from __future__ import annotations
@@ -171,14 +171,85 @@ class TestPayloads:
         assert process.returncode != 0
         assert "applied actions" in process.stderr
 
+    @pytest.mark.skipif(not _POSIX_SHELL, reason="requires a POSIX shell")
+    def test_given_l4t_nvidia_smi_fails_when_executed_then_payload_fails(self, tmp_path: Path) -> None:
+        # Arrange
+        job = _render("edge-l4t-cu126", "jetson-l4t-gpu-smoke")
+        replacements, bin_dir = _fake_jetson(tmp_path, nvidia_smi_exit=9, gpu_node=True)
+
+        # Act
+        process = _run_payload(job, tmp_path, replacements=replacements, extra_path=bin_dir)
+
+        # Assert
+        assert process.returncode != 0
+        assert "nvidia-smi could not access the GPU" in process.stderr
+        assert "ARC_EDGE_RESULT=" not in process.stdout
+
+    @pytest.mark.skipif(not _POSIX_SHELL, reason="requires a POSIX shell")
+    def test_given_l4t_without_nvidia_smi_or_gpu_node_when_executed_then_payload_fails(self, tmp_path: Path) -> None:
+        # Arrange
+        job = _render("edge-l4t-cu126", "jetson-l4t-gpu-smoke")
+        replacements, _ = _fake_jetson(tmp_path, nvidia_smi_exit=None, gpu_node=False)
+
+        # Act
+        process = _run_payload(job, tmp_path, replacements=replacements)
+
+        # Assert
+        assert process.returncode != 0
+        assert "no Jetson GPU device node is visible" in process.stderr
+        assert "ARC_EDGE_RESULT=" not in process.stdout
+
+    @pytest.mark.skipif(not _POSIX_SHELL, reason="requires a POSIX shell")
+    def test_given_l4t_without_nvidia_smi_and_open_gpu_node_when_executed_then_passes(self, tmp_path: Path) -> None:
+        # Arrange
+        job = _render("edge-l4t-cu126", "jetson-l4t-gpu-smoke")
+        replacements, _ = _fake_jetson(tmp_path, nvidia_smi_exit=None, gpu_node=True)
+
+        # Act
+        process = _run_payload(job, tmp_path, replacements=replacements)
+
+        # Assert
+        assert process.returncode == 0, process.stderr
+        assert '"status":"passed"' in process.stdout
+
+
+def _fake_jetson(tmp_path: Path, *, nvidia_smi_exit: int | None, gpu_node: bool) -> tuple[dict[str, str], Path]:
+    """Create a fake Tegra release file, GPU device node, and optional nvidia-smi."""
+    release = tmp_path / "nv_tegra_release"
+    release.write_text("# R36 (release), REVISION: 4.0\n")
+    node = tmp_path / "nvhost-ctrl-gpu"
+    if gpu_node:
+        node.write_text("")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    if nvidia_smi_exit is not None:
+        tool = bin_dir / "nvidia-smi"
+        tool.write_text(f"#!/bin/sh\necho 'Failed to initialize NVML' >&2\nexit {nvidia_smi_exit}\n")
+        tool.chmod(0o755)
+    replacements = {
+        "/etc/nv_tegra_release": str(release),
+        "/dev/nvgpu/igpu0/ctrl": str(tmp_path / "missing-igpu-ctrl"),
+        "/dev/nvhost-ctrl-gpu": str(node),
+    }
+    return replacements, bin_dir
+
 
 def _run_payload(
-    job: dict[str, Any], tmp_path: Path, overrides: dict[str, str] | None = None
+    job: dict[str, Any],
+    tmp_path: Path,
+    overrides: dict[str, str] | None = None,
+    *,
+    replacements: dict[str, str] | None = None,
+    extra_path: Path | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run a container payload locally with /tmp redirected and a non-root id."""
     script = _container(job)["args"][0].replace("/tmp/hil", str(tmp_path / "hil"))
+    for original, replacement in (replacements or {}).items():
+        script = script.replace(original, replacement)
     env = {**_env(job), "ARC_EDGE_EXPECTED_MACHINE": platform.machine(), **(overrides or {})}
     env["PATH"] = f"{Path(sys.executable).parent}:/usr/bin:/bin"
+    if extra_path is not None:
+        env["PATH"] = f"{extra_path}:{env['PATH']}"
     return subprocess.run(
         ["sh", "-ceu", "id() { echo 1000; }\n" + script], env=env, capture_output=True, text=True, check=False
     )
