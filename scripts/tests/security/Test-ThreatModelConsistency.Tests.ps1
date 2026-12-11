@@ -233,6 +233,34 @@ Describe 'Test-ThreatModelConsistency fixtures' -Tag 'Unit' {
         @(Test-ThreatModelConsistency -Root $root) | Should -BeNullOrEmpty
     }
 
+    It 'parses supported YAML scalars and exact ordered arrays' {
+        @(ConvertFrom-ThreatModelYamlScalar -Value '[]').Count | Should -Be 0
+        ConvertFrom-ThreatModelYamlScalar -Value 'true' | Should -BeTrue
+        ConvertFrom-ThreatModelYamlScalar -Value 'false' | Should -BeFalse
+        ConvertFrom-ThreatModelYamlScalar -Value '"quoted"' | Should -BeExactly 'quoted'
+
+        $values = @(ConvertFrom-ThreatModelYamlScalar -Value '[true, false, 7, "quoted"]')
+        $values.Count | Should -Be 4
+        $values[0] | Should -BeTrue
+        $values[1] | Should -BeFalse
+        $values[2] | Should -Be 7
+        $values[3] | Should -BeExactly 'quoted'
+
+        Test-ThreatModelArrayExact -Value @('first', 'second') -Expected @('first', 'second') | Should -BeTrue
+        Test-ThreatModelArrayExact -Value @('first') -Expected @('first', 'second') | Should -BeFalse
+        Test-ThreatModelArrayExact -Value @('second', 'first') -Expected @('first', 'second') | Should -BeFalse
+        Test-ThreatModelArrayExact -Value 'first' -Expected @('first') | Should -BeFalse
+    }
+    It 'rejects unsafe and missing repository paths' {
+        $root = New-ThreatModelFixture
+
+        { Get-ThreatModelRepositoryPath -Root $root -RelativePath '   ' } |
+            Should -Throw -ExceptionType ([System.IO.InvalidDataException])
+        { Get-ThreatModelRepositoryPath -Root $root -RelativePath '../outside.md' } |
+            Should -Throw -ExceptionType ([System.IO.InvalidDataException])
+        { Get-ThreatModelRepositoryPath -Root $root -RelativePath 'missing/path.md' } |
+            Should -Throw -ExceptionType ([System.IO.FileNotFoundException])
+    }
     It 'accepts CRLF-authored models and the aggregate' {
         $root = New-ThreatModelFixture
         Get-ChildItem -LiteralPath $root -Recurse -File -Filter '*.md' | ForEach-Object {
