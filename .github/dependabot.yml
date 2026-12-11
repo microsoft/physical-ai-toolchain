@@ -179,6 +179,13 @@ updates:
   - dependency-name: "numpy"
     versions:
     - ">2.5.1"
+  # tensordict 0.15.x requires torch>=2.11, but the Isaac Lab 3.0.0-beta2-post1
+  # image ships torch 2.10.0 and setup_isaac_runtime.sh installs with --no-deps,
+  # so nothing else catches the mismatch. Remove once the RL runtime provides
+  # torch>=2.11 (Isaac Lab 3.0 GA) or aml-rl-lifecycle passes on 0.15.x (#2199).
+  - dependency-name: "tensordict"
+    versions:
+    - ">=0.15.0"
   - dependency-name: "packaging"
     versions:
     - ">=26.0"
