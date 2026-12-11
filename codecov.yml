@@ -4,7 +4,7 @@
 # -----------------------------------------------------------------------------------------------
 # pytest-training      | pytest-training.yml            | repo root                       | logs/coverage-training.xml        | --cov=training
 # pytest-dm-tools      | pytest-dm-tools.yml            | repo root                       | logs/coverage-dm-tools.xml        | --cov=data-management/tools
-# pytest-data-pipeline | pytest-data-pipeline.yml       | repo root                       | logs/coverage-data-pipeline.xml   | --cov=data-pipeline/capture
+# pytest-data-pipeline | pytest-data-pipeline.yml       | data-pipeline                  | logs/coverage-data-pipeline.xml   | --cov=capture
 # pytest-inference     | pytest-inference.yml           | repo root                       | logs/coverage-inference.xml       | --cov=fleet-deployment/inference
 # pytest-shared-ci     | pytest-shared-ci.yml           | repo root                       | logs/coverage-shared-ci.xml       | --cov=shared/ci --cov=.github/skills/openssf-badge-audit/scripts
 # pytest-dataviewer    | dataviewer-backend-pytests.yml | data-management/viewer/backend  | logs/coverage-dataviewer.xml       | --cov=src

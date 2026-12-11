@@ -66,16 +66,24 @@ jobs:
 
       - name: Install dependencies
         id: install
+        # data-pipeline is not a member of the root uv workspace, so a sync from
+        # the repo root installs the root uv.lock and never the lock a
+        # /data-pipeline bump changes (#2202). Sync its own, as pytest-gpu-offload
+        # does for each matrix path.
+        working-directory: data-pipeline
         run: uv sync --frozen --group dev
 
       - name: Run pytest
         id: test
+        # Paths are relative to data-pipeline; the reports go where the upload,
+        # Codecov and ci-outcome steps read them, which stay at the repo root.
+        working-directory: data-pipeline
         run: >-
-          uv run --frozen pytest -o addopts="" data-pipeline/capture/tests -v
-          --junitxml=logs/pytest-data-pipeline-results.xml
-          --cov=data-pipeline/capture
+          uv run --frozen pytest -o addopts="" capture/tests -v
+          --junitxml="$GITHUB_WORKSPACE/logs/pytest-data-pipeline-results.xml"
+          --cov=capture
           --cov-report=term-missing
-          --cov-report=xml:logs/coverage-data-pipeline.xml
+          --cov-report=xml:"$GITHUB_WORKSPACE/logs/coverage-data-pipeline.xml"
           --cov-fail-under=80
 
       - name: Upload coverage.xml artifact
