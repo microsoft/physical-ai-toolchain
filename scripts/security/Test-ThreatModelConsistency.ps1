@@ -626,6 +626,9 @@ function Test-ThreatModelMarkdownLinks {
             continue
         }
         $pathOnly = $target -replace '\s+["''][^"'']+["'']\s*$', ''
+        if ($pathOnly.StartsWith('pathname://', [System.StringComparison]::Ordinal)) {
+            $pathOnly = $pathOnly.Substring('pathname://'.Length)
+        }
         $pathOnly = ($pathOnly -split '#', 2)[0]
         if ([string]::IsNullOrWhiteSpace($pathOnly)) {
             continue

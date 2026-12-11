@@ -40,25 +40,25 @@ The dominant risk concentration is not one cloud service. It is the chain from e
 
 ## Authority and Assessment Inventory
 
-The [component registry](../../scripts/security/threat-model-components.json) is authoritative for identity, scope paths, model authority, profile/capability applicability, and review metadata. It is not authoritative for threat semantics. The [threat-model maintenance instruction](../../.github/instructions/threat-model.instructions.md) defines the authoring and same-change contract.
+The [component registry](../../scripts/security/threat-model-components.json) is authoritative for identity, scope paths, model authority, profile/capability applicability, and review metadata. It is not authoritative for threat semantics. The [threat-model maintenance instruction](pathname://../../.github/instructions/threat-model.instructions.md) defines the authoring and same-change contract.
 
-| ID    | Status      | Authority and model                                          | Scope or planned trigger                                                                       | Current local threats |
-|-------|-------------|--------------------------------------------------------------|------------------------------------------------------------------------------------------------|----------------------:|
-| TM-01 | `aggregate` | Aggregate: this document                                     | Repository, CI/CD, release, shared security tooling, profile/capability synthesis              |    16 aggregate-owned |
-| TM-02 | `active`    | [Infrastructure model](../../infrastructure/SECURITY.md)     | `infrastructure/`                                                                              |                    20 |
-| TM-03 | `active`    | [Data-pipeline model](../../data-pipeline/SECURITY.md)       | `data-pipeline/`                                                                               |                    19 |
-| TM-04 | `active`    | [Data-management model](../../data-management/SECURITY.md)   | `data-management/` and Dataviewer                                                              |                    21 |
-| TM-05 | `active`    | [Training model](../../training/SECURITY.md)                 | `training/`                                                                                    |                    21 |
-| TM-06 | `active`    | [Evaluation model](../../evaluation/SECURITY.md)             | `evaluation/`                                                                                  |                    24 |
-| TM-07 | `partial`   | [Fleet-deployment model](../../fleet-deployment/SECURITY.md) | `fleet-deployment/`; active packaging/inference plus planned GitOps/gating                     |                    22 |
-| TM-08 | `active`    | [GPU-offload model](../../gpu-offload/SECURITY.md)           | `gpu-offload/`                                                                                 |                    26 |
-| TM-09 | `active`    | [AVOPS model](../../AVOPS/SECURITY.md)                       | `AVOPS/`                                                                                       |                    21 |
-| TM-10 | `planned`   | Aggregate until runtime exists                               | `synthetic-data/` implementation plus independent deployment/identity/control/review ownership |             0 current |
-| TM-11 | `planned`   | Aggregate until runtime exists                               | Fleet telemetry, drift, retraining, and closed-loop authority with independent ownership       |             0 current |
+| ID    | Status      | Authority and model                                                     | Scope or planned trigger                                                                       | Current local threats |
+|-------|-------------|-------------------------------------------------------------------------|------------------------------------------------------------------------------------------------|----------------------:|
+| TM-01 | `aggregate` | Aggregate: this document                                                | Repository, CI/CD, release, shared security tooling, profile/capability synthesis              |    16 aggregate-owned |
+| TM-02 | `active`    | [Infrastructure model](pathname://../../infrastructure/SECURITY.md)     | `infrastructure/`                                                                              |                    20 |
+| TM-03 | `active`    | [Data-pipeline model](pathname://../../data-pipeline/SECURITY.md)       | `data-pipeline/`                                                                               |                    19 |
+| TM-04 | `active`    | [Data-management model](pathname://../../data-management/SECURITY.md)   | `data-management/` and Dataviewer                                                              |                    21 |
+| TM-05 | `active`    | [Training model](pathname://../../training/SECURITY.md)                 | `training/`                                                                                    |                    21 |
+| TM-06 | `active`    | [Evaluation model](pathname://../../evaluation/SECURITY.md)             | `evaluation/`                                                                                  |                    24 |
+| TM-07 | `partial`   | [Fleet-deployment model](pathname://../../fleet-deployment/SECURITY.md) | `fleet-deployment/`; active packaging/inference plus planned GitOps/gating                     |                    22 |
+| TM-08 | `active`    | [GPU-offload model](pathname://../../gpu-offload/SECURITY.md)           | `gpu-offload/`                                                                                 |                    26 |
+| TM-09 | `active`    | [AVOPS model](pathname://../../AVOPS/SECURITY.md)                       | `AVOPS/`                                                                                       |                    21 |
+| TM-10 | `planned`   | Aggregate until runtime exists                                          | `synthetic-data/` implementation plus independent deployment/identity/control/review ownership |             0 current |
+| TM-11 | `planned`   | Aggregate until runtime exists                                          | Fleet telemetry, drift, retraining, and closed-loop authority with independent ownership       |             0 current |
 
 Component-local IDs are referenced from this file as `TM-xx/T-...`, `TM-xx/F-...`, `TM-xx/C-...`, `TM-xx/EV-...`, and `TM-xx/G-...`. The same local threat remains counted in its component only. `T-X-*`, `F-X-*`, `C-X-*`, and `EV-X-*` IDs exist only here and represent relationships or controls whose primary cause/owner spans components.
 
-The root [vulnerability-disclosure policy](../../SECURITY.md) remains separate from this threat assessment.
+The root [vulnerability-disclosure policy](pathname://../../SECURITY.md) remains separate from this threat assessment.
 
 ## Deployment Profiles and Capability Axes
 
@@ -85,6 +85,8 @@ Profiles describe infrastructure and trust assumptions. Capabilities are orthogo
 
 ```mermaid
 flowchart LR
+  accTitle: Physical AI toolchain threat-model data flows
+  accDescr: Component flows connect data capture and synthetic data to curation, training, evaluation, delivery, and remote inference, with platform, repository, and planned fleet-intelligence dependencies.
     capture[Data capture<br/>TM-03] --> manage[Curate and inspect<br/>TM-04]
     avops[Synthetic data<br/>TM-09] --> train[Train and package<br/>TM-05]
     manage --> train
@@ -364,5 +366,12 @@ These are follow-up work items, not completed implementation in this assessment.
 * [Repository architecture](../contributing/architecture.md): lifecycle, local/cloud, OSMO, and deployment profiles
 * [Tier model](../design/tier-model.md): T0-T5, AVOPS axis, fleet delivery/intelligence boundary, and autonomy vocabulary
 * [Security review guide](../contributing/security-review.md): human security review practice
-* [Vulnerability disclosure policy](../../SECURITY.md): vulnerability reporting destination
+* [Vulnerability disclosure policy](pathname://../../SECURITY.md): vulnerability reporting destination
 * [Security guide](../operations/security-guide.md): deployment hardening and operator responsibilities
+
+---
+
+<!-- markdownlint-disable MD036 -->
+*🤖 Crafted with precision by ✨Copilot following brilliant human instruction,
+then carefully refined by our team of discerning human reviewers.*
+<!-- markdownlint-enable MD036 -->

@@ -25,22 +25,22 @@ Security documentation for the Physical AI Toolchain covering threat analysis, d
 | [Deployment Security Guide](../operations/security-guide.md) | Security configuration inventory and deployment responsibilities                  |
 | [Release Verification](release-verification.md)              | Verify release artifact provenance and SBOM attestations                          |
 | [Workflow Permissions](workflow-permissions.md)              | GitHub Actions permission scopes and OSSF Scorecard exceptions                    |
-| [Vulnerability reporting](../../SECURITY.md)                 | Microsoft security policy and vulnerability-reporting process                     |
+| [Vulnerability reporting](pathname://../../SECURITY.md)      | Microsoft security policy and vulnerability-reporting process                     |
 
 ## 🧩 Threat-Model Authority
 
 The canonical [component registry](../../scripts/security/threat-model-components.json) identifies eleven assessment units. Eight active or partial runtime roots own local STRIDE meaning in their `SECURITY.md` files; the [repository aggregate](threat-model.md) owns TM-01 repository/CI risk, deployment profiles, cross-component threats, unique risk rollup, historical migration, and assurance.
 
-| Component                        | Local model                                                  | State     |
-|----------------------------------|--------------------------------------------------------------|-----------|
-| TM-02 Cloud/local platform       | [Infrastructure model](../../infrastructure/SECURITY.md)     | `active`  |
-| TM-03 Edge data capture          | [Data-pipeline model](../../data-pipeline/SECURITY.md)       | `active`  |
-| TM-04 Data management            | [Data-management model](../../data-management/SECURITY.md)   | `active`  |
-| TM-05 Training                   | [Training model](../../training/SECURITY.md)                 | `active`  |
-| TM-06 Evaluation                 | [Evaluation model](../../evaluation/SECURITY.md)             | `active`  |
-| TM-07 Fleet delivery             | [Fleet-deployment model](../../fleet-deployment/SECURITY.md) | `partial` |
-| TM-08 GPU offload                | [GPU-offload model](../../gpu-offload/SECURITY.md)           | `active`  |
-| TM-09 AVOPS synthetic generation | [AVOPS model](../../AVOPS/SECURITY.md)                       | `active`  |
+| Component                        | Local model                                                             | State     |
+|----------------------------------|-------------------------------------------------------------------------|-----------|
+| TM-02 Cloud/local platform       | [Infrastructure model](pathname://../../infrastructure/SECURITY.md)     | `active`  |
+| TM-03 Edge data capture          | [Data-pipeline model](pathname://../../data-pipeline/SECURITY.md)       | `active`  |
+| TM-04 Data management            | [Data-management model](pathname://../../data-management/SECURITY.md)   | `active`  |
+| TM-05 Training                   | [Training model](pathname://../../training/SECURITY.md)                 | `active`  |
+| TM-06 Evaluation                 | [Evaluation model](pathname://../../evaluation/SECURITY.md)             | `active`  |
+| TM-07 Fleet delivery             | [Fleet-deployment model](pathname://../../fleet-deployment/SECURITY.md) | `partial` |
+| TM-08 GPU offload                | [GPU-offload model](pathname://../../gpu-offload/SECURITY.md)           | `active`  |
+| TM-09 AVOPS synthetic generation | [AVOPS model](pathname://../../AVOPS/SECURITY.md)                       | `active`  |
 
 TM-10 `synthetic-data/` and TM-11 fleet intelligence remain `planned` aggregate-owned entries. They are not assessed runtimes and do not inherit controls from AVOPS or fleet delivery.
 
@@ -58,7 +58,7 @@ The [threat model](threat-model.md) documents:
 
 A structural check or reviewed Markdown reference does not certify live deployment security, control effectiveness, risk acceptance, model fitness, or physical safety. Environment evidence remains operator-owned, and qualified security, AI/ML, privacy, supply-chain, and robotics-safety review remains required where applicable.
 
-The [security guide](../operations/security-guide.md) documents default security configurations and deployment-team responsibilities. Use the root [vulnerability-reporting policy](../../SECURITY.md) for private vulnerability disclosure; do not report a vulnerability as a threat-model gap.
+The [security guide](../operations/security-guide.md) documents default security configurations and deployment-team responsibilities. Use the root [vulnerability-reporting policy](pathname://../../SECURITY.md) for private vulnerability disclosure; do not report a vulnerability as a threat-model gap.
 
 ## 🛠️ Operational Scripts
 

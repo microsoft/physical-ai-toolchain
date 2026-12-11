@@ -242,6 +242,30 @@ Describe 'Test-ThreatModelConsistency fixtures' -Tag 'Unit' {
 
         @(Test-ThreatModelConsistency -Root $root) | Should -BeNullOrEmpty
     }
+
+    It 'resolves Docusaurus pathname links to repository files' {
+        $root = New-ThreatModelFixture
+        $aggregate = Join-Path $root 'docs/security/threat-model.md'
+        Update-ThreatModelFixtureText -Path $aggregate -Mutation {
+            param($content)
+            return $content + "`n[Infrastructure model](pathname://../../infrastructure/SECURITY.md)`n"
+        }
+
+        @(Test-ThreatModelConsistency -Root $root) | Should -BeNullOrEmpty
+    }
+
+    It 'rejects missing Docusaurus pathname link targets' {
+        $root = New-ThreatModelFixture
+        $aggregate = Join-Path $root 'docs/security/threat-model.md'
+        Update-ThreatModelFixtureText -Path $aggregate -Mutation {
+            param($content)
+            return $content + "`n[Missing model](pathname://../../missing/SECURITY.md)`n"
+        }
+
+        $rules = @((Test-ThreatModelConsistency -Root $root) | ForEach-Object Rule)
+        $rules | Should -Contain 'markdown.link-target'
+    }
+
     It 'rejects duplicate and unknown component IDs' {
         $root = New-ThreatModelFixture
         Update-ThreatModelFixtureRegistry -Root $root -Mutation {
