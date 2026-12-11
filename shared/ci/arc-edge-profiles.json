@@ -1,0 +1,129 @@
+{
+  "$comment": "cspell:ignore sbsa SBSA. Arc edge CI capability profiles and verification suites. Live target clusters live in CI variables, never here. Image digests are refreshed by scripts/update-image-digests.sh.",
+  "schema_version": 1,
+  "profiles": {
+    "edge-l4t-cu126": {
+      "description": "Jetson Orin on JetPack 6 (L4T R36, Ubuntu 22.04, CUDA 12.6)",
+      "os": "linux",
+      "arch": "arm64",
+      "gpu_stack": "l4t-cu126",
+      "memory_class": "medium",
+      "node_selector": {
+        "kubernetes.io/os": "linux",
+        "kubernetes.io/arch": "arm64",
+        "physical-ai.microsoft.com/gpu-stack": "l4t-cu126"
+      }
+    },
+    "edge-sbsa-cu130-64g": {
+      "description": "ARM64 SBSA GPU host with 64 GB unified memory (Jetson AGX Orin on JetPack 7, Ubuntu 24.04, CUDA 13)",
+      "os": "linux",
+      "arch": "arm64",
+      "gpu_stack": "sbsa-cu130",
+      "memory_class": "medium",
+      "node_selector": {
+        "kubernetes.io/os": "linux",
+        "kubernetes.io/arch": "arm64",
+        "physical-ai.microsoft.com/gpu-stack": "sbsa-cu130"
+      }
+    },
+    "edge-sbsa-cu130-128g": {
+      "description": "ARM64 SBSA GPU host with 128 GB unified memory (DGX Spark, Jetson Thor), CUDA 13",
+      "os": "linux",
+      "arch": "arm64",
+      "gpu_stack": "sbsa-cu130",
+      "memory_class": "high",
+      "node_selector": {
+        "kubernetes.io/os": "linux",
+        "kubernetes.io/arch": "arm64",
+        "physical-ai.microsoft.com/gpu-stack": "sbsa-cu130"
+      }
+    },
+    "edge-linux-cpu": {
+      "description": "CPU-only x86_64 Linux edge host",
+      "os": "linux",
+      "arch": "amd64",
+      "gpu_stack": "none",
+      "memory_class": "low",
+      "node_selector": {
+        "kubernetes.io/os": "linux",
+        "kubernetes.io/arch": "amd64",
+        "physical-ai.microsoft.com/gpu-stack": "none"
+      }
+    },
+    "edge-amd64-cu130": {
+      "description": "x86_64 discrete GPU host (workstation GPU or GPU-passthrough VM), CUDA 13",
+      "os": "linux",
+      "arch": "amd64",
+      "gpu_stack": "amd64-cu130",
+      "memory_class": "high",
+      "node_selector": {
+        "kubernetes.io/os": "linux",
+        "kubernetes.io/arch": "amd64",
+        "physical-ai.microsoft.com/gpu-stack": "amd64-cu130"
+      }
+    },
+    "edge-win-amd64-cpu": {
+      "description": "CPU-only Windows x86_64 node; no Linux verification suite targets it yet",
+      "os": "windows",
+      "arch": "amd64",
+      "gpu_stack": "none",
+      "memory_class": "low",
+      "node_selector": {
+        "kubernetes.io/os": "windows",
+        "kubernetes.io/arch": "amd64"
+      }
+    }
+  },
+  "suites": {
+    "hil-cpu-smoke": {
+      "description": "Non-root CPU smoke that proves no GPU device is exposed",
+      "kind": "cpu-smoke",
+      "required_os": ["linux"],
+      "required_arch": ["amd64", "arm64"],
+      "required_gpu_stacks": [],
+      "gpu_count": 0,
+      "timeout_seconds": 300,
+      "image": "alpine:3.22.1@sha256:4bcff63911fcb4448bd4fdacec207030997caf25e9bea4045fa6c8c44de311d1"
+    },
+    "hil-no-command": {
+      "description": "UR10E-shaped HiL dry run with no command-capable transport",
+      "kind": "hil-no-command",
+      "required_os": ["linux"],
+      "required_arch": ["amd64", "arm64"],
+      "required_gpu_stacks": [],
+      "gpu_count": 0,
+      "timeout_seconds": 300,
+      "image": "python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016"
+    },
+    "jetson-l4t-gpu-smoke": {
+      "description": "Jetson L4T GPU visibility check (glibc image matches the JetPack 6 Ubuntu 22.04 host)",
+      "kind": "gpu-smoke",
+      "required_os": ["linux"],
+      "required_arch": ["arm64"],
+      "required_gpu_stacks": ["l4t-cu126"],
+      "gpu_count": 1,
+      "timeout_seconds": 300,
+      "image": "ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb"
+    },
+    "arm64-sbsa-cu130-smoke": {
+      "description": "ARM64 SBSA GPU visibility check",
+      "kind": "gpu-smoke",
+      "required_os": ["linux"],
+      "required_arch": ["arm64"],
+      "required_gpu_stacks": ["sbsa-cu130"],
+      "gpu_count": 1,
+      "timeout_seconds": 300,
+      "image": "ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391"
+    },
+    "amd64-cu130-gpu-smoke": {
+      "description": "x86_64 discrete GPU visibility check",
+      "kind": "gpu-smoke",
+      "required_os": ["linux"],
+      "required_arch": ["amd64"],
+      "required_gpu_stacks": ["amd64-cu130"],
+      "gpu_count": 1,
+      "timeout_seconds": 300,
+      "image": "ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391"
+    }
+  }
+}
