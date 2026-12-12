@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Microsoft Corporation. All rights reserved.
+// Copyright (c) Microsoft Corporation.
 // SPDX-License-Identifier: MIT
 // Adapted from microsoft/hve-core docs/docusaurus/src/theme/Mermaid/index.tsx as of commit d059ef41abdd1364a717014a544e9b65ef6bb944
 
