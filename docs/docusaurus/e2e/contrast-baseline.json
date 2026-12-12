@@ -14,16 +14,16 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "elmPartiallyObscuring",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
-        "/contributing",
-        "/training"
+        "/design",
+        "/security"
       ],
       "rule": "color-contrast",
-      "signature": "1391bb272fc49342",
+      "signature": "89102d99dc74bd09",
       "state": "default",
-      "target": "[\"p:nth-child(6)\"]",
-      "theme": "dark"
+      "target": "[\"p:nth-child(5)\"]",
+      "theme": "light"
     },
     {
       "classification": "unresolved",
@@ -39,16 +39,16 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "elmPartiallyObscuring",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
-        "/contributing",
-        "/training"
+        "/design",
+        "/security"
       ],
       "rule": "color-contrast",
-      "signature": "dcbd3cff1faa84a6",
+      "signature": "e9afed9e2524b253",
       "state": "default",
-      "target": "[\"p:nth-child(6)\"]",
-      "theme": "light"
+      "target": "[\"p:nth-child(5)\"]",
+      "theme": "dark"
     },
     {
       "classification": "unresolved",
@@ -64,7 +64,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "bgGradient",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/slides"
       ],
@@ -88,7 +88,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -107,36 +107,12 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
-      "html": "<a class=\"\" href=\"/physical-ai-toolchain/training/lerobot-checkpoint-migration\">LeRobot Checkpoint Migration</a>",
-      "owner": "unassigned",
-      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
-      "reason": "elmPartiallyObscuring",
-      "reviewBy": null,
-      "reviewedOn": "2026-12-11",
-      "routeFamilies": [
-        "/training"
-      ],
-      "rule": "color-contrast",
-      "signature": "06776e7c3e2d6c9a",
-      "state": "default",
-      "target": "[\"tr:nth-child(5) > td:nth-child(1) > a\"]",
-      "theme": "light"
-    },
-    {
-      "classification": "unresolved",
-      "count": 1,
-      "evidence": null,
-      "freshnessTriggers": [
-        "Docusaurus, theme, or plugin upgrade",
-        "authored content change in a listed route family",
-        "shared component, design token, or stylesheet change"
-      ],
       "html": "<td>Stage <code>training/rl/</code> in object storage and submit an Isaac Lab training workflow</td>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "elmPartiallyObscuring",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/reference"
       ],
@@ -155,12 +131,36 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
+      "html": "<p>Each tier carries a stable ID (<code>T0</code>–<code>T5</code>) and a stage name. The two are paired everywhere:</p>",
+      "owner": "unassigned",
+      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
+      "reason": "elmPartiallyObscuring",
+      "reviewBy": null,
+      "reviewedOn": "2026-12-12",
+      "routeFamilies": [
+        "/design"
+      ],
+      "rule": "color-contrast",
+      "signature": "0ac1039eda8bff8a",
+      "state": "default",
+      "target": "[\"p:nth-child(6)\"]",
+      "theme": "dark"
+    },
+    {
+      "classification": "unresolved",
+      "count": 1,
+      "evidence": null,
+      "freshnessTriggers": [
+        "Docusaurus, theme, or plugin upgrade",
+        "authored content change in a listed route family",
+        "shared component, design token, or stylesheet change"
+      ],
       "html": "<h1 class=\"heroTitle\" id=\"_R_\">Physical AI Toolchain</h1>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "bgImage",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/"
       ],
@@ -184,7 +184,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/contributing"
       ],
@@ -203,19 +203,19 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
-      "html": "<td>Recording config schema</td>",
+      "html": "<code>training/il/scripts/submit-azureml-lerobot-pipeline.sh</code>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
-      "reason": "elmPartiallyObscuring",
+      "reason": "elmPartiallyObscured",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
-        "/data-pipeline"
+        "/reference"
       ],
       "rule": "color-contrast",
-      "signature": "0d67a415d47d331a",
+      "signature": "0d61dbb2c2015c93",
       "state": "default",
-      "target": "[\"table[aria-labelledby=\\\"prerequisites\\\"] > tbody > tr:nth-child(3) > td:nth-child(1)\"]",
+      "target": "[\"tr:nth-child(6) > td:nth-child(4) > code\"]",
       "theme": "dark"
     },
     {
@@ -232,7 +232,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -251,20 +251,20 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
-      "html": "<li>A new model needs H100 GPUs, but only A10 Spot nodes exist. Add a new H100 pool alongside the existing A10 pool.</li>",
+      "html": "<p>Each tier carries a stable ID (<code>T0</code>–<code>T5</code>) and a stage name. The two are paired everywhere:</p>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "elmPartiallyObscuring",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
-        "/infrastructure"
+        "/design"
       ],
       "rule": "color-contrast",
-      "signature": "0f0639542478f341",
+      "signature": "0e1531b2f0e80c94",
       "state": "default",
-      "target": "[\"ul:nth-child(7) > li:nth-child(2)\"]",
-      "theme": "dark"
+      "target": "[\"p:nth-child(6)\"]",
+      "theme": "light"
     },
     {
       "classification": "unresolved",
@@ -280,7 +280,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -299,20 +299,20 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
-      "html": "<a class=\"\" href=\"/physical-ai-toolchain/training/lerobot-checkpoint-migration\">LeRobot Checkpoint Migration</a>",
+      "html": "<p>Scripts automatically install required Azure CLI extensions (<code>k8s-extension</code>, <code>ml</code>) if missing.</p>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "elmPartiallyObscuring",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
-        "/training"
+        "/infrastructure"
       ],
       "rule": "color-contrast",
-      "signature": "1260117f3d1665d0",
+      "signature": "12efb245b316d0af",
       "state": "default",
-      "target": "[\"tr:nth-child(5) > td:nth-child(1) > a\"]",
-      "theme": "dark"
+      "target": "[\".markdown-alert-note.markdown-alert[dir=\\\"auto\\\"]:nth-child(6) > p:nth-child(2)\"]",
+      "theme": "light"
     },
     {
       "classification": "unresolved",
@@ -328,7 +328,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "bgGradient",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/slides"
       ],
@@ -347,36 +347,12 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
-      "html": "<td>Retrieves the exact protected catalog and artifacts</td>",
-      "owner": "unassigned",
-      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
-      "reason": "elmPartiallyObscuring",
-      "reviewBy": null,
-      "reviewedOn": "2026-12-11",
-      "routeFamilies": [
-        "/data-pipeline"
-      ],
-      "rule": "color-contrast",
-      "signature": "176e05cc3d52a910",
-      "state": "default",
-      "target": "[\"tr:nth-child(4) > td:nth-child(2)\"]",
-      "theme": "light"
-    },
-    {
-      "classification": "unresolved",
-      "count": 1,
-      "evidence": null,
-      "freshnessTriggers": [
-        "Docusaurus, theme, or plugin upgrade",
-        "authored content change in a listed route family",
-        "shared component, design token, or stylesheet change"
-      ],
       "html": "<p class=\"heroSubtitle\">Production-ready framework for training, deploying, and operating physical AI solutions on Azure with NVIDIA Isaac.</p>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "bgImage",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/"
       ],
@@ -395,12 +371,36 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
+      "html": "<td>One site, a few robots, optionally a shared GPU box. Local GPU still optional.</td>",
+      "owner": "unassigned",
+      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
+      "reason": "elmPartiallyObscuring",
+      "reviewBy": null,
+      "reviewedOn": "2026-12-12",
+      "routeFamilies": [
+        "/recipes"
+      ],
+      "rule": "color-contrast",
+      "signature": "180a79cdbcab36da",
+      "state": "default",
+      "target": "[\"tr:nth-child(1) > td:nth-child(2)\"]",
+      "theme": "dark"
+    },
+    {
+      "classification": "unresolved",
+      "count": 1,
+      "evidence": null,
+      "freshnessTriggers": [
+        "Docusaurus, theme, or plugin upgrade",
+        "authored content change in a listed route family",
+        "shared component, design token, or stylesheet change"
+      ],
       "html": "<span class=\"token plain\"> └────────────────────────┘</span>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -419,43 +419,19 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
-      "html": "<td><code>data-pipeline/capture/config/recording_config.yaml</code>; optional model validation only</td>",
+      "html": "<td>Current <code>osmo_loadbalancer_ip</code> and any DNS variable overrides</td>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "elmPartiallyObscuring",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
-        "/data-pipeline"
+        "/infrastructure"
       ],
       "rule": "color-contrast",
-      "signature": "1c4470cfa87b023b",
+      "signature": "203a85803f6465d9",
       "state": "default",
-      "target": "[\"table[aria-labelledby=\\\"prerequisites\\\"] > tbody > tr:nth-child(3) > td:nth-child(2)\"]",
-      "theme": "light"
-    },
-    {
-      "classification": "unresolved",
-      "count": 1,
-      "evidence": null,
-      "freshnessTriggers": [
-        "Docusaurus, theme, or plugin upgrade",
-        "authored content change in a listed route family",
-        "shared component, design token, or stylesheet change"
-      ],
-      "html": "<p>metrics, tags, artifact lineage</p>",
-      "owner": "unassigned",
-      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
-      "reason": "elmPartiallyObscuring",
-      "reviewBy": null,
-      "reviewedOn": "2026-12-11",
-      "routeFamilies": [
-        "/osmo-proxy"
-      ],
-      "rule": "color-contrast",
-      "signature": "1cfd8a82054f87ad",
-      "state": "default",
-      "target": "[\"foreignobject[width=\\\"200\\\"][height=\\\"68\\\"] > .labelBkg > .edgeLabel > p\"]",
+      "target": "[\"tr:nth-child(3) > td:nth-child(3)\"]",
       "theme": "dark"
     },
     {
@@ -472,7 +448,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -496,7 +472,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -520,7 +496,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "imgNode",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/osmo-proxy"
       ],
@@ -539,12 +515,36 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
+      "html": "<td>New Terraform variable, changed Helm value, updated script flag</td>",
+      "owner": "unassigned",
+      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
+      "reason": "elmPartiallyObscuring",
+      "reviewBy": null,
+      "reviewedOn": "2026-12-12",
+      "routeFamilies": [
+        "/contributing"
+      ],
+      "rule": "color-contrast",
+      "signature": "26879f810cab5c2f",
+      "state": "default",
+      "target": "[\"table[aria-labelledby=\\\"update-triggers\\\"] > tbody > tr:nth-child(1) > td:nth-child(2)\"]",
+      "theme": "light"
+    },
+    {
+      "classification": "unresolved",
+      "count": 1,
+      "evidence": null,
+      "freshnessTriggers": [
+        "Docusaurus, theme, or plugin upgrade",
+        "authored content change in a listed route family",
+        "shared component, design token, or stylesheet change"
+      ],
       "html": "<li><code>task: \"\"</code> → <code>task: auto</code></li>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/evaluation"
       ],
@@ -568,7 +568,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/recipes"
       ],
@@ -592,7 +592,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "imgNode",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -611,36 +611,12 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
-      "html": "<li><strong>Assessment method:</strong> Automated browser, keyboard, accessibility-tree, route, schema, source, and qualified-review evidence</li>",
-      "owner": "unassigned",
-      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
-      "reason": "elmPartiallyObscuring",
-      "reviewBy": null,
-      "reviewedOn": "2026-12-11",
-      "routeFamilies": [
-        "/accessibility"
-      ],
-      "rule": "color-contrast",
-      "signature": "27fd99554931fc49",
-      "state": "default",
-      "target": "[\".factList > li:nth-child(4)\"]",
-      "theme": "light"
-    },
-    {
-      "classification": "unresolved",
-      "count": 1,
-      "evidence": null,
-      "freshnessTriggers": [
-        "Docusaurus, theme, or plugin upgrade",
-        "authored content change in a listed route family",
-        "shared component, design token, or stylesheet change"
-      ],
       "html": "<p class=\"heroSubtitle\">Production-ready framework for training, deploying, and operating physical AI solutions on Azure with NVIDIA Isaac.</p>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "bgImage",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/"
       ],
@@ -664,7 +640,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "imgNode",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/osmo-proxy"
       ],
@@ -683,12 +659,36 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
+      "html": "<td>Local K3s or Ubuntu mutation</td>",
+      "owner": "unassigned",
+      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
+      "reason": "elmPartiallyObscuring",
+      "reviewBy": null,
+      "reviewedOn": "2026-12-12",
+      "routeFamilies": [
+        "/recipes"
+      ],
+      "rule": "color-contrast",
+      "signature": "2accd2b059012aa1",
+      "state": "default",
+      "target": "[\"table[aria-labelledby=\\\"responsibilities\\\"] > tbody > tr:nth-child(1) > td:nth-child(3)\"]",
+      "theme": "light"
+    },
+    {
+      "classification": "unresolved",
+      "count": 1,
+      "evidence": null,
+      "freshnessTriggers": [
+        "Docusaurus, theme, or plugin upgrade",
+        "authored content change in a listed route family",
+        "shared component, design token, or stylesheet change"
+      ],
       "html": "<td style=\"text-align:center\">✓</td>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/infrastructure"
       ],
@@ -712,7 +712,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "imgNode",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -736,7 +736,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -760,7 +760,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/recipes"
       ],
@@ -784,7 +784,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "elmPartiallyObscuring",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/osmo-proxy"
       ],
@@ -803,36 +803,12 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
-      "html": "<li><strong>Assessment method:</strong> Automated browser, keyboard, accessibility-tree, route, schema, source, and qualified-review evidence</li>",
-      "owner": "unassigned",
-      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
-      "reason": "elmPartiallyObscuring",
-      "reviewBy": null,
-      "reviewedOn": "2026-12-11",
-      "routeFamilies": [
-        "/accessibility"
-      ],
-      "rule": "color-contrast",
-      "signature": "36d4a5543faef7f2",
-      "state": "default",
-      "target": "[\".factList > li:nth-child(4)\"]",
-      "theme": "dark"
-    },
-    {
-      "classification": "unresolved",
-      "count": 1,
-      "evidence": null,
-      "freshnessTriggers": [
-        "Docusaurus, theme, or plugin upgrade",
-        "authored content change in a listed route family",
-        "shared component, design token, or stylesheet change"
-      ],
       "html": "<td><code>infrastructure/setup/defaults.conf</code> → <code>OSMO_CHART_VERSION</code></td>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/contributing"
       ],
@@ -856,7 +832,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "imgNode",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -880,7 +856,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "bgGradient",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/slides"
       ],
@@ -899,12 +875,36 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
+      "html": "<td>Binds backend, pool, local node, K3s target, and OSMO profile</td>",
+      "owner": "unassigned",
+      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
+      "reason": "elmPartiallyObscuring",
+      "reviewBy": null,
+      "reviewedOn": "2026-12-12",
+      "routeFamilies": [
+        "/evaluation"
+      ],
+      "rule": "color-contrast",
+      "signature": "404b7a4d8b8392b2",
+      "state": "default",
+      "target": "[\"table[aria-labelledby=\\\"prerequisites\\\"] > tbody > tr:nth-child(4) > td:nth-child(2)\"]",
+      "theme": "dark"
+    },
+    {
+      "classification": "unresolved",
+      "count": 1,
+      "evidence": null,
+      "freshnessTriggers": [
+        "Docusaurus, theme, or plugin upgrade",
+        "authored content change in a listed route family",
+        "shared component, design token, or stylesheet change"
+      ],
       "html": "<code>evaluation/sil/scripts/submit-azureml-lerobot-eval.sh</code>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "elmPartiallyObscured",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/reference"
       ],
@@ -928,7 +928,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/evaluation"
       ],
@@ -952,7 +952,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -976,7 +976,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "elmPartiallyObscuring",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -995,36 +995,12 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
-      "html": "<td>Recording config schema</td>",
-      "owner": "unassigned",
-      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
-      "reason": "elmPartiallyObscuring",
-      "reviewBy": null,
-      "reviewedOn": "2026-12-11",
-      "routeFamilies": [
-        "/data-pipeline"
-      ],
-      "rule": "color-contrast",
-      "signature": "5081bc5780e6f7dd",
-      "state": "default",
-      "target": "[\"table[aria-labelledby=\\\"prerequisites\\\"] > tbody > tr:nth-child(3) > td:nth-child(1)\"]",
-      "theme": "light"
-    },
-    {
-      "classification": "unresolved",
-      "count": 1,
-      "evidence": null,
-      "freshnessTriggers": [
-        "Docusaurus, theme, or plugin upgrade",
-        "authored content change in a listed route family",
-        "shared component, design token, or stylesheet change"
-      ],
       "html": "<span class=\"token plain\">│ │ │ │ │ │</span>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -1048,7 +1024,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "bgGradient",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/slides"
       ],
@@ -1072,7 +1048,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "bgGradient",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/slides"
       ],
@@ -1096,7 +1072,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "elmPartiallyObscuring",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -1115,12 +1091,60 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
+      "html": "<td>GitHub Actions permission scopes and OSSF Scorecard exceptions</td>",
+      "owner": "unassigned",
+      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
+      "reason": "elmPartiallyObscuring",
+      "reviewBy": null,
+      "reviewedOn": "2026-12-12",
+      "routeFamilies": [
+        "/security"
+      ],
+      "rule": "color-contrast",
+      "signature": "564c5751dec79d4d",
+      "state": "default",
+      "target": "[\".tableWrapper[role=\\\"group\\\"][aria-labelledby=\\\"-documents\\\"] > table > tbody > tr:nth-child(4) > td:nth-child(2)\"]",
+      "theme": "dark"
+    },
+    {
+      "classification": "unresolved",
+      "count": 1,
+      "evidence": null,
+      "freshnessTriggers": [
+        "Docusaurus, theme, or plugin upgrade",
+        "authored content change in a listed route family",
+        "shared component, design token, or stylesheet change"
+      ],
+      "html": "<td>Environment owner</td>",
+      "owner": "unassigned",
+      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
+      "reason": "elmPartiallyObscuring",
+      "reviewBy": null,
+      "reviewedOn": "2026-12-12",
+      "routeFamilies": [
+        "/recipes"
+      ],
+      "rule": "color-contrast",
+      "signature": "59c11c2be2b3530a",
+      "state": "default",
+      "target": "[\"table[aria-labelledby=\\\"responsibilities\\\"] > tbody > tr:nth-child(1) > td:nth-child(1)\"]",
+      "theme": "dark"
+    },
+    {
+      "classification": "unresolved",
+      "count": 1,
+      "evidence": null,
+      "freshnessTriggers": [
+        "Docusaurus, theme, or plugin upgrade",
+        "authored content change in a listed route family",
+        "shared component, design token, or stylesheet change"
+      ],
       "html": "<td><code>infrastructure/setup/defaults.conf</code> → <code>OSMO_IMAGE_VERSION</code></td>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/contributing"
       ],
@@ -1144,7 +1168,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/slides"
       ],
@@ -1163,12 +1187,108 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
+      "html": "<td>No local GPU; the task needs many training iterations as conditions vary; or a second person needs the data.</td>",
+      "owner": "unassigned",
+      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
+      "reason": "elmPartiallyObscuring",
+      "reviewBy": null,
+      "reviewedOn": "2026-12-12",
+      "routeFamilies": [
+        "/getting-started"
+      ],
+      "rule": "color-contrast",
+      "signature": "5da9356493809991",
+      "state": "default",
+      "target": "[\"table[aria-labelledby=\\\"-choose-your-tier\\\"] > tbody > tr:nth-child(1) > td:nth-child(3)\"]",
+      "theme": "light"
+    },
+    {
+      "classification": "unresolved",
+      "count": 1,
+      "evidence": null,
+      "freshnessTriggers": [
+        "Docusaurus, theme, or plugin upgrade",
+        "authored content change in a listed route family",
+        "shared component, design token, or stylesheet change"
+      ],
+      "html": "<td>Verify the existing OSMO endpoint, backend, pool, charts, images, registry access, Key Vault secrets, per-secret roles, Arc workload identity, and coherent publication</td>",
+      "owner": "unassigned",
+      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
+      "reason": "elmPartiallyObscuring",
+      "reviewBy": null,
+      "reviewedOn": "2026-12-12",
+      "routeFamilies": [
+        "/recipes"
+      ],
+      "rule": "color-contrast",
+      "signature": "5e9f9d0c5e027d79",
+      "state": "default",
+      "target": "[\"table[aria-labelledby=\\\"responsibilities\\\"] > tbody > tr:nth-child(1) > td:nth-child(2)\"]",
+      "theme": "dark"
+    },
+    {
+      "classification": "unresolved",
+      "count": 1,
+      "evidence": null,
+      "freshnessTriggers": [
+        "Docusaurus, theme, or plugin upgrade",
+        "authored content change in a listed route family",
+        "shared component, design token, or stylesheet change"
+      ],
+      "html": "<td>Local K3s or Ubuntu mutation</td>",
+      "owner": "unassigned",
+      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
+      "reason": "elmPartiallyObscuring",
+      "reviewBy": null,
+      "reviewedOn": "2026-12-12",
+      "routeFamilies": [
+        "/recipes"
+      ],
+      "rule": "color-contrast",
+      "signature": "5ee6d0113a869cc2",
+      "state": "default",
+      "target": "[\"table[aria-labelledby=\\\"responsibilities\\\"] > tbody > tr:nth-child(1) > td:nth-child(3)\"]",
+      "theme": "dark"
+    },
+    {
+      "classification": "unresolved",
+      "count": 1,
+      "evidence": null,
+      "freshnessTriggers": [
+        "Docusaurus, theme, or plugin upgrade",
+        "authored content change in a listed route family",
+        "shared component, design token, or stylesheet change"
+      ],
+      "html": "<td>New Terraform variable, changed Helm value, updated script flag</td>",
+      "owner": "unassigned",
+      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
+      "reason": "elmPartiallyObscuring",
+      "reviewBy": null,
+      "reviewedOn": "2026-12-12",
+      "routeFamilies": [
+        "/contributing"
+      ],
+      "rule": "color-contrast",
+      "signature": "5f30db83db386a4f",
+      "state": "default",
+      "target": "[\"table[aria-labelledby=\\\"update-triggers\\\"] > tbody > tr:nth-child(1) > td:nth-child(2)\"]",
+      "theme": "dark"
+    },
+    {
+      "classification": "unresolved",
+      "count": 1,
+      "evidence": null,
+      "freshnessTriggers": [
+        "Docusaurus, theme, or plugin upgrade",
+        "authored content change in a listed route family",
+        "shared component, design token, or stylesheet change"
+      ],
       "html": "<td><code>infrastructure/setup/defaults.conf</code> → <code>KAI_SCHEDULER_VERSION</code></td>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/contributing"
       ],
@@ -1192,7 +1312,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "imgNode",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -1216,7 +1336,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "imgNode",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -1235,12 +1355,36 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
+      "html": "<p>",
+      "owner": "unassigned",
+      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
+      "reason": "elmPartiallyObscuring",
+      "reviewBy": null,
+      "reviewedOn": "2026-12-12",
+      "routeFamilies": [
+        "/recipes"
+      ],
+      "rule": "color-contrast",
+      "signature": "64a7229657ec8d3c",
+      "state": "default",
+      "target": "[\".markdown-alert.markdown-alert-warning[dir=\\\"auto\\\"]:nth-child(4) > p:nth-child(2)\"]",
+      "theme": "dark"
+    },
+    {
+      "classification": "unresolved",
+      "count": 1,
+      "evidence": null,
+      "freshnessTriggers": [
+        "Docusaurus, theme, or plugin upgrade",
+        "authored content change in a listed route family",
+        "shared component, design token, or stylesheet change"
+      ],
       "html": "<span class=\"token plain\">│ ▼ │ │</span>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -1264,7 +1408,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "elmPartiallyObscuring",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/osmo-proxy"
       ],
@@ -1288,7 +1432,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/infrastructure"
       ],
@@ -1307,12 +1451,84 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
+      "html": "<td>Environment owner</td>",
+      "owner": "unassigned",
+      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
+      "reason": "elmPartiallyObscuring",
+      "reviewBy": null,
+      "reviewedOn": "2026-12-12",
+      "routeFamilies": [
+        "/recipes"
+      ],
+      "rule": "color-contrast",
+      "signature": "6a6e3f7683859990",
+      "state": "default",
+      "target": "[\"table[aria-labelledby=\\\"responsibilities\\\"] > tbody > tr:nth-child(1) > td:nth-child(1)\"]",
+      "theme": "light"
+    },
+    {
+      "classification": "unresolved",
+      "count": 1,
+      "evidence": null,
+      "freshnessTriggers": [
+        "Docusaurus, theme, or plugin upgrade",
+        "authored content change in a listed route family",
+        "shared component, design token, or stylesheet change"
+      ],
+      "html": "<td>No local GPU; the task needs many training iterations as conditions vary; or a second person needs the data.</td>",
+      "owner": "unassigned",
+      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
+      "reason": "elmPartiallyObscuring",
+      "reviewBy": null,
+      "reviewedOn": "2026-12-12",
+      "routeFamilies": [
+        "/getting-started"
+      ],
+      "rule": "color-contrast",
+      "signature": "6cc26651a68243c9",
+      "state": "default",
+      "target": "[\"table[aria-labelledby=\\\"-choose-your-tier\\\"] > tbody > tr:nth-child(1) > td:nth-child(3)\"]",
+      "theme": "dark"
+    },
+    {
+      "classification": "unresolved",
+      "count": 1,
+      "evidence": null,
+      "freshnessTriggers": [
+        "Docusaurus, theme, or plugin upgrade",
+        "authored content change in a listed route family",
+        "shared component, design token, or stylesheet change"
+      ],
+      "html": "<td>Default. One laptop, one robot; zero cloud and no required Kubernetes.</td>",
+      "owner": "unassigned",
+      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
+      "reason": "elmPartiallyObscuring",
+      "reviewBy": null,
+      "reviewedOn": "2026-12-12",
+      "routeFamilies": [
+        "/getting-started"
+      ],
+      "rule": "color-contrast",
+      "signature": "6cc513427978113c",
+      "state": "default",
+      "target": "[\"table[aria-labelledby=\\\"-choose-your-tier\\\"] > tbody > tr:nth-child(1) > td:nth-child(2)\"]",
+      "theme": "dark"
+    },
+    {
+      "classification": "unresolved",
+      "count": 1,
+      "evidence": null,
+      "freshnessTriggers": [
+        "Docusaurus, theme, or plugin upgrade",
+        "authored content change in a listed route family",
+        "shared component, design token, or stylesheet change"
+      ],
       "html": "<span class=\"token plain\">│</span>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/infrastructure"
       ],
@@ -1336,7 +1552,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "imgNode",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -1360,7 +1576,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "elmPartiallyObscured",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/slides"
       ],
@@ -1384,7 +1600,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "imgNode",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -1408,7 +1624,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -1432,7 +1648,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/evaluation"
       ],
@@ -1456,7 +1672,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "elmPartiallyObscured",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/reference"
       ],
@@ -1475,12 +1691,36 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
+      "html": "<code>training/rl/scripts/submit-azureml-training.sh</code>",
+      "owner": "unassigned",
+      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
+      "reason": "elmPartiallyObscured",
+      "reviewBy": null,
+      "reviewedOn": "2026-12-12",
+      "routeFamilies": [
+        "/reference"
+      ],
+      "rule": "color-contrast",
+      "signature": "7c6d49e3459b533d",
+      "state": "default",
+      "target": "[\"tr:nth-child(1) > td:nth-child(4) > code\"]",
+      "theme": "dark"
+    },
+    {
+      "classification": "unresolved",
+      "count": 1,
+      "evidence": null,
+      "freshnessTriggers": [
+        "Docusaurus, theme, or plugin upgrade",
+        "authored content change in a listed route family",
+        "shared component, design token, or stylesheet change"
+      ],
       "html": "<td><code>infrastructure/setup/defaults.conf</code> → <code>KAI_SCHEDULER_VERSION</code></td>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/contributing"
       ],
@@ -1504,7 +1744,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "elmPartiallyObscured",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/slides"
       ],
@@ -1523,12 +1763,36 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
+      "html": "<p>",
+      "owner": "unassigned",
+      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
+      "reason": "elmPartiallyObscuring",
+      "reviewBy": null,
+      "reviewedOn": "2026-12-12",
+      "routeFamilies": [
+        "/contributing"
+      ],
+      "rule": "color-contrast",
+      "signature": "7f5631eff8356674",
+      "state": "default",
+      "target": "[\".theme-doc-markdown > p:nth-child(7)\"]",
+      "theme": "light"
+    },
+    {
+      "classification": "unresolved",
+      "count": 1,
+      "evidence": null,
+      "freshnessTriggers": [
+        "Docusaurus, theme, or plugin upgrade",
+        "authored content change in a listed route family",
+        "shared component, design token, or stylesheet change"
+      ],
       "html": "<span class=\"token plain\">┌─────────────────────────────────────────────┐</span>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -1552,7 +1816,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/slides"
       ],
@@ -1571,12 +1835,36 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
+      "html": "<td>Default. One laptop, one robot; zero cloud and no required Kubernetes.</td>",
+      "owner": "unassigned",
+      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
+      "reason": "elmPartiallyObscuring",
+      "reviewBy": null,
+      "reviewedOn": "2026-12-12",
+      "routeFamilies": [
+        "/getting-started"
+      ],
+      "rule": "color-contrast",
+      "signature": "815e6705188292ba",
+      "state": "default",
+      "target": "[\"table[aria-labelledby=\\\"-choose-your-tier\\\"] > tbody > tr:nth-child(1) > td:nth-child(2)\"]",
+      "theme": "light"
+    },
+    {
+      "classification": "unresolved",
+      "count": 1,
+      "evidence": null,
+      "freshnessTriggers": [
+        "Docusaurus, theme, or plugin upgrade",
+        "authored content change in a listed route family",
+        "shared component, design token, or stylesheet change"
+      ],
       "html": "<span class=\"token plain\">│ │ └─────────┬─────────┘ │</span>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -1595,20 +1883,20 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
-      "html": "<p>",
+      "html": "<th scope=\"col\">Typical submit path</th>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
-      "reason": "elmPartiallyObscuring",
+      "reason": "elmPartiallyObscured",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
-        "/contributing"
+        "/reference"
       ],
       "rule": "color-contrast",
-      "signature": "89102d99dc74bd09",
+      "signature": "845ace7dfda9b633",
       "state": "default",
-      "target": "[\"p:nth-child(5)\"]",
-      "theme": "light"
+      "target": "[\"th:nth-child(4)\"]",
+      "theme": "dark"
     },
     {
       "classification": "unresolved",
@@ -1624,7 +1912,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "elmPartiallyObscured",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/reference"
       ],
@@ -1648,7 +1936,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/contributing"
       ],
@@ -1672,7 +1960,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "elmPartiallyObscuring",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/reference"
       ],
@@ -1691,12 +1979,36 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
+      "html": "<p>After successfully training an Isaac Lab policy using <code>osmorobo-submit.sh</code>, the user attempted to evaluate the trained policy using <code>osmorobo-validate.sh</code>. The evaluation scri [truncated]",
+      "owner": "unassigned",
+      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
+      "reason": "elmPartiallyObscuring",
+      "reviewBy": null,
+      "reviewedOn": "2026-12-12",
+      "routeFamilies": [
+        "/evaluation"
+      ],
+      "rule": "color-contrast",
+      "signature": "9269d266f9d015d1",
+      "state": "default",
+      "target": "[\"p:nth-child(7)\"]",
+      "theme": "dark"
+    },
+    {
+      "classification": "unresolved",
+      "count": 1,
+      "evidence": null,
+      "freshnessTriggers": [
+        "Docusaurus, theme, or plugin upgrade",
+        "authored content change in a listed route family",
+        "shared component, design token, or stylesheet change"
+      ],
       "html": "<span class=\"token plain\"> ┌────────────────────────┐</span>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -1715,36 +2027,12 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
-      "html": "<td>Required only for private HuggingFace datasets (<code>hf_token</code> credential); Azure Blob and Data Asset sources use managed identity</td>",
-      "owner": "unassigned",
-      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
-      "reason": "elmPartiallyObscuring",
-      "reviewBy": null,
-      "reviewedOn": "2026-12-11",
-      "routeFamilies": [
-        "/training"
-      ],
-      "rule": "color-contrast",
-      "signature": "95e08969ab07226e",
-      "state": "default",
-      "target": "[\"table[aria-labelledby=\\\"-prerequisites\\\"] > tbody > tr:nth-child(4) > td:nth-child(2)\"]",
-      "theme": "light"
-    },
-    {
-      "classification": "unresolved",
-      "count": 1,
-      "evidence": null,
-      "freshnessTriggers": [
-        "Docusaurus, theme, or plugin upgrade",
-        "authored content change in a listed route family",
-        "shared component, design token, or stylesheet change"
-      ],
       "html": "<td style=\"text-align:center\">✗</td>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/infrastructure"
       ],
@@ -1768,7 +2056,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -1787,36 +2075,12 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
-      "html": "<p>metrics, tags, artifact lineage</p>",
-      "owner": "unassigned",
-      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
-      "reason": "elmPartiallyObscuring",
-      "reviewBy": null,
-      "reviewedOn": "2026-12-11",
-      "routeFamilies": [
-        "/osmo-proxy"
-      ],
-      "rule": "color-contrast",
-      "signature": "a1f825dbce6ebca2",
-      "state": "default",
-      "target": "[\"foreignobject[width=\\\"200\\\"][height=\\\"68\\\"] > .labelBkg > .edgeLabel > p\"]",
-      "theme": "light"
-    },
-    {
-      "classification": "unresolved",
-      "count": 1,
-      "evidence": null,
-      "freshnessTriggers": [
-        "Docusaurus, theme, or plugin upgrade",
-        "authored content change in a listed route family",
-        "shared component, design token, or stylesheet change"
-      ],
       "html": "<p>Primary observation?</p>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "imgNode",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -1835,12 +2099,36 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
+      "html": "<p>After successfully training an Isaac Lab policy using <code>osmorobo-submit.sh</code>, the user attempted to evaluate the trained policy using <code>osmorobo-validate.sh</code>. The evaluation scri [truncated]",
+      "owner": "unassigned",
+      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
+      "reason": "elmPartiallyObscuring",
+      "reviewBy": null,
+      "reviewedOn": "2026-12-12",
+      "routeFamilies": [
+        "/evaluation"
+      ],
+      "rule": "color-contrast",
+      "signature": "a43ef30c1b41e4c8",
+      "state": "default",
+      "target": "[\"p:nth-child(7)\"]",
+      "theme": "light"
+    },
+    {
+      "classification": "unresolved",
+      "count": 1,
+      "evidence": null,
+      "freshnessTriggers": [
+        "Docusaurus, theme, or plugin upgrade",
+        "authored content change in a listed route family",
+        "shared component, design token, or stylesheet change"
+      ],
       "html": "<h1 data-deck-title=\"\">Physical AI Toolchain: Architecture and Tiered Adoption</h1>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "bgGradient",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/slides"
       ],
@@ -1864,7 +2152,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "imgNode",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/osmo-proxy"
       ],
@@ -1883,12 +2171,36 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
+      "html": "<td>API, CLI, or configuration schema changes</td>",
+      "owner": "unassigned",
+      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
+      "reason": "elmPartiallyObscuring",
+      "reviewBy": null,
+      "reviewedOn": "2026-12-12",
+      "routeFamilies": [
+        "/contributing"
+      ],
+      "rule": "color-contrast",
+      "signature": "a630bdc0dd80a357",
+      "state": "default",
+      "target": "[\"table[aria-labelledby=\\\"update-triggers\\\"] > tbody > tr:nth-child(1) > td:nth-child(1)\"]",
+      "theme": "dark"
+    },
+    {
+      "classification": "unresolved",
+      "count": 1,
+      "evidence": null,
+      "freshnessTriggers": [
+        "Docusaurus, theme, or plugin upgrade",
+        "authored content change in a listed route family",
+        "shared component, design token, or stylesheet change"
+      ],
       "html": "<span class=\"token plain\">│ │</span>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -1907,19 +2219,43 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
-      "html": "<td>Retrieves the exact protected catalog and artifacts</td>",
+      "html": "<p>Scripts automatically install required Azure CLI extensions (<code>k8s-extension</code>, <code>ml</code>) if missing.</p>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "elmPartiallyObscuring",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
-        "/data-pipeline"
+        "/infrastructure"
       ],
       "rule": "color-contrast",
-      "signature": "aa73b00980131f23",
+      "signature": "aa11d05891caf644",
       "state": "default",
-      "target": "[\"tr:nth-child(4) > td:nth-child(2)\"]",
+      "target": "[\".markdown-alert-note.markdown-alert[dir=\\\"auto\\\"]:nth-child(6) > p:nth-child(2)\"]",
+      "theme": "dark"
+    },
+    {
+      "classification": "unresolved",
+      "count": 1,
+      "evidence": null,
+      "freshnessTriggers": [
+        "Docusaurus, theme, or plugin upgrade",
+        "authored content change in a listed route family",
+        "shared component, design token, or stylesheet change"
+      ],
+      "html": "<td>TypeScript property tests</td>",
+      "owner": "unassigned",
+      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
+      "reason": "elmPartiallyObscuring",
+      "reviewBy": null,
+      "reviewedOn": "2026-12-12",
+      "routeFamilies": [
+        "/contributing"
+      ],
+      "rule": "color-contrast",
+      "signature": "aac153522dc7ef8e",
+      "state": "default",
+      "target": "[\"table[aria-labelledby=\\\"architecture\\\"] > tbody > tr:nth-child(3) > td:nth-child(1)\"]",
       "theme": "dark"
     },
     {
@@ -1936,7 +2272,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -1960,7 +2296,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "imgNode",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/osmo-proxy"
       ],
@@ -1979,12 +2315,60 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
+      "html": "<td>GitHub Actions permission scopes and OSSF Scorecard exceptions</td>",
+      "owner": "unassigned",
+      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
+      "reason": "elmPartiallyObscuring",
+      "reviewBy": null,
+      "reviewedOn": "2026-12-12",
+      "routeFamilies": [
+        "/security"
+      ],
+      "rule": "color-contrast",
+      "signature": "b9e90ad270932eb2",
+      "state": "default",
+      "target": "[\".tableWrapper[role=\\\"group\\\"][aria-labelledby=\\\"-documents\\\"] > table > tbody > tr:nth-child(4) > td:nth-child(2)\"]",
+      "theme": "light"
+    },
+    {
+      "classification": "unresolved",
+      "count": 1,
+      "evidence": null,
+      "freshnessTriggers": [
+        "Docusaurus, theme, or plugin upgrade",
+        "authored content change in a listed route family",
+        "shared component, design token, or stylesheet change"
+      ],
+      "html": "<td>Pure utility functions in the dataviewer frontend</td>",
+      "owner": "unassigned",
+      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
+      "reason": "elmPartiallyObscuring",
+      "reviewBy": null,
+      "reviewedOn": "2026-12-12",
+      "routeFamilies": [
+        "/contributing"
+      ],
+      "rule": "color-contrast",
+      "signature": "ba10fd3c39e161ba",
+      "state": "default",
+      "target": "[\"table[aria-labelledby=\\\"architecture\\\"] > tbody > tr:nth-child(3) > td:nth-child(3)\"]",
+      "theme": "dark"
+    },
+    {
+      "classification": "unresolved",
+      "count": 1,
+      "evidence": null,
+      "freshnessTriggers": [
+        "Docusaurus, theme, or plugin upgrade",
+        "authored content change in a listed route family",
+        "shared component, design token, or stylesheet change"
+      ],
       "html": "<td><code>infrastructure/setup/defaults.conf</code> → <code>OSMO_IMAGE_VERSION</code></td>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/contributing"
       ],
@@ -2003,12 +2387,36 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
+      "html": "<td>Binds backend, pool, local node, K3s target, and OSMO profile</td>",
+      "owner": "unassigned",
+      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
+      "reason": "elmPartiallyObscuring",
+      "reviewBy": null,
+      "reviewedOn": "2026-12-12",
+      "routeFamilies": [
+        "/evaluation"
+      ],
+      "rule": "color-contrast",
+      "signature": "be46ae624ec6532e",
+      "state": "default",
+      "target": "[\"table[aria-labelledby=\\\"prerequisites\\\"] > tbody > tr:nth-child(4) > td:nth-child(2)\"]",
+      "theme": "light"
+    },
+    {
+      "classification": "unresolved",
+      "count": 1,
+      "evidence": null,
+      "freshnessTriggers": [
+        "Docusaurus, theme, or plugin upgrade",
+        "authored content change in a listed route family",
+        "shared component, design token, or stylesheet change"
+      ],
       "html": "<p>Measure bag rate</p>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "imgNode",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -2032,7 +2440,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -2051,12 +2459,60 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
+      "html": "<td>Verify the existing OSMO endpoint, backend, pool, charts, images, registry access, Key Vault secrets, per-secret roles, Arc workload identity, and coherent publication</td>",
+      "owner": "unassigned",
+      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
+      "reason": "elmPartiallyObscuring",
+      "reviewBy": null,
+      "reviewedOn": "2026-12-12",
+      "routeFamilies": [
+        "/recipes"
+      ],
+      "rule": "color-contrast",
+      "signature": "c0c250fbc23c2540",
+      "state": "default",
+      "target": "[\"table[aria-labelledby=\\\"responsibilities\\\"] > tbody > tr:nth-child(1) > td:nth-child(2)\"]",
+      "theme": "light"
+    },
+    {
+      "classification": "unresolved",
+      "count": 1,
+      "evidence": null,
+      "freshnessTriggers": [
+        "Docusaurus, theme, or plugin upgrade",
+        "authored content change in a listed route family",
+        "shared component, design token, or stylesheet change"
+      ],
+      "html": "<code>training/il/scripts/submit-azureml-lerobot-training.sh</code>",
+      "owner": "unassigned",
+      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
+      "reason": "elmPartiallyObscured",
+      "reviewBy": null,
+      "reviewedOn": "2026-12-12",
+      "routeFamilies": [
+        "/reference"
+      ],
+      "rule": "color-contrast",
+      "signature": "c2a6e33b95e0e8d7",
+      "state": "default",
+      "target": "[\"tr:nth-child(3) > td:nth-child(4) > code\"]",
+      "theme": "dark"
+    },
+    {
+      "classification": "unresolved",
+      "count": 1,
+      "evidence": null,
+      "freshnessTriggers": [
+        "Docusaurus, theme, or plugin upgrade",
+        "authored content change in a listed route family",
+        "shared component, design token, or stylesheet change"
+      ],
       "html": "<p>Test split sizes against<br>the upload workflow</p>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "imgNode",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -2080,7 +2536,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -2104,7 +2560,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "imgNode",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -2128,7 +2584,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -2152,7 +2608,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -2176,7 +2632,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "imgNode",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -2195,20 +2651,20 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
-      "html": "<td><code>data-pipeline/capture/config/recording_config.yaml</code>; optional model validation only</td>",
+      "html": "<p>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "elmPartiallyObscuring",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
-        "/data-pipeline"
+        "/recipes"
       ],
       "rule": "color-contrast",
-      "signature": "ce30055d73d82b13",
+      "signature": "cb9fee2f4872b685",
       "state": "default",
-      "target": "[\"table[aria-labelledby=\\\"prerequisites\\\"] > tbody > tr:nth-child(3) > td:nth-child(2)\"]",
-      "theme": "dark"
+      "target": "[\".markdown-alert.markdown-alert-warning[dir=\\\"auto\\\"]:nth-child(4) > p:nth-child(2)\"]",
+      "theme": "light"
     },
     {
       "classification": "unresolved",
@@ -2224,7 +2680,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/contributing"
       ],
@@ -2243,36 +2699,12 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
-      "html": "<td>Required only for private HuggingFace datasets (<code>hf_token</code> credential); Azure Blob and Data Asset sources use managed identity</td>",
-      "owner": "unassigned",
-      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
-      "reason": "elmPartiallyObscuring",
-      "reviewBy": null,
-      "reviewedOn": "2026-12-11",
-      "routeFamilies": [
-        "/training"
-      ],
-      "rule": "color-contrast",
-      "signature": "d1de04071581dc56",
-      "state": "default",
-      "target": "[\"table[aria-labelledby=\\\"-prerequisites\\\"] > tbody > tr:nth-child(4) > td:nth-child(2)\"]",
-      "theme": "dark"
-    },
-    {
-      "classification": "unresolved",
-      "count": 1,
-      "evidence": null,
-      "freshnessTriggers": [
-        "Docusaurus, theme, or plugin upgrade",
-        "authored content change in a listed route family",
-        "shared component, design token, or stylesheet change"
-      ],
       "html": "<p>Test a faster codec or level<br>or reduce input volume</p>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "imgNode",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -2296,7 +2728,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/infrastructure"
       ],
@@ -2320,7 +2752,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "imgNode",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/osmo-proxy"
       ],
@@ -2339,12 +2771,36 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
+      "html": "<td>TypeScript property tests</td>",
+      "owner": "unassigned",
+      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
+      "reason": "elmPartiallyObscuring",
+      "reviewBy": null,
+      "reviewedOn": "2026-12-12",
+      "routeFamilies": [
+        "/contributing"
+      ],
+      "rule": "color-contrast",
+      "signature": "d76b3b756f4e794d",
+      "state": "default",
+      "target": "[\"table[aria-labelledby=\\\"architecture\\\"] > tbody > tr:nth-child(3) > td:nth-child(1)\"]",
+      "theme": "light"
+    },
+    {
+      "classification": "unresolved",
+      "count": 1,
+      "evidence": null,
+      "freshnessTriggers": [
+        "Docusaurus, theme, or plugin upgrade",
+        "authored content change in a listed route family",
+        "shared component, design token, or stylesheet change"
+      ],
       "html": "<td><code>infrastructure/setup/defaults.conf</code> → <code>OSMO_CHART_VERSION</code></td>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/contributing"
       ],
@@ -2368,7 +2824,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -2387,12 +2843,60 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
+      "html": "<p>",
+      "owner": "unassigned",
+      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
+      "reason": "elmPartiallyObscuring",
+      "reviewBy": null,
+      "reviewedOn": "2026-12-12",
+      "routeFamilies": [
+        "/contributing"
+      ],
+      "rule": "color-contrast",
+      "signature": "d9748adf364335c5",
+      "state": "default",
+      "target": "[\".theme-doc-markdown > p:nth-child(7)\"]",
+      "theme": "dark"
+    },
+    {
+      "classification": "unresolved",
+      "count": 1,
+      "evidence": null,
+      "freshnessTriggers": [
+        "Docusaurus, theme, or plugin upgrade",
+        "authored content change in a listed route family",
+        "shared component, design token, or stylesheet change"
+      ],
+      "html": "<td>Current <code>osmo_loadbalancer_ip</code> and any DNS variable overrides</td>",
+      "owner": "unassigned",
+      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
+      "reason": "elmPartiallyObscuring",
+      "reviewBy": null,
+      "reviewedOn": "2026-12-12",
+      "routeFamilies": [
+        "/infrastructure"
+      ],
+      "rule": "color-contrast",
+      "signature": "de188c965a840924",
+      "state": "default",
+      "target": "[\"tr:nth-child(3) > td:nth-child(3)\"]",
+      "theme": "light"
+    },
+    {
+      "classification": "unresolved",
+      "count": 1,
+      "evidence": null,
+      "freshnessTriggers": [
+        "Docusaurus, theme, or plugin upgrade",
+        "authored content change in a listed route family",
+        "shared component, design token, or stylesheet change"
+      ],
       "html": "<p>Transfer completed files</p>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "imgNode",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -2416,7 +2920,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -2440,7 +2944,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/infrastructure"
       ],
@@ -2459,12 +2963,60 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
+      "html": "<td>One site, a few robots, optionally a shared GPU box. Local GPU still optional.</td>",
+      "owner": "unassigned",
+      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
+      "reason": "elmPartiallyObscuring",
+      "reviewBy": null,
+      "reviewedOn": "2026-12-12",
+      "routeFamilies": [
+        "/recipes"
+      ],
+      "rule": "color-contrast",
+      "signature": "e16606ef160b53aa",
+      "state": "default",
+      "target": "[\"tr:nth-child(1) > td:nth-child(2)\"]",
+      "theme": "light"
+    },
+    {
+      "classification": "unresolved",
+      "count": 1,
+      "evidence": null,
+      "freshnessTriggers": [
+        "Docusaurus, theme, or plugin upgrade",
+        "authored content change in a listed route family",
+        "shared component, design token, or stylesheet change"
+      ],
+      "html": "<td>API, CLI, or configuration schema changes</td>",
+      "owner": "unassigned",
+      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
+      "reason": "elmPartiallyObscuring",
+      "reviewBy": null,
+      "reviewedOn": "2026-12-12",
+      "routeFamilies": [
+        "/contributing"
+      ],
+      "rule": "color-contrast",
+      "signature": "e1f71b89078381aa",
+      "state": "default",
+      "target": "[\"table[aria-labelledby=\\\"update-triggers\\\"] > tbody > tr:nth-child(1) > td:nth-child(1)\"]",
+      "theme": "light"
+    },
+    {
+      "classification": "unresolved",
+      "count": 1,
+      "evidence": null,
+      "freshnessTriggers": [
+        "Docusaurus, theme, or plugin upgrade",
+        "authored content change in a listed route family",
+        "shared component, design token, or stylesheet change"
+      ],
       "html": "<p>Test a faster codec or level<br>or reduce input volume</p>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "imgNode",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -2488,7 +3040,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "imgNode",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -2507,36 +3059,12 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
-      "html": "<p>",
-      "owner": "unassigned",
-      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
-      "reason": "elmPartiallyObscuring",
-      "reviewBy": null,
-      "reviewedOn": "2026-12-11",
-      "routeFamilies": [
-        "/contributing"
-      ],
-      "rule": "color-contrast",
-      "signature": "e9afed9e2524b253",
-      "state": "default",
-      "target": "[\"p:nth-child(5)\"]",
-      "theme": "dark"
-    },
-    {
-      "classification": "unresolved",
-      "count": 1,
-      "evidence": null,
-      "freshnessTriggers": [
-        "Docusaurus, theme, or plugin upgrade",
-        "authored content change in a listed route family",
-        "shared component, design token, or stylesheet change"
-      ],
       "html": "<span class=\"token plain\"> ▼</span>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/data-pipeline"
       ],
@@ -2560,7 +3088,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/evaluation"
       ],
@@ -2579,12 +3107,36 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
+      "html": "<code>training/il/scripts/submit-azureml-lerobot-pipeline.sh --with-register --register-model-name &lt;name&gt;</code>",
+      "owner": "unassigned",
+      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
+      "reason": "elmPartiallyObscured",
+      "reviewBy": null,
+      "reviewedOn": "2026-12-12",
+      "routeFamilies": [
+        "/reference"
+      ],
+      "rule": "color-contrast",
+      "signature": "eed42016363a5623",
+      "state": "default",
+      "target": "[\"tr:nth-child(7) > td:nth-child(4) > code\"]",
+      "theme": "dark"
+    },
+    {
+      "classification": "unresolved",
+      "count": 1,
+      "evidence": null,
+      "freshnessTriggers": [
+        "Docusaurus, theme, or plugin upgrade",
+        "authored content change in a listed route family",
+        "shared component, design token, or stylesheet change"
+      ],
       "html": "<p class=\"eyebrow\">Physical AI Toolchain</p>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "bgGradient",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/slides"
       ],
@@ -2608,7 +3160,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "imgNode",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/osmo-proxy"
       ],
@@ -2627,36 +3179,12 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
-      "html": "<td>HuggingFace token</td>",
-      "owner": "unassigned",
-      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
-      "reason": "elmPartiallyObscuring",
-      "reviewBy": null,
-      "reviewedOn": "2026-12-11",
-      "routeFamilies": [
-        "/training"
-      ],
-      "rule": "color-contrast",
-      "signature": "f23905ad20f4bc83",
-      "state": "default",
-      "target": "[\"table[aria-labelledby=\\\"-prerequisites\\\"] > tbody > tr:nth-child(4) > td:nth-child(1)\"]",
-      "theme": "light"
-    },
-    {
-      "classification": "unresolved",
-      "count": 1,
-      "evidence": null,
-      "freshnessTriggers": [
-        "Docusaurus, theme, or plugin upgrade",
-        "authored content change in a listed route family",
-        "shared component, design token, or stylesheet change"
-      ],
       "html": "<p class=\"eyebrow\">Physical AI Toolchain</p>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "bgGradient",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/slides"
       ],
@@ -2680,7 +3208,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "nonBmp",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/contributing"
       ],
@@ -2699,20 +3227,20 @@
         "authored content change in a listed route family",
         "shared component, design token, or stylesheet change"
       ],
-      "html": "<td>HuggingFace token</td>",
+      "html": "<td>Pure utility functions in the dataviewer frontend</td>",
       "owner": "unassigned",
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "elmPartiallyObscuring",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
-        "/training"
+        "/contributing"
       ],
       "rule": "color-contrast",
-      "signature": "f77cfb3656997461",
+      "signature": "f78cb5ff716d3900",
       "state": "default",
-      "target": "[\"table[aria-labelledby=\\\"-prerequisites\\\"] > tbody > tr:nth-child(4) > td:nth-child(1)\"]",
-      "theme": "dark"
+      "target": "[\"table[aria-labelledby=\\\"architecture\\\"] > tbody > tr:nth-child(3) > td:nth-child(3)\"]",
+      "theme": "light"
     },
     {
       "classification": "unresolved",
@@ -2728,7 +3256,7 @@
       "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
       "reason": "bgImage",
       "reviewBy": null,
-      "reviewedOn": "2026-12-11",
+      "reviewedOn": "2026-12-12",
       "routeFamilies": [
         "/"
       ],
@@ -2736,30 +3264,6 @@
       "signature": "feaa4cc8d3053c4f",
       "state": "default",
       "target": "[\"#_R_\"]",
-      "theme": "light"
-    },
-    {
-      "classification": "unresolved",
-      "count": 1,
-      "evidence": null,
-      "freshnessTriggers": [
-        "Docusaurus, theme, or plugin upgrade",
-        "authored content change in a listed route family",
-        "shared component, design token, or stylesheet change"
-      ],
-      "html": "<li>A new model needs H100 GPUs, but only A10 Spot nodes exist. Add a new H100 pool alongside the existing A10 pool.</li>",
-      "owner": "unassigned",
-      "rationale": "Seeded from crawl output; axe could not decide this result and no qualified review exists yet.",
-      "reason": "elmPartiallyObscuring",
-      "reviewBy": null,
-      "reviewedOn": "2026-12-11",
-      "routeFamilies": [
-        "/infrastructure"
-      ],
-      "rule": "color-contrast",
-      "signature": "ff648b29e22600d3",
-      "state": "default",
-      "target": "[\"ul:nth-child(7) > li:nth-child(2)\"]",
       "theme": "light"
     }
   ],
