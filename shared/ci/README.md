@@ -1,8 +1,8 @@
 ---
 title: CI Smoke Scripts
-description: GPU-free import smoke scripts for training and evaluation domains, runnable locally and in CI.
+description: GPU-free import smoke scripts and Arc edge hardware verification helpers, runnable locally and in CI.
 author: Microsoft Robotics-AI Team
-ms.date: 2026-12-03
+ms.date: 2026-12-07
 ---
 
 GPU-free import smoke checks that catch syntax, import, dependency-resolution, and interpreter/ABI regressions before they reach a GPU job. The same scripts run in CI (`.github/workflows/smoke-cpu.yml`) and locally.
@@ -53,6 +53,16 @@ shared/ci/smoke-import.sh rl --mode cpu
 |-------------------|----------------------------------------------------------------------------------|
 | `smoke-import.sh` | Inner probe: install a domain's locked deps and import it; runs on linux/x86_64  |
 | `smoke-image.sh`  | Run `smoke-import.sh` in a linux/amd64 container (`--mode cpu\|image`), any host |
+
+## 🛰️ Arc Edge Hardware Verification
+
+Standard-library Python helpers plan and render hardware verification Jobs for Azure Arc-enabled edge clusters. Any CI system, or a workstation, runs them with `python3`. See [Arc Edge Hardware Verification](../../docs/infrastructure/arc-edge-ci.md) for setup and pipeline wiring.
+
+| File                      | Purpose                                                                           |
+|---------------------------|-----------------------------------------------------------------------------------|
+| `arc-edge-profiles.json`  | Capability profiles, verification suites, and digest-pinned suite images          |
+| `plan_arc_edge_matrix.py` | Resolve a target catalog into compatible `{target, suite}` pairs as `matrix-json` |
+| `render_arc_edge_job.py`  | Render a hardened, non-root Kubernetes Job manifest for one profile and suite     |
 
 ## 🧪 Domains
 

@@ -468,7 +468,7 @@ describe('authored document inventory', () => {
     expect(discovery.sidebarItems).toHaveLength(10)
     expect(validateSidebarOwnership(discovery.documents, discovery.sidebarItems)).toEqual([])
     expect(validateTierRoutes(discovery.documents, labelData.tierNavigation)).toEqual([])
-    expect(discovery.documents).toHaveLength(88)
+    expect(discovery.documents).toHaveLength(89)
     const sourceRoutes = new Set(discovery.documents.map(({ route }) => route))
     const builtRoutes = collectBuiltRoutes()
     expect(builtRoutes.filter((route) => !sourceRoutes.has(route))).toEqual([
@@ -480,7 +480,7 @@ describe('authored document inventory', () => {
       '/slides',
       '/slides/architecture-and-tiered-adoption',
     ])
-    expect(collectSearchRoutes(searchIndex, discovery.baseUrl)).toHaveLength(88)
+    expect(collectSearchRoutes(searchIndex, discovery.baseUrl)).toHaveLength(89)
     expect(
       validateRouteSets(
         discovery.documents,

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Connect the K3s cluster to Azure Arc using an existing Azure CLI session.
-# cspell:ignore jwks
+# cspell:ignore jwks sbsa
 set -o errexit -o nounset -o pipefail
 
 # Resolve repository paths and load shared helpers plus the Arc and K3s defaults.
@@ -10,6 +10,8 @@ REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || (cd "$SCRIPT_DIR/../..
 source "$REPO_ROOT/scripts/lib/common.sh"
 # shellcheck source=../defaults.conf
 source "$SCRIPT_DIR/../defaults.conf"
+
+readonly DEFAULT_CI_NAMESPACE="ci-edge-verify"
 
 # Describe the Azure Arc target, protected kubeconfig, and optional workload identity behavior.
 show_help() {
@@ -34,11 +36,23 @@ OPTIONS:
                                  (repeatable)
     --cluster-admin-signed-in-user
                                  Grant cluster-admin to the signed-in Azure CLI user
+    --ci-namespace-object-id ID  Grant a CI identity (Entra object ID, such as a
+                                 managed identity principal ID) a job-runner Role in
+                                 the CI namespace only (repeatable)
+    --ci-namespace NAME          CI namespace to provision (default: $DEFAULT_CI_NAMESPACE)
+    --gpu-stack-label STACK      Label the node physical-ai.microsoft.com/gpu-stack=STACK
+                                 (none, l4t-cu126, sbsa-cu130, amd64-cu130)
+    --node-name NAME             Node to label; required when the cluster has more
+                                 than one node
     --config-preview             Print configuration and exit
 
 Arc cluster connect presents Entra identities to K3s by object ID, so grants use
 object IDs rather than user principal names. Each subject gets one idempotent
 ClusterRoleBinding named arc-cluster-admin-user-<id> or arc-cluster-admin-group-<id>.
+
+CI identities never receive cluster-admin. Each gets a RoleBinding named
+arc-ci-job-runner-user-<id> in the CI namespace, which can run Jobs and read their
+pods, events, and logs but cannot read Secrets.
 
 EXAMPLES:
     $(basename "$0") --subscription-id <id> --tenant-id <id> \
@@ -46,6 +60,11 @@ EXAMPLES:
       --cluster-name hil-lab-01-k3s --kubeconfig /protected/k3s.yaml \
       --context physical-ai-edge --enable-workload-identity \
       --cluster-admin-signed-in-user
+
+    $(basename "$0") --subscription-id <id> --tenant-id <id> \
+      --resource-group rg-edge --location westus2 \
+      --cluster-name hil-lab-01-k3s --kubeconfig /protected/k3s.yaml \
+      --ci-namespace-object-id <ci-identity-principal-id> --gpu-stack-label l4t-cu126
 EOF
 }
 
@@ -64,7 +83,22 @@ cluster_admin_object_ids=()
 cluster_admin_group_ids=()
 cluster_admin_signed_in_user=false
 cluster_admin_subjects=()
+ci_object_ids=()
+ci_subjects=()
+ci_namespace="$DEFAULT_CI_NAMESPACE"
+ci_namespace_set=false
+gpu_stack_label=""
+node_name=""
 readonly GUID_PATTERN='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+readonly DNS_LABEL_PATTERN='^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$'
+readonly DNS_SUBDOMAIN_PATTERN='^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$'
+readonly GPU_STACK_LABELS=(none l4t-cu126 sbsa-cu130 amd64-cu130)
+readonly GPU_STACK_LABEL_KEY="physical-ai.microsoft.com/gpu-stack"
+
+# Fail when a value option is the last argument or is followed by another option.
+require_value() {
+  [[ $# -ge 2 && -n "$2" && "$2" != -* ]] || fatal "$1 requires a value"
+}
 
 # Record one "kind:object-id" cluster-admin subject after validating the ID as a GUID.
 add_cluster_admin_subject() {
@@ -110,6 +144,10 @@ while [[ $# -gt 0 ]]; do
     --cluster-admin-object-id)   cluster_admin_object_ids+=("$2"); shift 2 ;;
     --cluster-admin-group-id)    cluster_admin_group_ids+=("$2"); shift 2 ;;
     --cluster-admin-signed-in-user) cluster_admin_signed_in_user=true; shift ;;
+    --ci-namespace-object-id)    require_value "$@"; ci_object_ids+=("$2"); shift 2 ;;
+    --ci-namespace)              require_value "$@"; ci_namespace="$2"; ci_namespace_set=true; shift 2 ;;
+    --gpu-stack-label)           require_value "$@"; gpu_stack_label="$2"; shift 2 ;;
+    --node-name)                 require_value "$@"; node_name="$2"; shift 2 ;;
     --config-preview)            config_preview=true; shift ;;
     *)                           fatal "Unknown option: $1" ;;
   esac
@@ -128,6 +166,43 @@ done
 for group_id in ${cluster_admin_group_ids[@]+"${cluster_admin_group_ids[@]}"}; do
   add_cluster_admin_subject group "$group_id" "--cluster-admin-group-id"
 done
+for object_id in ${ci_object_ids[@]+"${ci_object_ids[@]}"}; do
+  [[ "$object_id" =~ $GUID_PATTERN ]] ||
+    fatal "--ci-namespace-object-id requires a Microsoft Entra object ID (GUID): $object_id"
+  object_id="$(printf '%s' "$object_id" | tr '[:upper:]' '[:lower:]')"
+  [[ " ${ci_subjects[*]+${ci_subjects[*]}} " == *" $object_id "* ]] || ci_subjects+=("$object_id")
+done
+[[ "$ci_namespace" =~ $DNS_LABEL_PATTERN ]] ||
+  fatal "--ci-namespace must be a lowercase DNS label of at most 63 characters: $ci_namespace"
+if [[ "$ci_namespace_set" == "true" && ${#ci_subjects[@]} -eq 0 ]]; then
+  fatal "--ci-namespace requires at least one --ci-namespace-object-id"
+fi
+if [[ -n "$gpu_stack_label" && " ${GPU_STACK_LABELS[*]} " != *" $gpu_stack_label "* ]]; then
+  fatal "--gpu-stack-label must be one of: ${GPU_STACK_LABELS[*]}"
+fi
+if [[ -n "$node_name" ]]; then
+  [[ -n "$gpu_stack_label" ]] || fatal "--node-name requires --gpu-stack-label"
+  [[ ${#node_name} -le 253 && "$node_name" =~ $DNS_SUBDOMAIN_PATTERN ]] ||
+    fatal "--node-name must be a lowercase Kubernetes node name: $node_name"
+fi
+
+# Describe the CI namespace grant for the preview and summary.
+describe_ci_namespace() {
+  if (( ${#ci_subjects[@]} == 0 )); then
+    echo "not provisioned"
+  else
+    echo "$ci_namespace (job runners: ${ci_subjects[*]})"
+  fi
+}
+
+# Describe the GPU stack node label for the preview and summary.
+describe_gpu_stack_label() {
+  if [[ -z "$gpu_stack_label" ]]; then
+    echo "not set"
+  else
+    echo "$gpu_stack_label on ${node_name:-the only node}"
+  fi
+}
 
 # Show the planned Arc connection and preflight behavior, then exit without contacting Azure or Kubernetes.
 if [[ "$config_preview" == "true" ]]; then
@@ -141,6 +216,8 @@ if [[ "$config_preview" == "true" ]]; then
   print_kv "Context" "$context"
   print_kv "Workload Identity" "$enable_workload_identity"
   print_kv "Cluster Admins" "$(describe_cluster_admins preview)"
+  print_kv "CI Namespace" "$(describe_ci_namespace)"
+  print_kv "GPU Stack Label" "$(describe_gpu_stack_label)"
   print_kv "Authentication" "Azure CLI session; device-code login supported"
   exit 0
 fi
@@ -198,6 +275,98 @@ if (( ${#cluster_admin_subjects[@]} > 0 )); then
   done
 fi
 
+# Provision the CI namespace with a job-runner Role so CI identities never need cluster-admin.
+if (( ${#ci_subjects[@]} > 0 )); then
+  section "Provision CI Namespace"
+  {
+    cat << EOF
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: $ci_namespace
+  labels:
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: ci-edge-quota
+  namespace: $ci_namespace
+spec:
+  hard:
+    pods: "4"
+    requests.cpu: "4"
+    requests.memory: 8Gi
+    limits.cpu: "8"
+    limits.memory: 16Gi
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: ci-edge-limits
+  namespace: $ci_namespace
+spec:
+  limits:
+    - type: Container
+      default:
+        cpu: "1"
+        memory: 1Gi
+      defaultRequest:
+        cpu: 250m
+        memory: 256Mi
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ci-edge-job-runner
+  namespace: $ci_namespace
+rules:
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create", "get", "list", "watch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods", "events"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+EOF
+    for subject_id in "${ci_subjects[@]}"; do
+      cat << EOF
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: arc-ci-job-runner-user-$subject_id
+  namespace: $ci_namespace
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ci-edge-job-runner
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: $subject_id
+EOF
+    done
+  } | kubectl --kubeconfig "$kubeconfig" --context "$context" apply -f -
+fi
+
+# Label the node with its GPU stack so CI Jobs land only on capable hardware.
+if [[ -n "$gpu_stack_label" ]]; then
+  section "Label GPU Stack"
+  if [[ -z "$node_name" ]]; then
+    read -r -a cluster_nodes <<< "$(kubectl --kubeconfig "$kubeconfig" --context "$context" get nodes \
+      -o jsonpath='{.items[*].metadata.name}')"
+    (( ${#cluster_nodes[@]} == 1 )) ||
+      fatal "Found ${#cluster_nodes[@]} nodes; pass --node-name to choose which node to label"
+    node_name="${cluster_nodes[0]}"
+  fi
+  kubectl --kubeconfig "$kubeconfig" --context "$context" label node "$node_name" \
+    "$GPU_STACK_LABEL_KEY=$gpu_stack_label" --overwrite
+fi
+
 # When requested, align K3s token settings with the Arc OIDC issuer.
 if [[ "$enable_workload_identity" == "true" ]]; then
   for ((attempt = 1; attempt <= 60; attempt++)); do
@@ -232,4 +401,6 @@ print_kv "Arc Kubernetes" "connected"
 print_kv "Workload Identity" "$enable_workload_identity"
 print_kv "OIDC Issuer" "${oidc_issuer:-not configured}"
 print_kv "Cluster Admins" "$(describe_cluster_admins summary)"
+print_kv "CI Namespace" "$(describe_ci_namespace)"
+print_kv "GPU Stack Label" "$(describe_gpu_stack_label)"
 info "Arc-enabled Kubernetes onboarding complete"

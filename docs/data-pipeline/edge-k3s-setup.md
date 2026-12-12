@@ -2,9 +2,11 @@
 title: Ubuntu HiL Host and K3s Setup
 description: Prepare Ubuntu and install one owned local K3s compute plane for the progressive T3 HiL journey.
 author: Microsoft Robotics-AI Team
-ms.date: 2026-10-16
+ms.date: 2026-12-07
 ms.topic: how-to
 ---
+
+<!-- cspell:ignore sbsa -->
 
 Prepare Ubuntu 22.04 or 24.04 and install one pinned, owned K3s node. Local compute readiness does not depend on VPN, Azure Arc, GPU support, storage integration, or access to the remote OSMO environment.
 
@@ -100,6 +102,19 @@ Arc cluster connect (`az connectedk8s proxy`) authenticates operators with Micro
 Arc presents identities by object ID, including guest accounts, so the grants take object IDs rather than user principal names. Each subject gets one ClusterRoleBinding named `arc-cluster-admin-user-<id>` or `arc-cluster-admin-group-<id>`, and reruns leave existing bindings unchanged.
 
 Operators also need the Azure Arc Enabled Kubernetes Cluster User Role on the Arc resource to open the proxy. For read-only access, bind the built-in `view` ClusterRole plus a ClusterRole that can read nodes instead of granting `cluster-admin`.
+
+### Grant CI Access
+
+Automated hardware verification uses its own identity and never receives `cluster-admin`. Pass the CI managed identity's principal ID and label the node with its GPU stack:
+
+| Option                          | Effect                                                                                            |
+|---------------------------------|---------------------------------------------------------------------------------------------------|
+| `--ci-namespace-object-id <id>` | Creates the CI namespace and binds the `ci-edge-job-runner` Role to the object ID; repeatable     |
+| `--ci-namespace <name>`         | CI namespace to create; defaults to `ci-edge-verify`                                              |
+| `--gpu-stack-label <stack>`     | Sets `physical-ai.microsoft.com/gpu-stack` to `none`, `l4t-cu126`, `sbsa-cu130`, or `amd64-cu130` |
+| `--node-name <name>`            | Node to label; required when the cluster has more than one node                                   |
+
+The CI namespace enforces PodSecurity `baseline`, warns on `restricted`, and caps pods, CPU, and memory. The `ci-edge-job-runner` Role can run Jobs and read pods, events, and logs, but cannot read Secrets. See [Arc Edge Hardware Verification](../infrastructure/arc-edge-ci.md) for the end-to-end setup.
 
 ## Choose Reachability
 

@@ -161,13 +161,14 @@ def _run_outcome(
         top_p=top_p,
     )
     votes: list[bool] = []
-    for i in range(max(1, n_samples)):
-        text = backend.generate(
-            system_prompt=OUTCOME_SYSTEM_PROMPT,
-            user_prompt=user_prompt,
-            images=frames,
-            config=config,
-        )
+    texts = backend.generate_samples(
+        system_prompt=OUTCOME_SYSTEM_PROMPT,
+        user_prompt=user_prompt,
+        images=frames,
+        config=config,
+        n=max(1, n_samples),
+    )
+    for i, text in enumerate(texts):
         decision = parse_outcome_response(text)
         if decision is None:
             _LOGGER.warning("Judge outcome format violation sample=%d", int(i))

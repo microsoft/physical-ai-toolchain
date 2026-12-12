@@ -382,20 +382,22 @@ The launcher selects the evaluator dependencies for the configured backend. For
 container build profiles and Azure setup, see the
 [deployment guide](../../evaluation/vlm_judge/README.md).
 
-| Variable                   | Default                       | Description                                                                             |
-|----------------------------|-------------------------------|-----------------------------------------------------------------------------------------|
-| `VLM_JUDGE_ENABLED`        | `false`                       | Enable the viewer judge and durable `/api/judge` lifecycle routes                       |
-| `VLM_JUDGE_BACKEND`        | `echo`                        | `qwen3-vl` (local HF), `openai-compat` (vLLM, NIM, Azure OpenAI), or `echo`             |
-| `VLM_JUDGE_MODEL_ID`       | `Qwen/Qwen3-VL-4B-Instruct`   | HF model id or remote model name                                                        |
-| `VLM_JUDGE_MODEL_REVISION` | Unset                         | Required full Hub commit SHA for native Qwen; omit for explicit local model directories |
-| `VLM_JUDGE_BASE_URL`       | —                             | OpenAI-compatible server URL (`openai-compat` only)                                     |
-| `VLM_JUDGE_API_KEY`        | —                             | API key for non-Azure endpoints; ignored for Azure endpoints                            |
-| `VLM_JUDGE_N_FRAMES`       | `12`                          | Frames sampled per episode                                                              |
-| `VLM_JUDGE_PROCESS_METHOD` | `gvl`                         | Process-reward method: `gvl` (shuffle-and-rank) or `chronological`                      |
-| `VLM_JUDGE_CACHE_DIR`      | Unset                         | Disposable inference cache, not durable job authority                                   |
-| `VLM_JUDGE_JOB_DIR`        | Derived local default         | Durable local job root; Compose uses `/state/judge`, Azure mode uses shared Blob state  |
-| `VLM_JUDGE_CAPACITY`       | `1`                           | Shared maximum concurrent judgment work for a capacity scope                            |
-| `VLM_JUDGE_CAPACITY_SCOPE` | `configured-inference-device` | Shared identity for workers using the same inference capacity                           |
+| Variable                         | Default                       | Description                                                                                                                                                                                                                                                      |
+|----------------------------------|-------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `VLM_JUDGE_ENABLED`              | `false`                       | Enable the viewer judge and durable `/api/judge` lifecycle routes                                                                                                                                                                                                |
+| `VLM_JUDGE_BACKEND`              | `echo`                        | `qwen3-vl` (local HF), `openai-compat` (vLLM, NIM, Azure OpenAI), or `echo`                                                                                                                                                                                      |
+| `VLM_JUDGE_MODEL_ID`             | `Qwen/Qwen3-VL-4B-Instruct`   | HF model id or remote model name                                                                                                                                                                                                                                 |
+| `VLM_JUDGE_MODEL_REVISION`       | Unset                         | Required full Hub commit SHA for native Qwen; omit for explicit local model directories                                                                                                                                                                          |
+| `VLM_JUDGE_BASE_URL`             | —                             | OpenAI-compatible server URL (`openai-compat` only)                                                                                                                                                                                                              |
+| `VLM_JUDGE_API_KEY`              | —                             | API key for non-Azure endpoints; ignored for Azure endpoints                                                                                                                                                                                                     |
+| `VLM_JUDGE_N_FRAMES`             | `12`                          | Frames sampled per episode                                                                                                                                                                                                                                       |
+| `VLM_JUDGE_PROCESS_METHOD`       | `gvl`                         | Process-reward method: `gvl` (shuffle-and-rank) or `chronological`                                                                                                                                                                                               |
+| `VLM_JUDGE_VOTE_BATCHING`        | `true`                        | `qwen3-vl`: decode the outcome votes as one batch after a single prefill                                                                                                                                                                                         |
+| `VLM_JUDGE_FUSED_DECODE_RMSNORM` | `false`                       | Opt-in for `qwen3-vl`: fused RMSNorm for decode steps. The speedup depends on GPU architecture and memory bandwidth (about 15% on an RTX 5090, about 3% on an A10), and it may shift GVL progress scores; needs bfloat16 on CUDA, else falls back with a warning |
+| `VLM_JUDGE_CACHE_DIR`            | Unset                         | Disposable inference cache, not durable job authority                                                                                                                                                                                                            |
+| `VLM_JUDGE_JOB_DIR`              | Derived local default         | Durable local job root; Compose uses `/state/judge`, Azure mode uses shared Blob state                                                                                                                                                                           |
+| `VLM_JUDGE_CAPACITY`             | `1`                           | Shared maximum concurrent judgment work for a capacity scope                                                                                                                                                                                                     |
+| `VLM_JUDGE_CAPACITY_SCOPE`       | `configured-inference-device` | Shared identity for workers using the same inference capacity                                                                                                                                                                                                    |
 
 Configure inference authentication for the target environment, independently of
 Blob storage authentication. The current Azure inference setup is for development;
@@ -410,6 +412,10 @@ Hub pin. Existing viewer authentication and CSRF remain unchanged; standalone
 `VLM_JUDGE_ALLOW_UNAUTHENTICATED`, `VLM_JUDGE_DATASETS` and `VLM_JUDGE_LOCAL_ACTOR`
 do not govern this router.
 Viewer media must remain inside its dataset directory, including metadata-derived paths.
+
+The two `qwen3-vl` inference switches, their memory and output effects, and the
+cache and saved-job cost of opting in to fused RMSNorm are described in the judge's
+[in-process inference optimizations](../../evaluation/vlm_judge/README.md#in-process-inference-optimizations).
 
 > [!NOTE]
 > **Process-reward method (`VLM_JUDGE_PROCESS_METHOD`).** The per-frame progress
