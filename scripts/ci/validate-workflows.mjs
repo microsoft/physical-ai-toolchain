@@ -660,8 +660,14 @@ export function validateWorkflows(graph, contract = loadContract()) {
     'Documentation promotion must require release-complete recomposition');
   const buildSteps = build?.steps ?? [];
   const verifyIndex = buildSteps.findIndex(step => hasPromotionCommand(step, 'verify-promoted'));
-  check(verifyIndex >= 0 && verifyIndex < buildSteps.indexOf(uploads[0]) && unconditional(buildSteps[verifyIndex])
-    && uploads[0]?.with?.path === 'artifacts/accessibility/publish/collection/docs/docusaurus/build',
+  const stageIndex = buildSteps.findIndex(step =>
+    step.run?.includes('scripts.accessibility.public_report stage-publication')
+    && step.run.includes('--package artifacts/accessibility/publish')
+    && step.run.includes('--output artifacts/accessibility/publication')
+    && step.run.includes('--manifest artifacts/accessibility/publication-manifest.json'));
+  check(verifyIndex >= 0 && verifyIndex < stageIndex && stageIndex < buildSteps.indexOf(uploads[0])
+    && unconditional(buildSteps[verifyIndex]) && unconditional(buildSteps[stageIndex])
+    && uploads[0]?.with?.path === 'artifacts/accessibility/publication',
   'Documentation artifact verification must verify the exact retained build before Pages upload');
   const deploySteps = deploy?.steps ?? [];
   const currentMain = deploySteps[deploySteps.indexOf(deployments[0]) - 1];

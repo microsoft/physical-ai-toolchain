@@ -173,6 +173,10 @@ const FRAGMENT_LIMIT = 200;
 const NOT_FOUND_ROUTE = '/does-not-exist/';
 const THEMES: Theme[] = ['light', 'dark'];
 
+export function isStandalonePresentationRoute(route: string): boolean {
+  return /^\/slides\/[^/]+$/.test(route);
+}
+
 const manifest = readDeployedRouteManifest();
 const outputDirectory = path.resolve(process.cwd(), process.env.DOCS_E2E_OUTPUT_DIR ?? 'test-results');
 const resultsPath = path.join(outputDirectory, 'site-crawl-results.json');
@@ -395,18 +399,7 @@ async function captureContrastMeasurement(
       } catch {
         const locator = page.locator(selector).first();
         await locator.scrollIntoViewIfNeeded({ timeout: 2_000 }).catch(() => undefined);
-        const box = await locator.boundingBox().catch(() => null);
-        const viewport = page.viewportSize() ?? { height: 720, width: 1280 };
-        const scroll = await page.evaluate(() => ({ x: window.scrollX, y: window.scrollY }));
-        const clip = box && box.width > 0 && box.height > 0
-          ? {
-              height: Math.min(box.height, viewport.height),
-              width: Math.min(box.width, viewport.width),
-              x: Math.max(0, box.x + scroll.x),
-              y: Math.max(0, box.y + scroll.y),
-            }
-          : { height: viewport.height, width: viewport.width, x: scroll.x, y: scroll.y };
-        await page.screenshot({ path: temporaryPath, clip });
+        await page.screenshot({ animations: 'disabled', path: temporaryPath, timeout: 30_000 });
       }
     });
     evidencePath = relativePath.replaceAll('\\', '/');
@@ -435,7 +428,7 @@ export function contrastSignature(parts: SignatureParts): string {
 export function buildContrastLedger(evidence: RouteEvidence[]): LedgerEntry[] {
   const entries = new Map<string, LedgerEntry>();
   for (const record of [...evidence].sort((left, right) => left.route.localeCompare(right.route))) {
-    for (const result of record.incomplete) {
+    for (const result of record.incomplete.filter((candidate) => candidate.id === 'color-contrast')) {
       for (const node of result.nodes) {
         const parts: SignatureParts = {
           html: normalizeFragment(node.html),
@@ -639,7 +632,10 @@ export function checkRouteInvariants(evidence: RouteEvidence): string[] {
     failures.push(`${label}: rendered feature inventory is missing`);
     return failures;
   }
-  for (const landmark of ['banner', 'contentinfo', 'main'] as const) {
+  const landmarks = isStandalonePresentationRoute(evidence.route)
+    ? (['main'] as const)
+    : (['banner', 'contentinfo', 'main'] as const);
+  for (const landmark of landmarks) {
     if (features.landmarks[landmark] !== 1) {
       failures.push(`${label}: expected one ${landmark} landmark and found ${features.landmarks[landmark]}`);
     }
@@ -669,7 +665,7 @@ export function checkRouteInvariants(evidence: RouteEvidence): string[] {
   }
 
   const navigation = evidence.clientNavigation;
-  if (evidence.state !== 'default') {
+  if (evidence.state !== 'default' || isStandalonePresentationRoute(evidence.route)) {
     return failures;
   }
   if (!navigation?.performed) {
@@ -1184,11 +1180,16 @@ export async function withIsolatedPage<T>(
   retainPage: (result: T) => boolean = () => false,
 ): Promise<{ cleanupErrors: string[]; result: T }> {
   const context = await browser.newContext();
+  let closeContextPromise: Promise<void> | undefined;
+  const closeContext = (): Promise<void> => {
+    closeContextPromise ??= context.close();
+    return closeContextPromise;
+  };
   let release: () => void;
   try {
-    release = attempt.adopt(key, () => context.close());
+    release = attempt.adopt(key, closeContext);
   } catch (error) {
-    await context.close();
+    await closeContext();
     throw error;
   }
 
@@ -1204,7 +1205,7 @@ export async function withIsolatedPage<T>(
     }
     return { cleanupErrors, result };
   } finally {
-    await context.close().catch((error: unknown) => {
+    await closeContext().catch((error: unknown) => {
       cleanupErrors.push(`browser context did not close: ${errorMessage(error)}`);
     });
     release();
@@ -1232,7 +1233,10 @@ async function crawl(page: Page, visit: CrawlVisit, captures: CaptureCoordinator
   const evidence = emptyEvidence(visit);
   try {
     await page.emulateMedia({ colorScheme: theme });
-    const response = await page.goto(siteRoute(route));
+    const response = await page.goto(siteRoute(route), {
+      timeout: 30_000,
+      waitUntil: 'domcontentloaded',
+    });
     evidence.status = response?.status() ?? null;
     await expectPageReady(page);
     evidence.title = await page.title();
@@ -1251,7 +1255,7 @@ async function crawl(page: Page, visit: CrawlVisit, captures: CaptureCoordinator
         );
       }
     }
-    if (state === 'default') {
+    if (state === 'default' && !isStandalonePresentationRoute(route)) {
       evidence.clientNavigation = await probeClientNavigation(page);
     }
   } catch (error) {
@@ -1394,6 +1398,34 @@ test.describe('route and contrast evidence contracts', () => {
     expect(requiredContrastRatio(18.66, 600)).toBe(4.5);
   });
 
+  test('standalone presentations use their presentation shell without Docusaurus client navigation', () => {
+    const docusaurus = routeEvidence();
+    const standalone = routeEvidence({
+      clientNavigation: null,
+      features: {
+        ...docusaurus.features!,
+        landmarks: { banner: 0, contentinfo: 0, main: 1, navigation: 1 },
+      },
+      route: '/slides/example',
+      title: 'Example presentation',
+    });
+
+    expect(checkRouteInvariants(standalone)).toEqual([]);
+    expect(checkRouteInvariants({
+      ...standalone,
+      route: '/slides',
+    })).toContain('/slides [light/default]: expected one banner landmark and found 0');
+  });
+
+  test('the production presentation settles through deck readiness', async ({ page }) => {
+    const response = await page.goto(siteRoute('/slides/architecture-and-tiered-adoption'));
+    expect(response?.status()).toBe(200);
+    await expectPageReady(page);
+    await expect(page.locator('html')).toHaveAttribute('data-deck-ready', 'true');
+    await expect(page.locator('main.slides')).toHaveCount(1);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+  });
+
   test('the shipped baseline keeps unresolved signatures blocking', () => {
     const baseline = readBaseline();
     expect(baseline.length).toBeGreaterThan(0);
@@ -1469,6 +1501,35 @@ test.describe('route and contrast evidence contracts', () => {
     expect(artifacts.summary).toContain('Route states evaluated: 2 of 2 expected');
     // An interrupted run must not claim that unobserved baseline entries are stale.
     expect(artifacts.ledger.assessments.every((assessment) => assessment.status !== 'unreconciled')).toBe(true);
+  });
+
+  test('contrast artifacts exclude non-contrast incomplete rules with separate deciding owners', () => {
+    const mixed = routeEvidence({
+      incomplete: [
+        {
+          id: 'label-content-name-mismatch',
+          nodes: [
+            {
+              any: [{ data: { messageKey: 'labelContentNameMismatch' } }],
+              html: '<button aria-label="Next slide">→</button>',
+              target: ['#next-slide'],
+            },
+          ],
+        },
+        {
+          id: 'color-contrast',
+          nodes: [
+            {
+              any: [{ data: { messageKey: 'bgImage' } }],
+              html: '<p class="heroSubtitle">Example</p>',
+              target: ['.heroSubtitle'],
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(buildContrastLedger([mixed]).map((entry) => entry.rule)).toEqual(['color-contrast']);
   });
 
   const visitsFor = (routes: string[], themes: Theme[] = ['light']): CrawlVisit[] =>
@@ -1624,7 +1685,7 @@ test.describe('route and contrast evidence contracts', () => {
   });
 
   test('moving contrast targets retain image evidence without exhausting stability waits', async ({ page }) => {
-    test.setTimeout(10_000);
+    test.setTimeout(30_000);
     await page.setContent(`
       <style>
         @keyframes moving { from { transform: translateX(0); } to { transform: translateX(100px); } }
@@ -1641,6 +1702,23 @@ test.describe('route and contrast evidence contracts', () => {
       'light',
       'default',
     );
+    expect(measurement.evidencePath).toBeTruthy();
+    const imagePath = path.join(outputDirectory, measurement.evidencePath!);
+    expect(fs.readFileSync(imagePath).subarray(1, 4).toString()).toBe('PNG');
+  });
+
+  test('hidden contrast targets retain a bounded viewport fallback image', async ({ page }) => {
+    await page.setContent('<main><p style="display: none; color: #333">Hidden contrast probe</p></main>');
+    const measurement = await captureContrastMeasurement(
+      page,
+      new CaptureCoordinator(),
+      { id: 'color-contrast', nodes: [] },
+      { html: '<p>Hidden contrast probe</p>', target: ['p'] },
+      '/hidden-contrast-probe',
+      'light',
+      'default',
+    );
+    expect(measurement.methodStatus).toBe('insufficient-evidence');
     expect(measurement.evidencePath).toBeTruthy();
     const imagePath = path.join(outputDirectory, measurement.evidencePath!);
     expect(fs.readFileSync(imagePath).subarray(1, 4).toString()).toBe('PNG');

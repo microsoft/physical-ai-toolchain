@@ -20,7 +20,11 @@ const mermaidManifest = readMermaidManifest();
 const taskListRoute = '/contributing/security-review/';
 const firstTierCategory = 'T0 - Dev (default)';
 
-test.beforeEach(({ page }) => watchUnexpectedPageErrors(page));
+test.beforeEach(async ({ page }) => {
+  watchUnexpectedPageErrors(page);
+  await page.route('**/accessibility-report.json', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
+});
 test.afterEach(({ page }) => expectNoUnexpectedPageErrors(
   page,
   page.url().includes('/does-not-exist/') ? [/console: Failed to load resource:.*404/] : [],
@@ -93,6 +97,36 @@ for (const diagram of mermaidManifest.diagrams) {
     });
   }
 }
+
+test('Mermaid keeps a settled graphic while an explicit theme rerender runs', evidence(
+  'dcs08-mermaid-rerender',
+  [{ journeyId: 'DCS08', method: 'PLAYWRIGHT_VISUAL' }],
+), async ({ page }) => {
+  const diagram = mermaidManifest.diagrams[0];
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto(siteRoute(diagram.route));
+  await expectPageReady(page);
+
+  const container = page.locator('.docusaurus-mermaid-container').nth(diagram.ordinal - 1);
+  const svg = container.locator('svg');
+  await expect(svg).toHaveCount(1);
+  await expect(svg).toHaveAccessibleName(diagram.title);
+  await expect(svg).toHaveAccessibleDescription(diagram.description);
+
+  const toggle = page.locator('.navbar button[class*="toggleButton"]').first();
+  await toggle.focus();
+  await toggle.press('Enter');
+  await expect(page.locator('html')).toHaveAttribute('data-theme-choice', 'light');
+  await expect(container.locator('svg')).toHaveCount(1);
+
+  await toggle.press('Enter');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(page.locator('html')).toHaveAttribute('data-theme-choice', 'dark');
+  await expect(container.locator('svg')).toHaveCount(1);
+  await expect(svg).toHaveAccessibleName(diagram.title);
+  await expect(svg).toHaveAccessibleDescription(diagram.description);
+  await expect(toggle).toBeFocused();
+});
 
 test('breadcrumbs retain local layout and current-page semantics', async ({ page }) => {
   await page.goto(siteRoute(representativeRoutes.article));

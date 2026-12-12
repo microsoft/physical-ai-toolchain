@@ -19,6 +19,481 @@
     ],
     "visualStates": ["desktop"]
   },
+  "routes": [
+    {
+      "path": "/physical-ai-toolchain/",
+      "title": "Physical AI Toolchain home",
+      "surfaceIds": ["home"]
+    },
+    {
+      "path": "/physical-ai-toolchain/search/",
+      "title": "Documentation search",
+      "surfaceIds": ["search-results"]
+    },
+    {
+      "path": "/physical-ai-toolchain/documentation/",
+      "title": "Documentation article",
+      "surfaceIds": ["documentation"]
+    },
+    {
+      "path": "/physical-ai-toolchain/accessibility/",
+      "title": "Accessibility overview",
+      "surfaceIds": ["accessibility-hub"]
+    },
+    {
+      "path": "/physical-ai-toolchain/accessibility/report/",
+      "title": "Accessibility report",
+      "surfaceIds": ["accessibility-report"]
+    },
+    {
+      "path": "/physical-ai-toolchain/accessibility/screen-reader-calibration/",
+      "title": "Screen reader calibration",
+      "surfaceIds": ["screen-reader-calibration"]
+    },
+    {
+      "path": "/physical-ai-toolchain/slides/",
+      "title": "Presentations",
+      "surfaceIds": ["presentation-gallery"]
+    },
+    {
+      "path": "/physical-ai-toolchain/slides/architecture-and-tiered-adoption",
+      "title": "Physical AI Toolchain: Architecture and Tiered Adoption",
+      "surfaceIds": ["presentation-player"]
+    }
+  ],
+  "surfaces": [
+    {
+      "id": "home",
+      "type": "page",
+      "route": "/physical-ai-toolchain/",
+      "selector": "main",
+      "states": [
+        {
+          "state": "desktop",
+          "evidence": {
+            "method": "PLAYWRIGHT_VISUAL",
+            "journeyIds": ["DCS09", "DCS10"]
+          }
+        },
+        {
+          "state": "reflow-320",
+          "evidence": {
+            "method": "PLAYWRIGHT_VISUAL",
+            "journeyIds": ["DCS04", "DCS09"]
+          }
+        },
+        {
+          "state": "text-resize-200",
+          "evidence": {
+            "method": "PLAYWRIGHT_VISUAL",
+            "journeyIds": ["DCS09", "DCS10"]
+          }
+        },
+        {
+          "state": "text-spacing",
+          "evidence": {
+            "method": "PLAYWRIGHT_VISUAL",
+            "journeyIds": ["DCS09"]
+          }
+        },
+        {
+          "state": "dark",
+          "evidence": {
+            "method": "PLAYWRIGHT_VISUAL",
+            "journeyIds": ["DCS11"]
+          }
+        },
+        {
+          "state": "forced-colors",
+          "evidence": {
+            "method": "PLAYWRIGHT_VISUAL",
+            "journeyIds": ["DCS11"]
+          }
+        },
+        {
+          "state": "reduced-motion",
+          "evidence": {
+            "method": "PLAYWRIGHT_VISUAL",
+            "journeyIds": ["DCS09"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "search-results",
+      "type": "page",
+      "route": "/physical-ai-toolchain/search/",
+      "selector": "main",
+      "states": [
+        {
+          "state": "results",
+          "evidence": {
+            "methods": ["PLAYWRIGHT_KEYBOARD", "PLAYWRIGHT_LIVE_REGION", "PLAYWRIGHT_TREE"],
+            "journeyIds": ["DCS06"]
+          }
+        },
+        {
+          "state": "no-results",
+          "evidence": {
+            "methods": ["PLAYWRIGHT_KEYBOARD", "PLAYWRIGHT_LIVE_REGION", "PLAYWRIGHT_TREE"],
+            "journeyIds": ["DCS06"]
+          }
+        },
+        {
+          "state": "refocus",
+          "evidence": {
+            "methods": ["PLAYWRIGHT_KEYBOARD", "NVDA"],
+            "journeyIds": ["DCS06", "DCS13"]
+          }
+        },
+        {
+          "state": "desktop",
+          "evidence": {
+            "method": "PLAYWRIGHT_VISUAL",
+            "journeyIds": ["DCS06", "DCS09"]
+          }
+        },
+        {
+          "state": "reflow-320",
+          "evidence": {
+            "method": "PLAYWRIGHT_VISUAL",
+            "journeyIds": ["DCS04", "DCS09"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "documentation",
+      "type": "page",
+      "route": "/physical-ai-toolchain/documentation/",
+      "selector": "main",
+      "states": [
+        {
+          "state": "desktop",
+          "evidence": {
+            "method": "PLAYWRIGHT_VISUAL",
+            "journeyIds": ["DCS02", "DCS07"]
+          }
+        },
+        {
+          "state": "focus",
+          "evidence": {
+            "methods": ["PLAYWRIGHT_KEYBOARD", "PLAYWRIGHT_TREE"],
+            "journeyIds": ["DCS02", "DCS03"]
+          }
+        },
+        {
+          "state": "reflow-320",
+          "evidence": {
+            "method": "PLAYWRIGHT_VISUAL",
+            "journeyIds": ["DCS04", "DCS09"]
+          }
+        },
+        {
+          "state": "text-spacing",
+          "evidence": {
+            "method": "PLAYWRIGHT_VISUAL",
+            "journeyIds": ["DCS09"]
+          }
+        },
+        {
+          "state": "dark",
+          "evidence": {
+            "method": "PLAYWRIGHT_VISUAL",
+            "journeyIds": ["DCS11"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "accessibility-hub",
+      "type": "page",
+      "route": "/physical-ai-toolchain/accessibility/",
+      "selector": "main",
+      "states": [
+        {
+          "state": "desktop",
+          "evidence": {
+            "method": "PLAYWRIGHT_VISUAL",
+            "journeyIds": ["DCS03", "DCS07"]
+          }
+        },
+        {
+          "state": "focus",
+          "evidence": {
+            "methods": ["PLAYWRIGHT_KEYBOARD", "PLAYWRIGHT_TREE"],
+            "journeyIds": ["DCS02", "DCS03"]
+          }
+        },
+        {
+          "state": "reflow-320",
+          "evidence": {
+            "method": "PLAYWRIGHT_VISUAL",
+            "journeyIds": ["DCS04", "DCS09"]
+          }
+        },
+        {
+          "state": "text-spacing",
+          "evidence": {
+            "method": "PLAYWRIGHT_VISUAL",
+            "journeyIds": ["DCS09"]
+          }
+        },
+        {
+          "state": "dark",
+          "evidence": {
+            "method": "PLAYWRIGHT_VISUAL",
+            "journeyIds": ["DCS11"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "screen-reader-calibration",
+      "type": "page",
+      "route": "/physical-ai-toolchain/accessibility/screen-reader-calibration/",
+      "selector": "main",
+      "states": [
+        {
+          "state": "initial",
+          "evidence": {
+            "methods": ["NVDA", "PLAYWRIGHT_TREE"],
+            "journeyIds": ["DCS13"]
+          }
+        },
+        {
+          "state": "checked",
+          "evidence": {
+            "method": "NVDA",
+            "journeyIds": ["DCS13"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "accessibility-report",
+      "type": "page",
+      "route": "/physical-ai-toolchain/accessibility/report/",
+      "selector": "main",
+      "states": [
+        {
+          "state": "checking",
+          "evidence": {
+            "method": "COMPONENT_TEST",
+            "journeyIds": ["DCS01", "DCS12"]
+          }
+        },
+        {
+          "state": "unavailable",
+          "evidence": {
+            "methods": ["COMPONENT_TEST", "PLAYWRIGHT_TREE"],
+            "journeyIds": ["DCS01", "DCS02", "DCS12"]
+          }
+        },
+        {
+          "state": "complete",
+          "evidence": {
+            "methods": ["COMPONENT_TEST", "PLAYWRIGHT_TREE"],
+            "journeyIds": ["DCS01", "DCS02", "DCS12"]
+          }
+        },
+        {
+          "state": "stale",
+          "evidence": {
+            "method": "COMPONENT_TEST",
+            "journeyIds": ["DCS12"]
+          }
+        },
+        {
+          "state": "invalid",
+          "evidence": {
+            "method": "COMPONENT_TEST",
+            "journeyIds": ["DCS12"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "presentation-gallery",
+      "type": "page",
+      "route": "/physical-ai-toolchain/slides/",
+      "selector": "main",
+      "states": [
+        {
+          "state": "desktop",
+          "evidence": {
+            "methods": ["PLAYWRIGHT_KEYBOARD", "PLAYWRIGHT_VISUAL"],
+            "journeyIds": ["DCS14"]
+          }
+        },
+        {
+          "state": "dark",
+          "evidence": {
+            "method": "PLAYWRIGHT_VISUAL",
+            "journeyIds": ["DCS14"]
+          }
+        },
+        {
+          "state": "reflow-320",
+          "evidence": {
+            "method": "PLAYWRIGHT_VISUAL",
+            "journeyIds": ["DCS14"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "presentation-player",
+      "type": "presentation",
+      "route": "/physical-ai-toolchain/slides/architecture-and-tiered-adoption",
+      "selector": "main.slides",
+      "states": [
+        {
+          "state": "initial",
+          "evidence": {
+            "methods": ["NVDA", "PLAYWRIGHT_TREE"],
+            "journeyIds": ["DCS14"]
+          }
+        },
+        {
+          "state": "current",
+          "evidence": {
+            "methods": ["NVDA", "PLAYWRIGHT_KEYBOARD", "PLAYWRIGHT_LIVE_REGION", "PLAYWRIGHT_TREE"],
+            "journeyIds": ["DCS14"]
+          }
+        },
+        {
+          "state": "reading",
+          "evidence": {
+            "methods": ["PLAYWRIGHT_KEYBOARD", "PLAYWRIGHT_TREE", "PLAYWRIGHT_VISUAL"],
+            "journeyIds": ["DCS14"]
+          }
+        },
+        {
+          "state": "dialog",
+          "evidence": {
+            "methods": ["PLAYWRIGHT_KEYBOARD", "PLAYWRIGHT_TREE"],
+            "journeyIds": ["DCS14"]
+          }
+        },
+        {
+          "state": "fullscreen",
+          "evidence": {
+            "methods": ["PLAYWRIGHT_KEYBOARD", "PLAYWRIGHT_VISUAL"],
+            "journeyIds": ["DCS14"]
+          }
+        },
+        {
+          "state": "bundle-parity",
+          "evidence": {
+            "method": "SOURCE_INSPECTION",
+            "journeyIds": ["DCS14"]
+          }
+        },
+        {
+          "state": "reflow-320",
+          "evidence": {
+            "method": "PLAYWRIGHT_VISUAL",
+            "journeyIds": ["DCS14"]
+          }
+        },
+        {
+          "state": "text-resize-200",
+          "evidence": {
+            "method": "PLAYWRIGHT_VISUAL",
+            "journeyIds": ["DCS14"]
+          }
+        },
+        {
+          "state": "text-spacing",
+          "evidence": {
+            "method": "PLAYWRIGHT_VISUAL",
+            "journeyIds": ["DCS14"]
+          }
+        },
+        {
+          "state": "dark",
+          "evidence": {
+            "method": "PLAYWRIGHT_VISUAL",
+            "journeyIds": ["DCS14"]
+          }
+        },
+        {
+          "state": "forced-colors",
+          "evidence": {
+            "method": "PLAYWRIGHT_VISUAL",
+            "journeyIds": ["DCS14"]
+          }
+        },
+        {
+          "state": "reduced-motion",
+          "evidence": {
+            "method": "PLAYWRIGHT_VISUAL",
+            "journeyIds": ["DCS14"]
+          }
+        },
+        {
+          "state": "touch-scroll",
+          "evidence": {
+            "method": "PLAYWRIGHT_POINTER",
+            "journeyIds": ["DCS14"]
+          }
+        }
+      ]
+    }
+  ],
+  "probeScoping": [
+    {
+      "probe": "probe-axe",
+      "surfaces": ["home", "search-results", "documentation", "accessibility-hub", "accessibility-report", "screen-reader-calibration", "presentation-gallery", "presentation-player"],
+      "states": ["desktop", "results", "no-results", "initial", "checked", "current", "reading", "dialog", "fullscreen", "unavailable", "complete"]
+    },
+    {
+      "probe": "probe-aria-tree",
+      "surfaces": ["search-results", "documentation", "accessibility-hub", "accessibility-report", "screen-reader-calibration", "presentation-player"],
+      "states": ["results", "no-results", "refocus", "focus", "initial", "checked", "current", "reading", "dialog", "unavailable", "complete"]
+    },
+    {
+      "probe": "probe-keyboard-traversal",
+      "surfaces": ["home", "search-results", "documentation", "accessibility-hub", "accessibility-report", "presentation-gallery", "presentation-player"],
+      "states": ["desktop", "results", "focus", "current", "reading", "dialog", "fullscreen"]
+    },
+    {
+      "probe": "probe-live-region",
+      "surfaces": ["search-results", "presentation-player"],
+      "states": ["results", "no-results", "current"]
+    },
+    {
+      "probe": "probe-reflow-resize",
+      "surfaces": ["home", "search-results", "documentation", "accessibility-hub", "accessibility-report", "presentation-gallery", "presentation-player"],
+      "states": ["reflow-320", "text-resize-200", "text-spacing", "reading", "touch-scroll", "unavailable", "complete"]
+    },
+    {
+      "probe": "probe-contrast",
+      "surfaces": ["home", "search-results", "documentation", "accessibility-hub", "accessibility-report", "presentation-gallery", "presentation-player"],
+      "states": ["desktop", "dark", "forced-colors", "unavailable", "complete"]
+    },
+    {
+      "probe": "probe-broken-links",
+      "surfaces": ["home", "search-results", "documentation", "accessibility-hub", "accessibility-report", "presentation-gallery", "presentation-player"],
+      "states": ["desktop", "results", "unavailable", "complete"]
+    },
+    {
+      "probe": "probe-console-errors",
+      "surfaces": ["home", "search-results", "documentation", "accessibility-hub", "accessibility-report", "screen-reader-calibration", "presentation-gallery", "presentation-player"],
+      "states": ["desktop", "results", "initial", "unavailable"]
+    },
+    {
+      "probe": "probe-dom-hygiene",
+      "surfaces": ["home", "search-results", "documentation", "accessibility-hub", "accessibility-report", "screen-reader-calibration", "presentation-gallery", "presentation-player"],
+      "states": ["desktop", "results", "initial", "unavailable"]
+    },
+    {
+      "probe": "probe-title-lang",
+      "surfaces": ["home", "search-results", "documentation", "accessibility-hub", "accessibility-report", "screen-reader-calibration", "presentation-gallery", "presentation-player"],
+      "states": ["desktop", "results", "initial", "unavailable"]
+    }
+  ],
   "visualReview": {
     "enabled": true,
     "evidenceRoot": "artifacts/accessibility/docusaurus/nvda",
@@ -37,8 +512,38 @@
         "path": "/physical-ai-toolchain/search/",
         "state": "desktop",
         "surfaceId": "search-results"
+      },
+      {
+        "path": "/physical-ai-toolchain/documentation/",
+        "state": "desktop",
+        "surfaceId": "documentation"
+      },
+      {
+        "path": "/physical-ai-toolchain/accessibility/",
+        "state": "desktop",
+        "surfaceId": "accessibility-hub"
+      },
+      {
+        "path": "/physical-ai-toolchain/accessibility/report/",
+        "state": "unavailable",
+        "surfaceId": "accessibility-report"
+      },
+      {
+        "path": "/physical-ai-toolchain/accessibility/screen-reader-calibration/",
+        "state": "initial",
+        "surfaceId": "screen-reader-calibration"
+      },
+      {
+        "path": "/physical-ai-toolchain/slides/",
+        "state": "desktop",
+        "surfaceId": "presentation-gallery"
+      },
+      {
+        "path": "/physical-ai-toolchain/slides/architecture-and-tiered-adoption",
+        "state": "initial",
+        "surfaceId": "presentation-player"
       }
     ],
-    "states": ["desktop"]
+    "states": ["desktop", "reflow-320", "text-resize-200", "text-spacing", "dark", "forced-colors", "reduced-motion", "initial", "current", "reading", "dialog", "fullscreen", "unavailable", "complete"]
   }
 }

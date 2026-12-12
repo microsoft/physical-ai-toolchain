@@ -12,6 +12,7 @@ import {
   watchUnexpectedPageErrors,
 } from './accessibility-helpers';
 import { evidence } from './evidence-cell-reporter';
+import { representativeRoutes } from './representative-routes';
 test.beforeEach(({ page }) => watchUnexpectedPageErrors(page));
 test.afterEach(({ page }) => expectNoUnexpectedPageErrors(page));
 
@@ -179,6 +180,67 @@ test('tier navigation is keyboard operable and ordered', async ({ page }) => {
   expect(await tierLinks.evaluateAll((links) => links.map((link) => link.getAttribute('href')))).toEqual(
     labelData.tierNavigation.map(({ route }) => `/physical-ai-toolchain${route}`),
   );
+});
+
+test('every linked sidebar category has an operable landing page', evidence(
+  'dcs02-dcs03-category-landings',
+  [
+    { journeyId: 'DCS02', method: 'PLAYWRIGHT_KEYBOARD' },
+    { journeyId: 'DCS03', method: 'PLAYWRIGHT_KEYBOARD' },
+  ],
+), async ({ page }) => {
+  const linkedCategories = [
+    ...labelData.tierNavigation,
+    ...labelData.sharedNavigation.filter(({ docId }) => typeof docId === 'string'),
+  ];
+  const sidebarLandingLink = (label: string) => page
+    .getByRole('navigation', { name: 'Docs sidebar' })
+    .locator('.theme-doc-sidebar-menu > li > .menu__list-item-collapsible > a.menu__link')
+    .filter({ hasText: label });
+
+  for (const category of linkedCategories) {
+    await page.goto(siteRoute('/documentation/'));
+    await expectPageReady(page);
+    const link = sidebarLandingLink(category.label);
+    await expect(link).toHaveCount(1);
+    const href = await link.getAttribute('href');
+    expect(href).toBeTruthy();
+    await link.focus();
+    await link.press('Enter');
+    await page.waitForURL((url) => url.pathname === href);
+    await expectPageReady(page);
+    await expect(page.locator('main')).toBeFocused();
+  }
+});
+
+test('footer accessibility disclosure and barrier handoff are discoverable', evidence(
+  'dcs02-dcs03-accessibility-handoff',
+  [
+    { journeyId: 'DCS02', method: 'PLAYWRIGHT_KEYBOARD' },
+    { journeyId: 'DCS03', method: 'PLAYWRIGHT_KEYBOARD' },
+    { journeyId: 'DCS07', method: 'PLAYWRIGHT_TREE' },
+  ],
+), async ({ page }) => {
+  await page.goto(siteRoute(representativeRoutes.article));
+  await expectPageReady(page);
+  const footer = page.getByRole('contentinfo');
+  const hubLink = footer.getByRole('link', {
+    name: labelData.labelRegistry.accessibility,
+    exact: true,
+  });
+  const reportLink = footer.getByRole('link', { name: labelData.labelRegistry.reportAccessibility });
+  await expect(reportLink).toHaveAttribute(
+    'href',
+    'https://github.com/microsoft/physical-ai-toolchain/issues/new?template=06-accessibility.yml',
+  );
+
+  await hubLink.focus();
+  await hubLink.press('Enter');
+  await page.waitForURL((url) => url.pathname === '/physical-ai-toolchain/accessibility/');
+  await expectPageReady(page);
+  await expect(page.getByRole('main')).toBeFocused();
+  await expect(page.getByRole('heading', { level: 1, name: 'Accessibility statement' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Open the accessibility issue form' })).toBeVisible();
 });
 
 test('local search numbers every option and settles on the first result', async ({ page }) => {

@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import subprocess
+from collections import Counter
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
@@ -852,7 +853,11 @@ class TestAccessibilityWorkflowSource:
         binding_validation = (
             'PYTHONPATH="$skill_root/scripts" uv run --project "$skill_root" --frozen python - <<\'PY\''
         )
-        assert binding_validation in steps["Validate Docusaurus screen-reader binding"]["run"]
+        binding_run = steps["Validate Docusaurus screen-reader binding"]["run"]
+        assert binding_validation in binding_run
+        assert 'a11y-runtime.config.json", "config-schema.json"' in binding_run
+        assert "screen-reader-case.schema.json" in binding_run
+        assert "screen-reader-binding.schema.json" in binding_run
 
     def test_given_scheduled_evidence_when_reviewed_then_linux_webkit_is_explicitly_bounded(self) -> None:
         # Act
@@ -978,17 +983,40 @@ class TestDocusaurusCompositionAdapter:
         _, release_requirements, release_scope = _docusaurus_catalogs(asset_ledger, requirement_ledger, "release")
 
         # Assert
-        assert pull_request_scope["selectors"]["journeyIds"] == [f"DCS{number:02d}" for number in range(1, 13)]
+        assert pull_request_scope["selectors"]["journeyIds"] == [
+            *[f"DCS{number:02d}" for number in range(1, 13)],
+            "DCS14",
+        ]
         assert "DCS13" in {item["journeyId"] for item in pull_request_assets["journeys"]}
         assert any(item["methods"][0]["human"] for item in pull_request_requirements["requirements"])
         assert "qualified-human" not in pull_request_scope["selectors"]["probes"]
         assert len({item["sourceRequirementId"] for item in pull_request_requirements["requirements"]}) == 55
         assert "DCS13" in release_scope["selectors"]["journeyIds"]
+        assert "DCS14" in release_scope["selectors"]["journeyIds"]
         assert release_scope["manualEvidencePolicy"] == "required"
         assert any(item["methods"][0]["human"] for item in release_requirements["requirements"])
-        assert len(release_requirements["requirements"]) == 190
-        assert sum(item["methods"][0]["human"] for item in release_requirements["requirements"]) == 64
+        assert len(release_requirements["requirements"]) == 262
+        assert sum(item["methods"][0]["human"] for item in release_requirements["requirements"]) == 84
         assert sum(item["journeyIds"] == ["DCS13"] for item in release_requirements["requirements"]) == 44
+        dcs14 = [
+            item
+            for item in release_requirements["requirements"]
+            if item["journeyIds"] == ["DCS14"]
+        ]
+        assert len({item["sourceRequirementId"] for item in dcs14}) == 44
+        assert len(dcs14) == 72
+        assert sum(item["methods"][0]["human"] for item in dcs14) == 20
+        assert Counter(item["methods"][0]["method"] for item in dcs14) == {
+            "COGNITIVE_REVIEW": 7,
+            "MEDIA_EQUIVALENCE_REVIEW": 9,
+            "NVDA": 4,
+            "PLAYWRIGHT_KEYBOARD": 11,
+            "PLAYWRIGHT_LIVE_REGION": 1,
+            "PLAYWRIGHT_POINTER": 2,
+            "PLAYWRIGHT_TREE": 6,
+            "PLAYWRIGHT_VISUAL": 11,
+            "SOURCE_INSPECTION": 21,
+        }
         assert {
             item["requirementId"]
             for item in release_requirements["requirements"]
@@ -1033,7 +1061,7 @@ class TestPlaywrightRunLimitation:
 
     def test_given_clean_run_when_checked_then_no_limitation(self, tmp_path: Path) -> None:
         # Arrange
-        report = self._report(tmp_path, {"stats": {"expected": 160, "unexpected": 0, "flaky": 1}, "errors": []})
+        report = self._report(tmp_path, {"stats": {"expected": 160, "unexpected": 0, "flaky": 0}, "errors": []})
 
         # Act
         limitation = _playwright_run_limitation(report)
@@ -1041,10 +1069,20 @@ class TestPlaywrightRunLimitation:
         # Assert
         assert limitation is None
 
+    def test_given_flaky_run_when_checked_then_evidence_is_limited(self, tmp_path: Path) -> None:
+        report = self._report(
+            tmp_path,
+            {"stats": {"expected": 160, "unexpected": 0, "flaky": 1}, "errors": []},
+        )
+
+        limitation = _playwright_run_limitation(report)
+
+        assert limitation == "Playwright run reported 0 unexpected test results, 1 flaky test results, and 0 run errors"
+
     @pytest.mark.parametrize(
         ("content", "expected"),
         [
-            ({"stats": {"unexpected": 13}, "errors": []}, "13 unexpected test results and 0 run errors"),
+            ({"stats": {"unexpected": 13}, "errors": []}, "13 unexpected test results"),
             ({"stats": {"unexpected": 0}, "errors": [{"message": "globalSetup failed"}]}, "0 unexpected"),
             ({"stats": {"unexpected": True}, "errors": []}, "lacks run statistics"),
             ({"stats": {"unexpected": -1}, "errors": []}, "lacks run statistics"),
@@ -1607,9 +1645,10 @@ class TestDocusaurusRetainedPackage:
 
         # Assert
         assert json.loads((handoff / "reviewer-campaign.json").read_text(encoding="utf-8")) == result
-        assert result["totals"] == {"humanCells": 64, "templates": 64}
-        assert result["methodCounts"]["NVDA"] == result["methodCounts"]["JAWS"] == 4
-        assert len(result["assistiveTechnologyRunbook"]["executionRecipes"]) == 6
+        assert result["totals"] == {"humanCells": 84, "templates": 84}
+        assert result["methodCounts"]["NVDA"] == 8
+        assert result["methodCounts"]["JAWS"] == 4
+        assert len(result["assistiveTechnologyRunbook"]["executionRecipes"]) == 8
         expected_digests = [hashlib.sha256(input_bytes[path]).hexdigest() for path in (bundle_path, contrast_path)]
         for record in result["templates"]:
             path = handoff / record["path"]
@@ -1778,12 +1817,14 @@ class TestDocusaurusSourceManifest:
         (root / "docs" / "docusaurus" / "build").mkdir(parents=True)
         (root / "scripts" / "accessibility").mkdir(parents=True)
         (root / "tests").mkdir()
+        (root / ".github" / "ISSUE_TEMPLATE").mkdir(parents=True)
         (root / ".github" / "accessibility").mkdir(parents=True)
         (root / ".github" / "workflows").mkdir()
         (root / "docs" / "docusaurus" / "source.ts").write_text("export const value = 1;\n", encoding="utf-8")
         (root / "scripts" / "accessibility" / "evidence_gate.py").write_text("VALUE = 1\n", encoding="utf-8")
         (root / "tests" / "test_accessibility_evidence.py").write_text("def test_value(): pass\n", encoding="utf-8")
         (root / ".github" / "accessibility" / "ledger.json").write_text("{}\n", encoding="utf-8")
+        (root / ".github" / "ISSUE_TEMPLATE" / "05-documentation.yml").write_text("name: docs\n", encoding="utf-8")
         (root / ".github" / "workflows" / "docusaurus-tests.yml").write_text("name: test\n", encoding="utf-8")
         subprocess.run(["git", "init", "--quiet"], cwd=root, check=True)
         subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=root, check=True)
@@ -1814,6 +1855,9 @@ class TestDocusaurusSourceManifest:
             root, root / "artifacts/accessibility/docusaurus/source-input-manifest.json", "pull-request"
         )
         (root / "docs" / "docusaurus" / "build" / "generated.js").write_text("generated\n", encoding="utf-8")
+        staged_slide = root / "docs" / "docusaurus" / "static" / "slides" / "target-deck.html"
+        staged_slide.parent.mkdir(parents=True)
+        staged_slide.write_text("generated slide\n", encoding="utf-8")
 
         second = prepare_docusaurus_source_manifest(
             root, root / "artifacts/accessibility/docusaurus/source-input-manifest.json", "pull-request"
@@ -1825,9 +1869,13 @@ class TestDocusaurusSourceManifest:
         "relative",
         [
             "scripts/accessibility/promotion.py",
+            "scripts/accessibility/public_report.py",
             "tests/test_accessibility_promotion.py",
             ".github/workflows/deploy-docs.yml",
             ".github/workflows/docusaurus-accessibility-promotion.yml",
+            ".github/ISSUE_TEMPLATE/06-accessibility.yml",
+            "slides/target-deck/deck.json",
+            "docs/slides/target-deck.html",
         ],
     )
     def test_promotion_controls_bind_source_identity_and_remain_portable(self, tmp_path: Path, relative: str) -> None:
@@ -1836,6 +1884,7 @@ class TestDocusaurusSourceManifest:
             root, root / "artifacts/accessibility/docusaurus/source-input-manifest.json", "pull-request"
         )
         added = root / relative
+        added.parent.mkdir(parents=True, exist_ok=True)
         added.write_text("controlled source\n", encoding="utf-8")
         second = prepare_docusaurus_source_manifest(
             root, root / "artifacts/accessibility/docusaurus/source-input-manifest.json", "pull-request"
@@ -2046,7 +2095,7 @@ class TestDocusaurusReviewerHandoff:
                             ],
                             "targetRefs": [f"target-{index}"],
                         }
-                        for index in range(6)
+                        for index in range(8)
                     }
                 }
             ),
@@ -2081,11 +2130,11 @@ class TestDocusaurusReviewerHandoff:
         template = json.loads((tmp_path / "handoff" / result["templates"][0]["path"]).read_text(encoding="utf-8"))
 
         # Assert
-        assert result["totals"] == {"humanCells": 64, "templates": 64}
+        assert result["totals"] == {"humanCells": 84, "templates": 84}
         assert result["methodCounts"]["JAWS"] == 4
-        assert result["methodCounts"]["NVDA"] == 4
+        assert result["methodCounts"]["NVDA"] == 8
         assert result["assistiveTechnologyRunbook"]["methods"] == ["NVDA", "JAWS"]
-        assert len(result["assistiveTechnologyRunbook"]["executionRecipes"]) == 6
+        assert len(result["assistiveTechnologyRunbook"]["executionRecipes"]) == 8
         assert (
             result["templates"][0]["sha256"]
             == hashlib.sha256((tmp_path / "handoff" / result["templates"][0]["path"]).read_bytes()).hexdigest()
@@ -2094,7 +2143,7 @@ class TestDocusaurusReviewerHandoff:
         assert template["schemaVersion"] == "1.0.0-template"
         assert set(template["requiredReviewerFields"].values()) == {None}
         assert template["privacyBoundary"]["restrictedObservationsStoredInGit"] is False
-        assert len(list((tmp_path / "handoff" / "supplement-templates").glob("*.json"))) == 64
+        assert len(list((tmp_path / "handoff" / "supplement-templates").glob("*.json"))) == 84
         assert result["artifacts"]["releaseBundle"]["sha256"] == input_digests[0]
         assert result["artifacts"]["contrastReview"]["sha256"] == input_digests[1]
         assert template["artifactDigests"] == input_digests
@@ -2167,13 +2216,34 @@ class TestDocusaurusScreenReaderConsumer:
             "HVE-NVDA-010",
             "HVE-NVDA-011",
             "HVE-NVDA-014",
+            "PRES-NVDA-001",
         }
         assert {item["caseId"] for item in catalog["cases"]} == expected_cases
         assert set(binding["caseBindings"]) == expected_cases
         assert binding["catalogId"] == catalog["catalogId"]
-        assert binding["product"]["surfaceProfiles"] == ["document"]
-        assert "bundleDiscovery" not in binding
+        assert binding["product"]["surfaceProfiles"] == ["document", "presentation"]
+        assert binding["bundleDiscovery"]["parityStages"] == [
+            "source",
+            "folder-build",
+            "committed-bundle",
+            "served-copy",
+            "runtime",
+        ]
+        assert set(binding["caseBindings"]["PRES-NVDA-001"]["targetRefs"]) == {
+            "presentation.root",
+            "presentation.currentSlide",
+            "presentation.inactiveSlides",
+        }
         assert all(item.get("executions") for item in binding["caseBindings"].values())
+        executions = [
+            execution
+            for case_binding in binding["caseBindings"].values()
+            for execution in case_binding["executions"]
+        ]
+        assert len(executions) == 8
+        assert {
+            execution["state"] for execution in binding["caseBindings"]["PRES-NVDA-001"]["executions"]
+        } == {"initial", "current"}
 
     def test_given_docusaurus_workflow_when_reviewed_then_hve_and_binding_checks_are_retained(self) -> None:
         # Act
@@ -2188,6 +2258,13 @@ class TestDocusaurusScreenReaderConsumer:
         binding_run = steps["Validate Docusaurus screen-reader binding"]["run"]
         assert "materializeMethodCells" in binding_run
         assert "screen-reader-method-cells.json" in binding_run
+        assert "cases.length !== 6" in binding_run
+        assert "journeys.length !== 8" in binding_run
+        install_run = steps["Install dependencies"]["run"]
+        coverage_run = steps["Typecheck, tests, and coverage"]["run"]
+        assert "slides/architecture-and-tiered-adoption" in install_run
+        assert "npm --prefix ../../slides/architecture-and-tiered-adoption test" in coverage_run
+        assert "npm --prefix ../../slides/architecture-and-tiered-adoption run check" in coverage_run
 
 
 class TestPresentationTaxonomyActivation:
@@ -2208,10 +2285,54 @@ class TestPresentationTaxonomyActivation:
 
     def test_given_complete_slide_taxonomy_when_validated_then_guard_is_active(self, tmp_path: Path) -> None:
         # Arrange
-        (tmp_path / "slides").mkdir()
+        slide_source = tmp_path / "slides" / "target-deck"
+        slide_source.mkdir(parents=True)
+        (slide_source / "deck.json").write_text('{"title":"Target deck"}\n', encoding="utf-8")
+        committed = tmp_path / "docs" / "slides"
+        committed.mkdir(parents=True)
+        (committed / "target-deck.html").write_text("<html></html>\n", encoding="utf-8")
         docs_root = tmp_path / "docs" / "docusaurus"
         (docs_root / "e2e").mkdir(parents=True)
         (docs_root / "e2e" / "slides.spec.ts").write_text("test('slides', () => {})\n", encoding="utf-8")
+        gate._write_json(
+            docs_root / "a11y-runtime.config.json",
+            {
+                "routes": [
+                    {
+                        "path": "/slides/",
+                        "surfaceIds": ["presentation-gallery"],
+                    },
+                    {
+                        "path": "/slides/target-deck",
+                        "surfaceIds": ["presentation-player"],
+                    },
+                ],
+                "surfaces": [
+                    {
+                        "id": "presentation-gallery",
+                        "route": "/slides/",
+                        "states": [{"state": "desktop"}],
+                    },
+                    {
+                        "id": "presentation-player",
+                        "route": "/slides/target-deck",
+                        "states": [{"state": "initial"}, {"state": "current"}],
+                    },
+                ],
+            },
+        )
+        gate._write_json(
+            docs_root / "a11y-screen-reader-cases.json",
+            {
+                "cases": [
+                    {
+                        "caseId": "PRES-NVDA-001",
+                        "requiredCapabilities": ["presentation", "real-nvda"],
+                        "states": ["initial", "current"],
+                    }
+                ]
+            },
+        )
         (docs_root / "a11y-screen-reader.bindings.json").write_text(
             json.dumps(
                 {
@@ -2219,6 +2340,26 @@ class TestPresentationTaxonomyActivation:
                     "bundleDiscovery": {
                         "metadataSource": "deck.json",
                         "servedRouteTemplate": "/slides/{slug}.html",
+                        "parityStages": [
+                            "source",
+                            "folder-build",
+                            "committed-bundle",
+                            "served-copy",
+                            "runtime",
+                        ],
+                    },
+                    "caseBindings": {
+                        "PRES-NVDA-001": {
+                            "targetRefs": [
+                                "presentation.root",
+                                "presentation.currentSlide",
+                                "presentation.inactiveSlides",
+                            ],
+                            "executions": [
+                                {"state": "initial"},
+                                {"state": "current"},
+                            ],
+                        }
                     },
                 }
             ),
@@ -2229,7 +2370,7 @@ class TestPresentationTaxonomyActivation:
         result = validate_presentation_taxonomy(tmp_path)
 
         # Assert
-        assert result == {"signals": ["slides"], "status": "active"}
+        assert result == {"signals": ["docs/slides", "slides"], "status": "active"}
 
 
 class TestDocusaurusValidationManifestInput:
@@ -2290,7 +2431,7 @@ class TestDocusaurusValidationManifestInput:
         assert payload["revision"]["tracked"] is True
         assert len(payload["generatedInventory"]) == 3
         assert payload["assistiveTechnologySample"]["advisory"] is True
-        assert len(payload["assistiveTechnologySample"]["journeys"]) == 5
+        assert len(payload["assistiveTechnologySample"]["journeys"]) == 6
 
     def test_given_missing_outcome_when_prepared_then_fails_closed(
         self, tmp_path: Path, validation_outcomes: list[str]
@@ -2414,13 +2555,52 @@ class TestGitHubSurfaceContracts:
 
         # Assert
         assert summary == {
-            "issueForms": 5,
+            "issueForms": 6,
             "markdownTemplates": 1,
             "contactLinks": 2,
             "zeroInputDispatches": 9,
             "typedDispatches": 3,
             "providerOutcomes": "NOT_ASSESSED",
         }
+
+    def test_given_accessibility_form_when_validated_then_reproduction_and_privacy_fields_are_explicit(self) -> None:
+        form = _load_yaml(
+            _REPOSITORY_ROOT / ".github" / "ISSUE_TEMPLATE" / "06-accessibility.yml"
+        )
+        fields = {item["id"]: item for item in form["body"] if item.get("id")}
+
+        assert {
+            "location",
+            "action",
+            "observed",
+            "expected",
+            "environment",
+            "assistive_technology",
+            "input_method",
+            "privacy",
+        } <= fields.keys()
+        assert all(
+            fields[field]["validations"]["required"] is True
+            for field in (
+                "location",
+                "action",
+                "observed",
+                "expected",
+                "environment",
+                "assistive_technology",
+                "input_method",
+            )
+        )
+        assert all(
+            option["required"] is True
+            for option in fields["privacy"]["attributes"]["options"]
+        )
+        text = (
+            _REPOSITORY_ROOT / ".github" / "ISSUE_TEMPLATE" / "06-accessibility.yml"
+        ).read_text(encoding="utf-8").lower()
+        assert "credentials" in text
+        assert "personal data" in text
+        assert "raw screen-reader speech" in text
 
     def test_given_github_sources_when_validated_then_deploy_docs_remains_excluded(self) -> None:
         # Act
@@ -2495,8 +2675,10 @@ class TestGitHubSurfaceContracts:
         verification = steps["Verify release completeness and retained build digest"]["run"]
         assert "verify-promoted" in verification
         assert '--harness-root "$HVE_SKILL_ROOT"' in verification
+        staging = steps["Stage exact site bytes with public accessibility report"]["run"]
+        assert "scripts.accessibility.public_report stage-publication" in staging
         upload = steps["Upload exact reviewed site bytes"]
-        assert upload["with"]["path"] == "artifacts/accessibility/publish/collection/docs/docusaurus/build"
+        assert upload["with"]["path"] == "artifacts/accessibility/publication"
         assert not any("npm run build" in str(step.get("run", "")) for step in steps.values())
 
 
@@ -2517,7 +2699,7 @@ class TestCanonicalAssetJourneyLedger:
         expected_ids |= {f"A{number:02d}" for number in range(1, 11)}
         expected_ids |= {f"J{number:02d}" for number in range(1, 17)}
         expected_ids |= {f"H{number:02d}" for number in range(1, 13)}
-        expected_ids |= {f"DCS{number:02d}" for number in range(1, 14)}
+        expected_ids |= {f"DCS{number:02d}" for number in range(1, 15)}
 
         # Act
         actual_ids = {journey.journey_id for journey in asset_ledger.journeys}
@@ -2588,13 +2770,16 @@ class TestCanonicalAssetJourneyLedger:
     ) -> None:
         # Arrange
         journeys = {journey.journey_id: journey for journey in asset_ledger.journeys}
-        docusaurus_ids = {f"DCS{number:02d}" for number in range(1, 14)}
+        docusaurus_ids = {f"DCS{number:02d}" for number in range(1, 15)}
 
         # Assert
         assert docusaurus_ids <= journeys.keys()
         assert {journeys[journey_id].fixture_id for journey_id in docusaurus_ids} == {"FIXTURE-DOCUSAURUS"}
         assert journeys["DCS13"].lifecycle.value == "ENVIRONMENT_GATED"
+        assert journeys["DCS14"].lifecycle.value == "ACTIVE"
         assert "NVDA" in {method.value for method in journeys["DCS13"].required_methods}
+        assert "DCS14" in journeys["DCS13"].predecessor_ids
+        assert journeys["DCS14"].successor_ids == ["DCS13"]
         assert journeys["DCS01"].predecessor_ids == []
         assert journeys["DCS13"].successor_ids == []
 

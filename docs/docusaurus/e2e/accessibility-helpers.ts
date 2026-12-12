@@ -148,6 +148,17 @@ export async function waitForRenderedRoute(page: Page): Promise<void> {
 }
 
 export async function expectPageReady(page: Page, manifest?: MermaidManifest): Promise<void> {
+  const presentation = page.locator('main.slides');
+  if ((await presentation.count()) > 0) {
+    await page.locator('html[data-deck-ready="true"]').waitFor({ state: 'attached' });
+    await expect(presentation).toHaveCount(1);
+    await expect(presentation).toBeVisible();
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+    });
+    return;
+  }
+
   await waitForRenderedRoute(page);
   await page.evaluate(async () => {
     await document.fonts.ready;
@@ -155,6 +166,10 @@ export async function expectPageReady(page: Page, manifest?: MermaidManifest): P
   const main = page.locator('main, [role="main"]');
   await expect(main).toHaveCount(1);
   await expect(main).toBeVisible();
+  const checkingReport = page.locator('#checking-heading');
+  if ((await checkingReport.count()) > 0) {
+    await checkingReport.waitFor({ state: 'detached' });
+  }
 
   const expected = expectedMermaidDiagrams(page.url(), manifest);
   const containers = page.locator('.docusaurus-mermaid-container');

@@ -338,6 +338,7 @@
     "docusaurus": {
       "patterns": [
         "^docs/",
+        "^slides/",
         "^[^/]+\\.md$",
         "^\\.github/accessibility/",
         "^scripts/accessibility/",
@@ -1086,7 +1087,7 @@
               "run-sha256": "26ee2ca8f2e6dfd1b7613ef69d4c29a02b9da2b083dbe8c2e595360e8f5b3890"
             },
             "evidence-contracts": {
-              "run-sha256": "87b01dc25a0ff8fce2098bc8972e6313354026cb26a0ed7844ad63f5b118c4ba"
+              "run-sha256": "6a9ced91a08dc49b90f8f45b607d952fb049a8235f6d736568680bed4643d962"
             },
             "coverage-artifact": {
               "uses": "actions/upload-artifact",
@@ -1262,10 +1263,10 @@
               "run-sha256": "260cc1828bc3e56a56d6c8acc9c57e9832bef79094b5f8b4ee66de292817c003"
             },
             "screen-reader-binding": {
-              "run-sha256": "69c674f8f04aa6cffb966c2400e990775fccf798ea15a4f4fb6b8bf34010dadd"
+              "run-sha256": "89c047a0a3b1bad0a02a9108f3f113d5441b3b9824540ff78f344e23f91c6c32"
             },
             "evidence-contracts": {
-              "run-sha256": "995ee5811373ff37f2ff4b5a1da6741ac6af27c84ff04ef96850883835bf6a5b"
+              "run-sha256": "5ff281bcfe73c6cd0313c385390402a8e613cd44d2621a36f87a395d19246761"
             },
             "presentation-taxonomy": {
               "run-sha256": "aeeac1d5269cfc832f0ef34fa8d8e9c3b994c85b38243e1209aa84d923fc9718"
@@ -1274,7 +1275,7 @@
               "run-sha256": "4a791bb5b8fa9871566d3a995bb02bbfd29c8b28e02bd5534495cfdc190e4499"
             },
             "install": {
-              "run-sha256": "9db3f780def6105eee3cc930de4d0982607760820fddaa3facdd3813ccb40628"
+              "run-sha256": "48b23092bd9d2f1a9dc028324d1260c57283b58ab7ce3ef81017a728e3112189"
             },
             "accessibility-lint": {
               "run-sha256": "6627d3c5c097e1237a2d114d9869ceb4270382d24990facedf9984b7eb0495c4"
@@ -1283,7 +1284,7 @@
               "run-sha256": "2d8a6e4d242a020282abdf4de9a6a3f772540a492291b39a2ba8a9d87163c4da"
             },
             "test-coverage": {
-              "run-sha256": "5243be548ccc55294e70cfd1330f9bd87024129e66c4c64de998daebc7face9c"
+              "run-sha256": "6fbc89a98c60da2650fe65765a3fe9325d81a215f6e4024e90bc26dc6f354282"
             },
             "coverage-artifact": {
               "uses": "actions/upload-artifact",
@@ -1294,7 +1295,7 @@
               "run-sha256": "cd84a2476d44157e7e31f9934521079221beef7262446dbcbd3d51cb789548ca"
             },
             "browser": {
-              "run-sha256": "e5369b960210b52c2bb1086608c2db06170cd07ce231b5ac12d5db148fca57dd"
+              "run-sha256": "4cc587074fafbbeb63a67667863e6ac9ebbb8b3c1d0fe8160d56a41f2b29dbe7"
             },
             "contrast-review": {
               "run-sha256": "4e6f227e7df2d5ca50fe018fd8d4be304efdd78950f05b0f72a26a382a98104d",

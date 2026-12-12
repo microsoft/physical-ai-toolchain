@@ -170,6 +170,7 @@ jobs:
             tests/test_accessibility_evidence.py tests/test_accessibility_promotion.py
           uvx --from ruff==0.16.5 ruff check \
             scripts/accessibility/evidence_gate.py \
+            scripts/accessibility/package_integrity.py \
             scripts/accessibility/promotion.py \
             tests/test_accessibility_evidence.py tests/test_accessibility_promotion.py
           uv run --no-project --with pydantic==2.13.5 --with pyyaml==6.0.3 \

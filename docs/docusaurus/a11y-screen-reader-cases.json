@@ -89,6 +89,26 @@
             "privacyClass": "ordinary",
             "cadence": "both",
             "promotion": "candidate-until-calibrated"
+        },
+        {
+            "caseId": "PRES-NVDA-001",
+            "outcomeClass": "presentation",
+            "requiredCapabilities": [
+                "presentation",
+                "real-nvda"
+            ],
+            "targetRefs": [
+                "presentation.root",
+                "presentation.currentSlide",
+                "presentation.inactiveSlides"
+            ],
+            "states": [
+                "initial",
+                "current"
+            ],
+            "privacyClass": "ordinary",
+            "cadence": "both",
+            "promotion": "candidate-until-calibrated"
         }
     ]
 }

@@ -154,6 +154,19 @@ test('readiness waits for hydration, fonts, diagrams, and a committed client-sid
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Next');
 });
 
+test('readiness waits for report availability to settle', async ({ page }) => {
+  await serveProbe(
+    page,
+    'report',
+    '<main><h1>Accessibility report</h1><h2 id="checking-heading">Checking report availability</h2></main>',
+    true,
+  );
+  const readiness = track(expectPageReady(page, syntheticManifest));
+  await expectStillPending(page, readiness);
+  await page.locator('#checking-heading').evaluate((heading) => heading.remove());
+  await expect.poll(() => readiness.error ?? readiness.settled).toBe(true);
+});
+
 test('readiness completes on real zero-diagram routes, transitions, search results, and the not-found page', async ({
   page,
 }) => {

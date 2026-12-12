@@ -4,6 +4,8 @@
 export const representativeRoutes = {
   home: '/',
   hub: '/documentation/',
+  accessibility: '/accessibility/',
+  accessibilityReport: '/accessibility/report/',
   article: '/getting-started/quickstart/',
   search: '/search/?q=training',
   notFound: '/does-not-exist/',

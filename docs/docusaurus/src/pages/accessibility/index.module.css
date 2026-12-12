@@ -1,0 +1,135 @@
+/* Copyright (c) Microsoft Corporation.
+   SPDX-License-Identifier: MIT */
+
+.page {
+  box-sizing: border-box;
+  margin: 0 auto;
+  max-width: 960px;
+  min-width: 0;
+  padding: 2.5rem 1.5rem 4rem;
+  width: 100%;
+}
+
+.page a {
+  color: #005ea8 !important;
+  text-decoration: underline !important;
+  text-underline-offset: 2px;
+}
+
+:global(html[data-theme='dark']) .page a {
+  color: #b8d7f5 !important;
+}
+
+.header {
+  border-bottom: 1px solid var(--ifm-toc-border-color);
+  padding-bottom: 1.5rem;
+}
+
+.eyebrow {
+  color: var(--ms-learn-text-subtle);
+  font-weight: 600;
+}
+
+.intro {
+  font-size: 1.125rem;
+  line-height: 1.7;
+  max-width: 72ch;
+}
+
+.reviewNote,
+.statusPanel {
+  border-left: 0.25rem solid var(--ifm-color-primary);
+  background: var(--ifm-color-emphasis-100);
+  margin-top: 1rem;
+  padding: 0.875rem 1rem;
+}
+
+.section,
+.feedback,
+.statusPanel {
+  margin-top: 2rem;
+  min-width: 0;
+}
+
+.section > p,
+.section > ul,
+.statusPanel > p,
+.feedback > p {
+  max-width: 78ch;
+}
+
+.factList strong {
+  display: inline;
+}
+
+.tableWrapper {
+  contain: inline-size;
+  margin-block: 1rem;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  width: 100%;
+}
+
+.tableWrapper table {
+  min-width: 0;
+  table-layout: fixed;
+  width: 100%;
+}
+
+.tableWrapper th,
+.tableWrapper td {
+  overflow-wrap: anywhere;
+}
+
+.definitionList {
+  margin: 1rem 0 0;
+}
+
+.definitionList > div {
+  display: grid;
+  gap: 0.5rem 1rem;
+  grid-template-columns: minmax(10rem, 0.3fr) minmax(0, 1fr);
+  padding: 0.6rem 0;
+}
+
+.definitionList dt {
+  font-weight: 600;
+}
+
+.definitionList dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.definitionList code {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.feedback {
+  background: var(--ms-learn-section-bg);
+  border: 1px solid var(--ms-learn-card-border);
+  padding: 1.25rem;
+}
+
+.action {
+  display: inline-block;
+  font-weight: 600;
+  margin-top: 0.5rem;
+}
+
+@media (max-width: 576px) {
+  .page {
+    padding: 1.75rem 1rem 3rem;
+  }
+
+  .feedback {
+    padding: 1rem;
+  }
+
+  .definitionList > div {
+    grid-template-columns: 1fr;
+  }
+}

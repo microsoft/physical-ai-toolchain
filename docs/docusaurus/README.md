@@ -2,7 +2,7 @@
 title: Docusaurus Site Operations
 description: Install, validate, test, serve, and troubleshoot the documentation site
 author: Microsoft Robotics-AI Team
-ms.date: 2026-10-03
+ms.date: 2026-12-11
 ms.topic: how-to
 ---
 
@@ -32,7 +32,7 @@ The site uses the `/physical-ai-toolchain/` base path.
 
 ## 🔒 Mermaid Dependency Policy
 
-Mermaid is pinned to `12.1.0` in [package.json](package.json). It uses Chevrotain 13, which has no
+Mermaid is pinned to `12.4.0` in [package.json](package.json). It uses Chevrotain 13, which has no
 `lodash-es` dependency. No `lodash-es` override is needed: `dagre-d3-es` resolves a patched copy.
 Every resolved `lodash-es` copy must be `4.18.0` or later to address
 [GHSA-r5fr-rjxr-66jc](https://github.com/advisories/GHSA-r5fr-rjxr-66jc) and
@@ -41,6 +41,11 @@ Preserve the other overrides, including `lodash`, and avoid unrelated dependency
 
 [docusaurus.config.js](docusaurus.config.js) explicitly selects `layout: 'dagre'` and `look: 'classic'` while retaining
 the `neutral` light theme and `dark` dark theme. Keep these settings to avoid the Mermaid 12 default redesign.
+
+The local [Mermaid theme override](src/theme/Mermaid/index.tsx) serializes renders, retains the last
+settled SVG during pending or failed replacement, suppresses stale or unmounted completion, and
+restores focus through retry. Keep the unit lifecycle suite, metadata manifest, and production
+theme-transition test when changing the renderer.
 
 The [Mermaid 12 browser baseline](https://github.com/mermaid-js/mermaid/releases/tag/mermaid%4012.0.0)
 is ES2024 and Safari 17.4+. Node.js 24+ satisfies its Node.js 22.12+ requirement.
@@ -63,10 +68,25 @@ Run the local-safe validation lane from the repository root:
 
 ```bash
 npm run validate:docs
+npm --prefix slides/architecture-and-tiered-adoption test
+npm --prefix slides/architecture-and-tiered-adoption run check
 ```
 
 This command runs accessibility lint, label consistency, mandatory TypeScript checks, Jest behavior and axe tests,
 LCOV coverage thresholds, Mermaid source validation, and a production build. It does not start a browser.
+The slide commands then verify the approved deck contract and compare a fresh source-generated bundle with the
+committed `docs/slides` bytes without rewriting them.
+
+The [accessibility statement](src/pages/accessibility/index.tsx) and [report route](src/pages/accessibility/report.tsx)
+stay in the exact deployed-route, adaptive, runtime-config, source-manifest, and browser contracts.
+Local and pull-request builds must show the report's unavailable state; release-only field, freshness,
+identity, and publication policy is owned by the
+[accessibility operations guide](../contributing/accessibility.md#runtime-accessibility-validation).
+
+The production workflow validates [a11y-runtime.config.json](a11y-runtime.config.json), the screen-reader
+case catalog, and the DCS binding. Add every state and its deciding method here before expecting the
+schema or browser lane to accept it; the
+[runtime policy](../contributing/accessibility.md#runtime-accessibility-validation) owns scope and cadence.
 
 Accessibility lint uses `eslint-plugin-jsx-a11y-x`, a community fork of `eslint-plugin-jsx-a11y` that supports ESLint 9 and 10.
 The [ESLint configuration](eslint.config.mjs) enables the fork's recommended `jsx-a11y-x` rules and permits
@@ -93,16 +113,20 @@ npm run ci:docs:test:e2e
 Run the setup command once per environment to install Google Chrome and its system dependencies. The test command
 builds the site once, generates route and Mermaid manifests, starts a non-reused loopback server, executes
 representative keyboard, search, adaptive, table, and Mermaid journeys, and crawls every deployed route with axe.
+After the production build, CI uses `npm --prefix docs/docusaurus run ci:test:e2e:prebuilt`; do not use that
+command as a standalone local check unless the current `build/` is already verified.
 
 Keyboard tests wait for rendered disclosure visibility as well as `aria-expanded` before traversing links.
 Mobile navigation tests also wait for the background to become inert before checking focus containment.
 Use these observable states rather than fixed delays; keep the subsequent keyboard-focus assertions.
 
-Page readiness does not wait for network idle. `expectPageReady` waits for hydration, a canonical link that matches
-the address bar, loaded fonts, one visible `main` landmark, and the Mermaid diagram count recorded for the route in
-`build/mermaid-routes.json`. On the search page with a query, it also waits for the announced result count. The
-canonical check proves a client-side route has rendered, because Docusaurus keeps the previous page on screen until
-the next one loads. Give any new client-rendered widget its own explicit readiness condition.
+Page readiness does not wait for network idle. For Docusaurus routes, `expectPageReady` waits for hydration, a
+canonical link that matches the address bar, loaded fonts, one visible `main` landmark, and the Mermaid diagram count
+recorded for the route in `build/mermaid-routes.json`. On the search page with a query, it also waits for the
+announced result count. The report route waits for its checking state to resolve, and the standalone presentation
+waits for `html[data-deck-ready="true"]` with one visible `main.slides`. The canonical check proves a client-side route
+has rendered, because Docusaurus keeps the previous page on screen until the next one loads. Give any new
+client-rendered widget its own explicit readiness condition.
 
 The exhaustive crawl remains one test with one evidence record. It visits two route states at a time, each in a fresh
 browser context, so storage, theme, and instrumentation never carry between visits. Healthy visits close quietly;
@@ -117,7 +141,9 @@ Browser evidence is written to these ignored paths:
 | `build/mermaid-routes.json`                      | Mermaid source, route, name, and description joins  |
 | `test-results/browser-version.json`              | Google Chrome channel and runtime version           |
 | `test-results/playwright-results.json`           | Machine-readable Playwright results                 |
+| `test-results/evidence-method-results.json`      | Exact DCS requirement, journey, method, and status  |
 | `test-results/site-crawl-results.json`           | Route status, axe violations, and incomplete checks |
+| `test-results/contrast-ledger.json`              | Reconciled incomplete contrast-signature decisions  |
 | `playwright-report/` and `test-results/*/trace*` | Human-readable report and failure diagnostics       |
 
 Set `DOCS_E2E_PORT` to an unoccupied loopback port when 3001 is unavailable. Set `DOCS_E2E_OUTPUT_DIR` and
@@ -138,9 +164,9 @@ npm run docs:build
 npm run docs:serve
 ```
 
-The Pages workflow preserves test, build, and deploy ordering. Deployment runs only after the reusable Docusaurus
-quality workflow passes. A local build does not prove Pages publication. Use the successful workflow artifact,
-`github-pages` environment record, and deployment URL as provider evidence.
+The [documentation promotion and publication policy](../contributing/accessibility.md#documentation-collection-and-promotion)
+owns Pages ordering, protected approval, and retained-build evidence. Locally, `npm run docs:build` proves only
+the production build; provider publication requires the named workflow artifacts and environment evidence.
 
 ## 🔍 Troubleshooting
 

@@ -1,0 +1,242 @@
+<!doctype html>
+<!-- Copyright (c) Microsoft Corporation. Licensed under the MIT License. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <link rel="icon" href="data:,">
+  <title>Physical AI Toolchain: Architecture and Tiered Adoption</title>
+  <link rel="stylesheet" href="vendor/reveal.css">
+  <link rel="stylesheet" href="theme.css">
+  <link rel="stylesheet" href="components.css">
+  <script defer src="vendor/reveal.js"></script>
+  <script defer src="config.js"></script>
+  <script defer src="content.js"></script>
+  <script defer src="components.js"></script>
+  <script defer src="deck.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#presenter-controls">Skip to presentation controls</a>
+  <div id="startup" role="status">Loading the presentation. Run npm ci and npm run build in the deck directory, then open dist/index.html.</div>
+  <noscript>Enable JavaScript for the presentation controls. This deck does not run a live agent.</noscript>
+  <div class="reveal">
+    <main class="slides" tabindex="0" aria-label="Presentation">
+      <section id="opening" class="cover-slide" data-title="Architecture and Tiered Adoption" data-chapter="Overview" data-sources="readme,architecture,tier-model">
+        <p class="eyebrow">Physical AI Toolchain</p>
+        <h1 data-deck-title>Physical AI Toolchain: Architecture and Tiered Adoption</h1>
+        <p class="lead" data-deck-description>Start with a working local loop, then add edge and cloud infrastructure only when the next operating boundary demands it.</p>
+        <div class="opening-thesis">
+          <span class="thesis-label">Core idea</span>
+          <p>Adoption is a ladder of operating boundaries, not a list of prerequisites.</p>
+        </div>
+        <div class="slide-bottom"><span>microsoft/physical-ai-toolchain</span><span>Static repository-documentation presentation</span></div>
+        <aside class="notes">This deck explains the repository's current tiered architecture and the boundaries between local, lab, pilot, production, scale, and roadmap operation. It contains no audio, video, narration, live execution, or external service dependency.</aside>
+      </section>
+
+      <section id="goal" data-title="One closed loop, one practical goal" data-chapter="Overview" data-sources="readme,architecture">
+        <h2>One closed loop, one practical goal</h2>
+        <div class="slide-body">
+          <div class="goal-grid">
+            <div class="goal-sequence" aria-label="Full training lifecycle">
+              <ol>
+                <li><strong>Capture</strong><span>record demonstrations</span></li>
+                <li><strong>Train</strong><span>build an imitation policy</span></li>
+                <li><strong>Validate</strong><span>evaluate policy behavior</span></li>
+                <li><strong>Run</strong><span>operate it on the robot</span></li>
+              </ol>
+            </div>
+            <div class="callout">
+              <p class="label">Reference goal</p>
+              <p>Close the full capture → train → validate → run loop for one task.</p>
+              <p class="subtle">The complete loop is achievable at T0-T2 without Kubernetes, Azure Arc, or a fleet plane.</p>
+            </div>
+          </div>
+        </div>
+        <aside class="notes">The architecture is organized around a concrete operational outcome, not around a maximum collection of cloud services. Tiers are legitimate stopping points.</aside>
+      </section>
+
+      <section id="architecture-flow" data-title="The edge-to-cloud architecture is a loop" data-chapter="Architecture" data-sources="architecture,architecture-image">
+        <h2>The edge-to-cloud architecture is a loop</h2>
+        <div class="slide-body">
+          <figure class="architecture-figure" aria-labelledby="architecture-caption">
+            <div class="architecture-map">
+              <article class="architecture-zone">
+                <h3>Edge</h3>
+                <p>Robot, ROS 2 capture, local viewer, GitOps runtime</p>
+              </article>
+              <div class="flow-arrow" aria-hidden="true">→</div>
+              <article class="architecture-zone">
+                <h3>Data and telemetry</h3>
+                <p>ROS recording, normalization, cataloging, evaluation evidence</p>
+              </article>
+              <div class="flow-arrow" aria-hidden="true">→</div>
+              <article class="architecture-zone cloud-zone">
+                <h3>Cloud training</h3>
+                <p>Azure ML or OSMO, model registry, MLflow, synthetic data</p>
+              </article>
+              <div class="flow-return" aria-hidden="true">↩</div>
+              <article class="architecture-zone result-zone">
+                <h3>Policy deployment</h3>
+                <p>Model conversion, evaluation, gated rollout, inference on the robot</p>
+              </article>
+            </div>
+            <figcaption id="architecture-caption">
+              Text equivalent: edge demonstrations become normalized data, train and validate in the selected compute tier, enter a model registry, and return through conversion and deployment to robot inference. The right-hand cloud plane is optional at T0 and becomes the default at T2.
+            </figcaption>
+          </figure>
+        </div>
+        <aside class="notes">Use the text flow when discussing the architecture. The source image contains third-party product marks; this target reconstruction preserves the project-owned relationships without relying on the visual alone.</aside>
+      </section>
+
+      <section id="tier-ladder" data-title="Six tiers, six legitimate stopping points" data-chapter="Adoption" data-sources="tier-model,architecture">
+        <h2>Six tiers, six legitimate stopping points</h2>
+        <div class="slide-body">
+          <ol class="tier-ladder" aria-label="Physical AI adoption tiers">
+            <li><span>T0</span><strong>Dev</strong><small>Laptop + robot; no cloud</small></li>
+            <li><span>T1</span><strong>Lab</strong><small>Shared GPU; first storage</small></li>
+            <li class="recommended"><span>T2</span><strong>Pilot</strong><small>Cloud training is default</small></li>
+            <li><span>T3</span><strong>Production</strong><small>Single-site GitOps</small></li>
+            <li><span>T4</span><strong>Scale</strong><small>Multi-site fleet delivery</small></li>
+            <li><span>T5</span><strong>Operate</strong><small>Fleet intelligence roadmap</small></li>
+          </ol>
+          <p class="footnote">T0 is the default; T2 is the recommended production path; T3-T5 are opt-in as scale earns the extra infrastructure.</p>
+        </div>
+        <aside class="notes">Tiers are not certifications or maturity scores. Each tier adds the minimum edge and cloud infrastructure needed for the next operating goal.</aside>
+      </section>
+
+      <section id="t0-t2" data-title="T0 through T2: local to recommended production" data-chapter="Tiers" data-sources="getting-started,architecture,tier-model">
+        <h2>T0 through T2: local to recommended production</h2>
+        <div class="slide-body">
+          <div class="tier-comparison">
+            <article>
+              <p class="label">T0 — Dev</p>
+              <h3>Start with one laptop and one robot.</h3>
+              <p>Local capture, training, tracking, validation, and inference. No cloud and no required Kubernetes.</p>
+            </article>
+            <article>
+              <p class="label">T1 — Lab</p>
+              <h3>Add shared capacity and first cloud storage.</h3>
+              <p>A shared GPU and optional Blob storage enter only when one local workstation is no longer enough.</p>
+            </article>
+            <article class="recommended-card">
+              <p class="label">T2 — Pilot</p>
+              <h3>Make cloud training and evidence repeatable.</h3>
+              <p>Azure ML or OSMO, model registry, hosted viewer, and shared MLflow become the operating center.</p>
+            </article>
+          </div>
+        </div>
+        <aside class="notes">The default is local, but the recommended production path is T2. Move when concrete training scale, collaboration, or catalog needs justify the next tier.</aside>
+      </section>
+
+      <section id="t3-t4" data-title="T3 and T4 separate GitOps from multi-site reachability" data-chapter="Tiers" data-sources="architecture,tier-model">
+        <h2>T3 and T4 separate GitOps from multi-site reachability</h2>
+        <div class="slide-body">
+          <div class="boundary-compare">
+            <article>
+              <p class="label">T3 — Production</p>
+              <h3>Single site, local k3s + FluxCD</h3>
+              <ul>
+                <li>Declarative deployment</li>
+                <li>Versioned desired state and rollback</li>
+                <li>No Azure Arc is required</li>
+              </ul>
+            </article>
+            <div class="boundary-marker">
+              <span>Multi-site boundary</span>
+              <strong>Arc earns its place here</strong>
+            </div>
+            <article>
+              <p class="label">T4 — Scale</p>
+              <h3>Multi-site fleet delivery</h3>
+              <ul>
+                <li>Azure Arc provides reachability and identity</li>
+                <li>AKS or Arc-enabled Kubernetes hosts each site</li>
+                <li>FluxCD delivers approved policies</li>
+              </ul>
+            </article>
+          </div>
+        </div>
+        <aside class="notes">Arc is not a prerequisite for GitOps. It enters when robots span sites that cannot be controlled from one reachability domain.</aside>
+      </section>
+
+      <section id="t5-roadmap" data-title="T5 is fleet intelligence, not the top of the infrastructure stack" data-chapter="Roadmap" data-sources="architecture,tier-model">
+        <h2>T5 is fleet intelligence, not a larger Kubernetes stack</h2>
+        <div class="slide-body">
+          <div class="roadmap-grid">
+            <article class="roadmap-status">
+              <p class="label">Status</p>
+              <strong>Roadmap</strong>
+              <p>Current shipping capability spans T0-T4.</p>
+            </article>
+            <article>
+              <p class="label">T5 — Operate</p>
+              <h3>Production signals can drive retraining decisions.</h3>
+              <p>Drift detection, aggregate telemetry, human-gated retraining, and fleet-wide health analytics belong here.</p>
+            </article>
+            <article>
+              <p class="label">Safety boundary</p>
+              <h3>Default to human-supervised authority.</h3>
+              <p>The autonomy ladder is separate from infrastructure reach. Fully autonomous retraining is not a near-term default.</p>
+            </article>
+          </div>
+        </div>
+        <aside class="notes">Do not present T5 as shipped or imply that infrastructure scale automatically grants autonomous retraining authority.</aside>
+      </section>
+
+      <section id="choose-tier" data-title="Choose by the next concrete trigger" data-chapter="Decision" data-sources="getting-started,architecture,tier-model">
+        <h2>Choose by the next concrete trigger</h2>
+        <div class="slide-body">
+          <ul class="decision-list">
+            <li><strong>One laptop and one robot work?</strong><span>Stay at T0.</span></li>
+            <li><strong>Local capacity or collaboration is the constraint?</strong><span>Move toward T1 or T2.</span></li>
+            <li><strong>Hand-updating one site causes version skew?</strong><span>Adopt T3 GitOps.</span></li>
+            <li><strong>Robots span unreachable sites?</strong><span>Adopt T4 reachability and delivery.</span></li>
+            <li><strong>You want production signals to drive learning?</strong><span>T5 is roadmap work, not a prerequisite.</span></li>
+          </ul>
+        </div>
+        <aside class="notes">The decision is graduated. Choose the first tier whose capability solves an observed constraint, not the highest tier that sounds advanced.</aside>
+      </section>
+
+      <section id="next-steps" data-title="Start at T0, graduate with evidence" data-chapter="Next steps" data-sources="readme,getting-started,architecture,tier-model">
+        <h2>Start at T0. Graduate with evidence.</h2>
+        <div class="slide-body">
+          <ol class="story-flow">
+            <li><strong>1. Start local</strong><span>Close the full loop on one laptop and robot.</span></li>
+            <li><strong>2. Name the trigger</strong><span>GPU, team, catalog, update, or reachability constraint.</span></li>
+            <li><strong>3. Pick the tier</strong><span>Use the canonical tier and graduation boundary.</span></li>
+            <li><strong>4. Preserve evidence</strong><span>Validate the chosen path before production promotion.</span></li>
+          </ol>
+          <div class="closing-note">
+            <p>The architecture is intentionally graduated: the stack gets larger only when the operating problem gets larger.</p>
+            <a href="https://github.com/microsoft/physical-ai-toolchain" target="_blank" rel="noopener noreferrer">microsoft/physical-ai-toolchain</a>
+          </div>
+        </div>
+        <div class="slide-bottom"><span>Source revision 46651e30db21</span><span>Static, no-audio presentation</span></div>
+        <aside class="notes">Point readers to the repository, Getting Started, Architecture, and Tier Model. This closing slide is intentionally static; it runs no agent and makes no service request.</aside>
+      </section>
+    </main>
+  </div>
+  <nav id="presenter-controls" aria-label="Presentation controls">
+    <div class="brand"><span class="brand-dot" aria-hidden="true"></span> PHYSICAL AI TOOLCHAIN <span id="chapter-label">Overview</span></div>
+    <div class="utility-controls">
+      <button type="button" id="overview-button">Slides</button>
+      <button type="button" data-dialog="sources">Sources</button>
+      <button type="button" data-dialog="notes">Notes</button>
+      <button type="button" data-dialog="help">Keys</button>
+      <button type="button" id="motion-button" aria-pressed="false">Motion off</button>
+      <button type="button" id="fullscreen-button" aria-pressed="false">Full screen</button>
+    </div>
+    <div class="slide-controls">
+      <button type="button" id="previous-slide" aria-label="Previous slide">&#8592;</button>
+      <output id="slide-count" aria-label="Current slide"></output>
+      <button type="button" id="next-slide" aria-label="Next slide">&#8594;</button>
+    </div>
+  </nav>
+  <div id="announcement" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+  <dialog id="detail-dialog" aria-labelledby="dialog-title">
+    <div class="dialog-header"><h2 id="dialog-title"></h2><button type="button" id="close-dialog">Close <kbd>Esc</kbd></button></div>
+    <div id="dialog-content" tabindex="0"></div>
+  </dialog>
+</body>
+</html>

@@ -54,6 +54,47 @@ function resultStatus(status: TestResult['status']): EvidenceCell['status'] {
   return 'FAIL';
 }
 
+export function retainWorstEvidenceStatus(
+  current: EvidenceCell['status'] | undefined,
+  incoming: EvidenceCell['status'],
+): EvidenceCell['status'] {
+  const severity: Record<EvidenceCell['status'], number> = {
+    PASS: 0,
+    CANT_TELL: 1,
+    FAIL: 2,
+  };
+  return current !== undefined && severity[current] >= severity[incoming] ? current : incoming;
+}
+
+export function resolveEvidenceCells(
+  declaration: EvidenceDeclaration,
+  project: string,
+  status: EvidenceCell['status'],
+  requirementLedger: RequirementLedger,
+  requiredMethodsByJourney: Map<string, Set<string>>,
+): EvidenceCell[] {
+  if (!requiredMethodsByJourney.get(declaration.journeyId)?.has(declaration.method)) {
+    return [];
+  }
+  const cells: EvidenceCell[] = [];
+  for (const requirement of requirementLedger.requirements) {
+    if (
+      !requirement.journey_ids.includes(declaration.journeyId) ||
+      !requirement.methods.some((assignment) => assignment.method === declaration.method)
+    ) {
+      continue;
+    }
+    cells.push({
+      ...declaration,
+      project,
+      requirementId: `${requirement.requirement_id}:${declaration.journeyId}:${declaration.method}`,
+      status,
+      artifactIds: ['docusaurus-playwright'],
+    });
+  }
+  return cells;
+}
+
 export default class EvidenceCellReporter implements Reporter {
   private outputDirectory = path.resolve(process.cwd(), process.env.DOCS_E2E_OUTPUT_DIR ?? 'test-results');
   private readonly cells = new Map<string, EvidenceCell>();
@@ -92,24 +133,18 @@ export default class EvidenceCellReporter implements Reporter {
     for (const annotation of testCase.annotations) {
       if (annotation.type !== ANNOTATION_TYPE || !annotation.description) continue;
       const declaration = JSON.parse(annotation.description) as EvidenceDeclaration;
-      if (!this.requiredMethodsByJourney.get(declaration.journeyId)?.has(declaration.method)) {
-        continue;
-      }
-      for (const requirement of this.requirementLedger.requirements) {
-        if (
-          !requirement.journey_ids.includes(declaration.journeyId) ||
-          !requirement.methods.some((assignment) => assignment.method === declaration.method)
-        ) {
-          continue;
-        }
-        const requirementId = `${requirement.requirement_id}:${declaration.journeyId}:${declaration.method}`;
-        const key = [project, requirementId, declaration.testId].join(':');
+      for (const cell of resolveEvidenceCells(
+        declaration,
+        project,
+        resultStatus(result.status),
+        this.requirementLedger,
+        this.requiredMethodsByJourney,
+      )) {
+        const key = [project, cell.requirementId, declaration.testId].join(':');
+        const existing = this.cells.get(key);
         this.cells.set(key, {
-          ...declaration,
-          project,
-          requirementId,
-          status: resultStatus(result.status),
-          artifactIds: ['docusaurus-playwright'],
+          ...cell,
+          status: retainWorstEvidenceStatus(existing?.status, cell.status),
         });
       }
     }

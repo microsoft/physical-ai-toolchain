@@ -3,17 +3,30 @@
     "schemaVersion": "1.0.0",
     "bindingProfileId": "physical-ai-toolchain-docs",
     "catalogId": "physical-ai-toolchain-screen-reader-cases",
-    "catalogDigest": "sha256:e2939c4ac2bd97e43f9801d1f59afd67174a7a8de818f6eb767f16cb4125ae37",
+    "catalogDigest": "sha256:80ef1d8aa34f957341382b7aee49da3542a24e3974ad40457415ac45754c9837",
     "product": {
         "name": "Physical AI Toolchain documentation",
         "surfaceProfiles": [
-            "document"
+            "document",
+            "presentation"
+        ]
+    },
+    "bundleDiscovery": {
+        "metadataSource": "slides/{slug}/deck.json",
+        "servedRouteTemplate": "/physical-ai-toolchain/slides/{slug}.html",
+        "parityStages": [
+            "source",
+            "folder-build",
+            "committed-bundle",
+            "served-copy",
+            "runtime"
         ]
     },
     "routes": {
         "integrity": "/physical-ai-toolchain/accessibility/screen-reader-calibration",
         "docs": "/physical-ai-toolchain/contributing/accessibility",
-        "search": "/physical-ai-toolchain/search/"
+        "search": "/physical-ai-toolchain/search/",
+        "presentation": "/physical-ai-toolchain/slides/architecture-and-tiered-adoption.html"
     },
     "targets": {
         "positiveControl.checkbox": {
@@ -45,6 +58,22 @@
         "search.regionHeading": {
             "routeRef": "search",
             "selector": "[role=main] h1, main h1"
+        },
+        "presentation.root": {
+            "routeRef": "presentation",
+            "selector": "main.slides[aria-roledescription=presentation]",
+            "role": "main",
+            "name": "Presentation"
+        },
+        "presentation.currentSlide": {
+            "routeRef": "presentation",
+            "selector": ".slides > section.present:not([inert])",
+            "role": "group"
+        },
+        "presentation.inactiveSlides": {
+            "routeRef": "presentation",
+            "selector": ".slides > section[inert][aria-hidden=true]",
+            "role": "group"
         }
     },
     "caseBindings": {
@@ -331,6 +360,118 @@
                                 "nameContains": "Search"
                             },
                             "minCount": 1
+                        }
+                    ]
+                }
+            ]
+        },
+        "PRES-NVDA-001": {
+            "targetRefs": [
+                "presentation.root",
+                "presentation.currentSlide",
+                "presentation.inactiveSlides"
+            ],
+            "representativeAt": true,
+            "executions": [
+                {
+                    "id": "presentation-initial",
+                    "title": "Presentation initial semantics and inactive-slide exclusion",
+                    "route": "/physical-ai-toolchain/slides/architecture-and-tiered-adoption.html",
+                    "surfaceId": "presentation-player",
+                    "state": "initial",
+                    "captureMode": "action",
+                    "triggerAfterDriverStart": true,
+                    "trigger": {
+                        "action": "focus",
+                        "target": "main.slides[aria-roledescription=presentation]"
+                    },
+                    "commands": [
+                        {
+                            "kind": "navigate",
+                            "value": "nextHeading"
+                        },
+                        {
+                            "kind": "pause",
+                            "durationMs": 500
+                        }
+                    ],
+                    "assertions": [
+                        {
+                            "type": "contains",
+                            "evidenceType": "actionSpeech",
+                            "value": "Presentation"
+                        },
+                        {
+                            "type": "nodeMatches",
+                            "evidenceType": "accessibilityTree",
+                            "expected": {
+                                "role": "main",
+                                "name": "Presentation"
+                            },
+                            "minCount": 1,
+                            "maxCount": 1
+                        },
+                        {
+                            "type": "nodeMatches",
+                            "evidenceType": "accessibilityTree",
+                            "expected": {
+                                "role": "group",
+                                "nameContains": "1 of 9"
+                            },
+                            "minCount": 1,
+                            "maxCount": 1
+                        },
+                        {
+                            "type": "nodeAbsent",
+                            "evidenceType": "accessibilityTree",
+                            "expected": {
+                                "role": "group",
+                                "nameContains": "2 of 9"
+                            }
+                        }
+                    ]
+                },
+                {
+                    "id": "presentation-current",
+                    "title": "Current slide announcement and inactive-slide exclusion",
+                    "route": "/physical-ai-toolchain/slides/architecture-and-tiered-adoption.html",
+                    "surfaceId": "presentation-player",
+                    "state": "current",
+                    "captureMode": "action",
+                    "triggerAfterDriverStart": true,
+                    "trigger": {
+                        "action": "click",
+                        "target": "#next-slide"
+                    },
+                    "commands": [
+                        {
+                            "kind": "pause",
+                            "durationMs": 500
+                        }
+                    ],
+                    "assertions": [
+                        {
+                            "type": "contains",
+                            "evidenceType": "actionSpeech",
+                            "value": "Slide 2 of 9"
+                        },
+                        {
+                            "type": "nodeMatches",
+                            "evidenceType": "accessibilityTree",
+                            "expected": {
+                                "role": "group",
+                                "nameContains": "2 of 9"
+                            },
+                            "minCount": 1,
+                            "maxCount": 1
+                        },
+                        {
+                            "type": "nodeAbsent",
+                            "evidenceType": "accessibilityTree",
+                            "expected": {
+                                "role": "group",
+                                "nameContains": "1 of 9"
+                            }
                         }
                     ]
                 }

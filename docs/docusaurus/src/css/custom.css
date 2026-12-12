@@ -386,6 +386,17 @@ html[data-theme='light'] .token.variable {
     0 0.3px 0.9px rgba(0, 0, 0, 0.11);
 }
 
+.footer__col,
+.footer__item {
+  min-width: 0;
+}
+
+.footer__link-item {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 /* ================================================================
    Dark mode
    ================================================================ */

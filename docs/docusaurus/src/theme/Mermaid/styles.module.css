@@ -1,0 +1,15 @@
+/* Copyright (c) 2026 Microsoft Corporation. All rights reserved. */
+/* SPDX-License-Identifier: MIT */
+/* Adapted from microsoft/hve-core docs/docusaurus/src/theme/Mermaid/styles.module.css as of commit d059ef41abdd1364a717014a544e9b65ef6bb944 */
+
+.container {
+  max-width: 100%;
+}
+
+.container > svg {
+  max-width: 100%;
+}
+
+:global(html[data-theme='dark']) .container :global(foreignObject .task .label) {
+  color: #1f2328 !important;
+}

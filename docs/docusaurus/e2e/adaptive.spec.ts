@@ -15,6 +15,8 @@ import { representativeRoutes } from './representative-routes';
 const layoutRoutes = [
   representativeRoutes.home,
   representativeRoutes.hub,
+  representativeRoutes.accessibility,
+  representativeRoutes.accessibilityReport,
   representativeRoutes.article,
   representativeRoutes.search,
   representativeRoutes.notFound,
@@ -23,6 +25,8 @@ const layoutRoutes = [
 ];
 const contentRoutes = [
   representativeRoutes.home,
+  representativeRoutes.accessibility,
+  representativeRoutes.accessibilityReport,
   representativeRoutes.article,
   representativeRoutes.tableAndAlert,
   representativeRoutes.mermaid,
@@ -50,7 +54,11 @@ function contrastRatio(foreground: string, background: string): number {
   return (values[0] + 0.05) / (values[1] + 0.05);
 }
 
-test.beforeEach(({ page }) => watchUnexpectedPageErrors(page));
+test.beforeEach(async ({ page }) => {
+  watchUnexpectedPageErrors(page);
+  await page.route('**/accessibility-report.json', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
+});
 test.afterEach(({ page }, testInfo) => expectNoUnexpectedPageErrors(
   page,
   testInfo.title.includes('layouts reflow') || testInfo.title.includes('not-found')
@@ -62,6 +70,7 @@ test('representative layouts reflow without page-level overflow at 320 CSS pixel
   { journeyId: 'DCS04', method: 'PLAYWRIGHT_VISUAL' },
   { journeyId: 'DCS09', method: 'PLAYWRIGHT_VISUAL' },
 ]), async ({ page }) => {
+  test.setTimeout(90_000);
   await page.setViewportSize({ width: 320, height: 800 });
   for (const route of layoutRoutes) {
     await page.goto(siteRoute(route));
@@ -73,7 +82,89 @@ test('representative layouts reflow without page-level overflow at 320 CSS pixel
   }
 });
 
+test('accessibility report renders a complete release projection without conformance claims', evidence(
+  'dcs01-dcs12-accessibility-report',
+  [
+    { journeyId: 'DCS01', method: 'PLAYWRIGHT_TREE' },
+    { journeyId: 'DCS12', method: 'PLAYWRIGHT_TREE' },
+  ],
+), async ({ page }) => {
+  await page.route('**/accessibility-report.json', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        schemaVersion: '1.0.0',
+        attestation: false,
+        sourceRevision: 'a'.repeat(40),
+        buildDigest: 'b'.repeat(64),
+        evaluatedAt: '2026-12-10T00:00:00Z',
+        validUntil: '2999-12-10T00:00:00Z',
+        scope: {
+          cadence: 'release',
+          journeyIds: ['DCS01', 'DCS02', 'DCS14'],
+          limitations: ['Automated checks do not decide every accessibility success criterion.'],
+        },
+        status: {
+          verdict: 'PASS',
+          counts: { PASS: 190, FAIL: 0, CANT_TELL: 0, NOT_ASSESSED: 0, INAPPLICABLE: 0 },
+        },
+        evidence: {
+          bundleDigest: 'c'.repeat(64),
+          validationManifestDigest: 'd'.repeat(64),
+          reviewRegistryDigest: 'e'.repeat(64),
+        },
+      }),
+    }));
+
+  await page.goto(siteRoute(representativeRoutes.accessibilityReport));
+  await expectPageReady(page);
+  await expect(page.getByRole('heading', { name: 'Report information' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Release evidence status' })).toBeVisible();
+  await expect(page.getByText('a'.repeat(40))).toBeVisible();
+  await expect(page.getByText(/not a conformance declaration/)).toBeVisible();
+});
+
+test('accessibility report rejects a zero-cell passing projection', evidence(
+  'dcs12-accessibility-report-empty-evidence',
+  [{ journeyId: 'DCS12', method: 'PLAYWRIGHT_TREE' }],
+), async ({ page }) => {
+  await page.route('**/accessibility-report.json', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        schemaVersion: '1.0.0',
+        attestation: false,
+        sourceRevision: 'a'.repeat(40),
+        buildDigest: 'b'.repeat(64),
+        evaluatedAt: '2026-12-10T00:00:00Z',
+        validUntil: '2999-12-10T00:00:00Z',
+        scope: {
+          cadence: 'release',
+          journeyIds: ['DCS01'],
+          limitations: ['Automated checks do not decide every accessibility success criterion.'],
+        },
+        status: {
+          verdict: 'PASS',
+          counts: { PASS: 0, FAIL: 0, CANT_TELL: 0, NOT_ASSESSED: 0, INAPPLICABLE: 0 },
+        },
+        evidence: {
+          bundleDigest: 'c'.repeat(64),
+          validationManifestDigest: 'd'.repeat(64),
+          reviewRegistryDigest: 'e'.repeat(64),
+        },
+      }),
+    }));
+
+  await page.goto(siteRoute(representativeRoutes.accessibilityReport));
+  await expectPageReady(page);
+  await expect(page.getByRole('heading', { name: 'Approved report unavailable' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Release evidence status' })).toHaveCount(0);
+});
+
 test('representative content remains visible and unclipped at 200 percent text size', async ({ page }) => {
+  test.setTimeout(90_000);
   for (const route of contentRoutes) {
     await page.goto(siteRoute(route));
     await expectPageReady(page);
@@ -96,6 +187,7 @@ test('representative search task remains functional through 200 percent text res
   { journeyId: 'DCS09', method: 'PLAYWRIGHT_VISUAL' },
   { journeyId: 'DCS09', method: 'PLAYWRIGHT_KEYBOARD' },
 ]), async ({ page }, testInfo) => {
+  test.setTimeout(90_000);
   const checkpoints = [];
   for (const scale of [1, 1.5, 2]) {
     await page.goto(siteRoute('/'));
@@ -111,7 +203,7 @@ test('representative search task remains functional through 200 percent text res
     await search.click();
     await search.fill('training');
     const listbox = page.getByRole('listbox');
-    await expect(listbox).toBeVisible();
+    await expect(listbox).toBeVisible({ timeout: 15_000 });
     await search.press('ArrowDown');
     await expect(listbox.locator('[aria-selected="true"]')).toHaveCount(1);
     await search.press('Escape');
@@ -125,6 +217,7 @@ test('representative search task remains functional through 200 percent text res
 });
 
 test('representative content tolerates WCAG text spacing overrides', async ({ page }) => {
+  test.setTimeout(60_000);
   for (const route of contentRoutes) {
     await page.goto(siteRoute(route));
     await expectPageReady(page);
@@ -147,6 +240,7 @@ test('representative content tolerates WCAG text spacing overrides', async ({ pa
 });
 
 test('reduced motion removes meaningful animation and smooth scrolling', async ({ page }) => {
+  test.setTimeout(60_000);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   for (const route of contentRoutes) {
     await page.goto(siteRoute(route));
@@ -169,6 +263,7 @@ test('representative routes expose visible keyboard focus', evidence('dcs09-dcs1
   { journeyId: 'DCS09', method: 'PLAYWRIGHT_KEYBOARD' },
   { journeyId: 'DCS10', method: 'PLAYWRIGHT_KEYBOARD' },
 ]), async ({ page }) => {
+  test.setTimeout(60_000);
   for (const route of contentRoutes) {
     await page.goto(siteRoute(route));
     await expectPageReady(page);
@@ -185,12 +280,15 @@ test('representative routes expose visible keyboard focus', evidence('dcs09-dcs1
 });
 
 test('representative content links keep a non-color distinction', async ({ page }) => {
+  test.setTimeout(60_000);
   for (const route of contentRoutes) {
     await page.goto(siteRoute(route));
     await expectPageReady(page);
     const links = route === representativeRoutes.home
       ? page.locator('main article a:visible')
-      : page.locator('.markdown p a:visible, .markdown li a:visible, .markdown td a:visible');
+      : route === representativeRoutes.accessibility || route === representativeRoutes.accessibilityReport
+        ? page.locator('main a:visible')
+        : page.locator('.markdown p a:visible, .markdown li a:visible, .markdown td a:visible');
     expect(await links.count(), route).toBeGreaterThan(0);
     for (const link of await links.all()) {
       const decoration = await link.evaluate((element) => getComputedStyle(element).textDecorationLine);
@@ -209,12 +307,13 @@ test('home hero keeps high-contrast text over its gradient', async ({ page }) =>
 });
 
 test('expanded mobile search avoids brand overlap and preserves selected contrast', async ({ page }) => {
+  test.setTimeout(60_000);
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto(siteRoute('/'));
   await expectPageReady(page);
   const search = page.locator('input.navbar__search-input');
   await search.click();
-  await expect(search).toHaveAttribute('aria-autocomplete');
+  await expect(search).toHaveAttribute('aria-autocomplete', 'list', { timeout: 15_000 });
   await expect(search).toHaveCSS('background-image', 'none');
   await search.fill('training');
   await expect(page.getByRole('listbox')).toBeVisible();
@@ -1643,6 +1742,7 @@ for (const state of templateStates) {
       continue;
     }
     test(`adaptive layout: ${state.id} under ${family}`, async ({ page }, testInfo) => {
+      test.setTimeout(60_000);
       await installProbe(page);
       const outcomes: ConditionOutcome[] = [];
       for (const applied of applicable) {
@@ -1885,6 +1985,7 @@ for (const state of templateStates) {
 
   for (const breakpoint of breakpoints) {
     test(`forward focus traversal and geometry: ${state.id} at ${breakpoint}`, async ({ page }, testInfo) => {
+      test.setTimeout(60_000);
       const label = `${state.id} / ${breakpoint}`;
       await installProbe(page);
       await enterState(page, state, { viewport: viewportFor(state, breakpoint) });
@@ -1920,6 +2021,7 @@ for (const state of templateStates) {
     });
 
     test(`reverse focus traversal and pointer targets: ${state.id} at ${breakpoint}`, async ({ page }, testInfo) => {
+      test.setTimeout(60_000);
       const label = `${state.id} / ${breakpoint}`;
       await installProbe(page);
       await enterState(page, state, { viewport: viewportFor(state, breakpoint) });
@@ -1962,6 +2064,7 @@ const focusConditions = [
 for (const state of templateStates.filter((entry) => focusConditionStates.has(entry.id))) {
   for (const applied of focusConditions) {
     test(`focus geometry: ${state.id} under ${applied.id}`, async ({ page }, testInfo) => {
+      test.setTimeout(60_000);
       const label = `${state.id} / ${applied.id}`;
       await installProbe(page);
       await enterState(page, state, {

@@ -3,7 +3,7 @@ sidebar_position: 13
 title: Accessibility Best Practices
 description: Standards for accessible documentation, CLI output, and project-owned web applications
 author: Microsoft Robotics-AI Team
-ms.date: 2026-09-24
+ms.date: 2026-12-10
 ms.topic: reference
 ---
 
@@ -97,12 +97,33 @@ Run deterministic Docusaurus checks against the local production build:
 
 ```bash
 npm --prefix docs/docusaurus run test:coverage
+npm --prefix slides/architecture-and-tiered-adoption test
+npm --prefix slides/architecture-and-tiered-adoption run check
 npm --prefix docs/docusaurus run ci:test:e2e
 ```
 
-The pull-request scope covers deterministic Docusaurus journeys DCS01-DCS12. Release scope adds DCS13 and every required qualified-human cell. Missing manual evidence remains `NOT_ASSESSED`; it does not block deterministic bundle production, but it prevents release completeness.
+The pull-request and scheduled scopes cover deterministic Docusaurus journeys DCS01-DCS12 and
+presentation journey DCS14. The slide package test and exact source/bundle check run before the
+Docusaurus production build. Release scope adds DCS13 and every required qualified-human cell.
+Missing manual evidence remains `NOT_ASSESSED`; it does not block deterministic bundle production,
+but it prevents release completeness.
+
+The public [accessibility statement](/accessibility/) explains the project's WCAG 2.2 Level AA
+target, evidence layers, ownership boundaries, current limits, privacy requirements, accessibility
+features, and feedback path. The companion [accessibility report](/accessibility/report/) renders only
+a complete, current, approved retained-release projection. Missing, stale, malformed, expired,
+quarantined, or inconsistent data renders an explicit unavailable state. Neither page is a conformance
+declaration, certification, Voluntary Product Accessibility Template, Accessibility Conformance
+Report, warranty, or legal attestation.
 
 The CI runner (`ubuntu-latest` with system Google Chrome) is the authoritative rendering environment for Docusaurus browser evidence. The site renders with the operating system `system-ui` font stack, so reviewed adaptive exceptions and the contrast baseline in `docs/docusaurus/e2e/contrast-baseline.json` reflect CI geometry, and local runs on other operating systems can report different findings.
+
+The public site and Docusaurus runtime inventory use the base surfaces `home`, `search-results`,
+`documentation`, `accessibility-hub`, `accessibility-report`, `screen-reader-calibration`,
+`presentation-gallery`, and `presentation-player`. Every configured state must identify a deciding
+evidence method and journey; HVE schema acceptance alone does not prove route or method completeness.
+The Docusaurus workflow validates the runtime config, screen-reader case catalog, and binding against
+the pinned HVE schemas, then keeps the six-case, eight-recipe, zero-uncovered-cell closure.
 
 Contrast baseline entries use these gates:
 
@@ -135,6 +156,13 @@ Qualified review uses two cadences:
 | Full reevaluation | Repeat after changes to build identity, navigation, search, rendering, evidence methods, or scope      |
 
 The composed bundle always retains `attestation: false`. A qualified result contributes evidence; it does not independently authorize a public conformance claim.
+
+Readers can report a reproducible barrier through the repository's dedicated
+[accessibility issue form](https://github.com/microsoft/physical-ai-toolchain/issues/new?template=06-accessibility.yml).
+Require the page or
+route, attempted action, observed and expected result, browser and operating system, assistive
+technology, and input method. Do not collect credentials, personal data, private paths, restricted
+transcripts, raw screen-reader speech, or private recordings.
 
 ## Documentation Collection and Promotion
 
@@ -200,7 +228,13 @@ remain outside Git and CI artifacts.
 4. Dispatch **Docusaurus Accessibility Promotion** from current `main` and obtain the `accessibility-release` environment approval.
 5. Supply all four inputs below. Promotion verifies the same-repository run, exact workflow, event, branch, current revision, artifact ownership, retention, protected evidence ancestry, and both independent digest anchors before recomposition.
 6. Promotion recomposes the retained source envelopes with the original prior bundle and every supplement. It preserves source, build, configuration, fixture, campaign, and observation identity while advancing only evaluation time so expired review records remain blocking. Both pinned HVE and project validation require release completeness.
-7. A successful promotion retains `docusaurus-accessibility-promoted-<promotion-run-id>` for 90 days. **Deploy Documentation Site** accepts only that successful same-repository promotion and verifies its closed manifest, original collection, release bundle, validation manifest, and build digest. It uploads the retained build directly to Pages without rebuilding.
+7. A successful promotion retains `docusaurus-accessibility-promoted-<promotion-run-id>` for 90 days.
+   Promotion writes a sanitized `accessibility-report.json` inside that closed package after validating
+   release completeness, source and build identity, evidence validity, and `attestation: false`.
+   **Deploy Documentation Site** accepts only that successful same-repository promotion, verifies its
+   closed manifest, original collection, release bundle, validation manifest, build digest, and report,
+   then copies the exact retained build into a fresh publication root and adds only
+   `accessibility-report.json`. It does not rebuild or edit a retained site byte.
 
 | Dispatch input             | Required value                                                                        |
 |----------------------------|---------------------------------------------------------------------------------------|
@@ -212,7 +246,9 @@ remain outside Git and CI artifacts.
 Promotion retains every original run-context binding, including the collection's `harnessDigest`, tool and lock digests, environment, and run identifier. It does not recalculate those bindings from a fresh runtime or self-test outputs. The acquired HVE Git revision, skill tree, and pinned input hashes establish runtime provenance independently; a collection-time output hash is not proof of the runtime pin.
 
 Deployment executes only trusted `main` code, never code from an artifact or reviewer ref.
-The build job verifies the complete package before uploading the retained build to Pages.
+The build job verifies the complete package before staging the reviewed build and report into the Pages
+artifact. Its publication manifest binds the original build digest, copied-build digest, report payload
+digest, source revision, evidence bundle digest, validation-manifest digest, and closed file inventory.
 After Pages environment approval, the publish job repeats artifact, registry, evidence-validity, and current-main
 verification with read-only repository and Actions access. Pages and identity-token write permissions remain confined
 to the publishing jobs.
