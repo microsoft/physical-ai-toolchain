@@ -998,11 +998,7 @@ class TestDocusaurusCompositionAdapter:
         assert len(release_requirements["requirements"]) == 262
         assert sum(item["methods"][0]["human"] for item in release_requirements["requirements"]) == 84
         assert sum(item["journeyIds"] == ["DCS13"] for item in release_requirements["requirements"]) == 44
-        dcs14 = [
-            item
-            for item in release_requirements["requirements"]
-            if item["journeyIds"] == ["DCS14"]
-        ]
+        dcs14 = [item for item in release_requirements["requirements"] if item["journeyIds"] == ["DCS14"]]
         assert len({item["sourceRequirementId"] for item in dcs14}) == 44
         assert len(dcs14) == 72
         assert sum(item["methods"][0]["human"] for item in dcs14) == 20
@@ -1914,6 +1910,30 @@ class TestDocusaurusSourceManifest:
         with pytest.raises(ValueError, match="Hidden"):
             gate._package_path(root, "docs/docusaurus/src/.npmrc")
 
+    @pytest.mark.parametrize("name", [".gitignore", ".npmrc"])
+    def test_tracked_slide_hidden_config_is_retained_through_stage_and_verify(self, tmp_path: Path, name: str) -> None:
+        root = self._repository(tmp_path)
+        relative = f"slides/architecture-and-tiered-adoption/{name}"
+        hidden = root / relative
+        hidden.parent.mkdir(parents=True)
+        hidden.write_text("tracked slide config\n", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=root, check=True)
+        subprocess.run(["git", "commit", "--quiet", "-m", "slide config"], cwd=root, check=True)
+        prepare_docusaurus_source_manifest(
+            root, root / "artifacts/accessibility/docusaurus/source-input-manifest.json", "pull-request"
+        )
+        package = tmp_path / "retained"
+
+        manifest = gate.stage_docusaurus_package(root, package)
+
+        retained = package / relative
+        assert retained.read_bytes() == hidden.read_bytes()
+        record = next(item for item in manifest["files"] if item["path"] == relative)
+        assert record["sha256"] == hashlib.sha256(hidden.read_bytes()).hexdigest()
+        assert gate.verify_docusaurus_package(package)["files"] == manifest["files"]
+        with pytest.raises(ValueError, match="Hidden"):
+            gate._package_path(root, f"slides/architecture-and-tiered-adoption/nested/{name}")
+
     def test_given_dirty_release_sources_when_manifested_then_rejects(self, tmp_path: Path) -> None:
         root = self._repository(tmp_path)
         (root / "docs" / "docusaurus" / "source.ts").write_text("dirty\n", encoding="utf-8")
@@ -2236,14 +2256,13 @@ class TestDocusaurusScreenReaderConsumer:
         }
         assert all(item.get("executions") for item in binding["caseBindings"].values())
         executions = [
-            execution
-            for case_binding in binding["caseBindings"].values()
-            for execution in case_binding["executions"]
+            execution for case_binding in binding["caseBindings"].values() for execution in case_binding["executions"]
         ]
         assert len(executions) == 8
-        assert {
-            execution["state"] for execution in binding["caseBindings"]["PRES-NVDA-001"]["executions"]
-        } == {"initial", "current"}
+        assert {execution["state"] for execution in binding["caseBindings"]["PRES-NVDA-001"]["executions"]} == {
+            "initial",
+            "current",
+        }
 
     def test_given_docusaurus_workflow_when_reviewed_then_hve_and_binding_checks_are_retained(self) -> None:
         # Act
@@ -2564,9 +2583,7 @@ class TestGitHubSurfaceContracts:
         }
 
     def test_given_accessibility_form_when_validated_then_reproduction_and_privacy_fields_are_explicit(self) -> None:
-        form = _load_yaml(
-            _REPOSITORY_ROOT / ".github" / "ISSUE_TEMPLATE" / "06-accessibility.yml"
-        )
+        form = _load_yaml(_REPOSITORY_ROOT / ".github" / "ISSUE_TEMPLATE" / "06-accessibility.yml")
         fields = {item["id"]: item for item in form["body"] if item.get("id")}
 
         assert {
@@ -2591,13 +2608,12 @@ class TestGitHubSurfaceContracts:
                 "input_method",
             )
         )
-        assert all(
-            option["required"] is True
-            for option in fields["privacy"]["attributes"]["options"]
-        )
+        assert all(option["required"] is True for option in fields["privacy"]["attributes"]["options"])
         text = (
-            _REPOSITORY_ROOT / ".github" / "ISSUE_TEMPLATE" / "06-accessibility.yml"
-        ).read_text(encoding="utf-8").lower()
+            (_REPOSITORY_ROOT / ".github" / "ISSUE_TEMPLATE" / "06-accessibility.yml")
+            .read_text(encoding="utf-8")
+            .lower()
+        )
         assert "credentials" in text
         assert "personal data" in text
         assert "raw screen-reader speech" in text

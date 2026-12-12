@@ -584,9 +584,7 @@ class TestDigestAnchors:
         assert command[command.index("--expected-review-registry-digest") + 1] == registry["digest"]
         assert (metadata / "evidence-bundle.json").read_bytes() == original
         assert (metadata / "inputs/evidence-source.json").read_bytes() == observation
-        assert package_integrity.read_json(
-            tmp_path / "output/run-context.json"
-        )["composedAt"] == "2026-09-25T00:00:00Z"
+        assert package_integrity.read_json(tmp_path / "output/run-context.json")["composedAt"] == "2026-09-25T00:00:00Z"
         assert not (tmp_path / "output/validation-manifest.json").exists()
 
     def test_forged_prior_anchor_creates_no_composition_output(self, tmp_path: Path) -> None:
@@ -950,9 +948,7 @@ class TestPublicReportProjection:
             validation=validation,
             bundle=bundle,
             scope=scope,
-            validation_manifest=(
-                promotion_dir / "validation-manifest.json"
-            ).read_bytes(),
+            validation_manifest=(promotion_dir / "validation-manifest.json").read_bytes(),
             valid_until="2026-09-27T00:00:00Z",
             release_verdict="PASS",
             now=_NOW,
@@ -968,14 +964,16 @@ class TestPublicReportProjection:
         assert package_integrity.read_json(output / "accessibility-report.json") == report
         assert package_integrity.read_json(manifest_path) == manifest
         assert manifest["originalBuildDigest"] == manifest["publicationBuildDigest"] == build_digest
-        assert manifest["reportPayloadDigest"] == hashlib.sha256(
-            (output / "accessibility-report.json").read_bytes()
-        ).hexdigest()
+        assert (
+            manifest["reportPayloadDigest"]
+            == hashlib.sha256((output / "accessibility-report.json").read_bytes()).hexdigest()
+        )
         assert {item["path"] for item in manifest["files"]} == {
             "accessibility-report.json",
             "asset.js",
             "index.html",
         }
+
 
 class TestWorkflowBoundary:
     def test_promotion_has_protected_manual_entry_and_read_permissions(self) -> None:
@@ -1027,10 +1025,7 @@ class TestWorkflowBoundary:
             "${{ secrets.ACCESSIBILITY_REVIEW_REGISTRY_DIGEST }}"
         )
         build_steps = {step["name"]: step for step in workflow["jobs"]["build"]["steps"]}
-        assert (
-            build_steps["Upload exact reviewed site bytes"]["with"]["path"]
-            == "artifacts/accessibility/publication"
-        )
+        assert build_steps["Upload exact reviewed site bytes"]["with"]["path"] == "artifacts/accessibility/publication"
         manifest_upload = build_steps["Upload accessibility publication manifest"]
         assert manifest_upload["with"]["path"] == "artifacts/accessibility/publication-manifest.json"
         assert manifest_upload["with"]["if-no-files-found"] == "error"

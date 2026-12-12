@@ -668,9 +668,7 @@ def validate_promotion_manifest(
     validate_sha(validation["reviewerRevision"], length=40)
     validate_sha(validation["reviewRegistryDigest"], length=64)
     _require(
-        validation["sourceRevision"]
-        == validate_sha(source_sha, length=40)
-        == prior["runManifest"]["sourceRevision"]
+        validation["sourceRevision"] == validate_sha(source_sha, length=40) == prior["runManifest"]["sourceRevision"]
         and validation["promotionRunId"] == _identifier(promotion_run_id)
         and validation["hveRevision"] == _HVE_REF
         and validation["hveTree"] == _HVE_TREE
@@ -734,11 +732,7 @@ def verify_promoted(
         set(manifest) == {"schemaVersion", "files"} and manifest["schemaVersion"] == "1.0.0",
         "Promoted package manifest is invalid",
     )
-    actual = [
-        item
-        for item in inventory(root, label="Package")
-        if item["path"] != "promotion-manifest.json"
-    ]
+    actual = [item for item in inventory(root, label="Package") if item["path"] != "promotion-manifest.json"]
     _require(manifest["files"] == actual, "Promoted package has missing, extra or modified bytes")
     for item in actual:
         path = _safe_path(item["path"])

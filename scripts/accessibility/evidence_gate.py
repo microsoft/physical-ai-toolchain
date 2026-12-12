@@ -2688,6 +2688,8 @@ def _package_path(root: Path, relative: str) -> Path:
         "docs/docusaurus/.npmrc",
         "docs/docusaurus/static/.nojekyll",
         "docs/docusaurus/build/.nojekyll",
+        "slides/architecture-and-tiered-adoption/.gitignore",
+        "slides/architecture-and-tiered-adoption/.npmrc",
     }
     if relative not in hidden_exceptions and any(
         part.startswith(".") and not (index == 0 and part == ".github") for index, part in enumerate(parts)

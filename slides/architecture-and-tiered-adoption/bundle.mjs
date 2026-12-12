@@ -94,7 +94,7 @@ export async function computeSourceDigest(sourceRoot) {
   for (const file of sourceIdentityFiles.slice().sort()) {
     digest.update(file);
     digest.update('\0');
-    digest.update(await readRegularFile(path.join(sourceRoot, file)));
+    digest.update((await readRegularFile(path.join(sourceRoot, file))).replaceAll('\r\n', '\n'));
     digest.update('\0');
   }
   return digest.digest('hex');

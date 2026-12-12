@@ -245,9 +245,7 @@ def stage_publication(package: Path, output: Path, manifest_path: Path, *, now: 
     shutil.copytree(build, publication)
     shutil.copy2(report_path, publication / _REPORT_FILENAME)
     _require(
-        evidence_gate._digest_paths(
-            [path for path in build.rglob("*") if path.is_file()], root / "collection"
-        )
+        evidence_gate._digest_paths([path for path in build.rglob("*") if path.is_file()], root / "collection")
         == build_digest,
         "Copied publication changed the retained build",
     )

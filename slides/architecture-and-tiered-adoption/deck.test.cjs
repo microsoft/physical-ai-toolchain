@@ -375,6 +375,26 @@ test('complete bundle has current local assets, derived filename and full librar
   assert.match(standalone, /<link rel="icon" href="data:,">/);
 });
 
+test('source identity is invariant across LF and CRLF checkouts', async t => {
+  const { computeSourceDigest, sourceIdentityFiles } = await import('./bundle.mjs');
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'hve-deck-source-digest-'));
+  t.after(() => fs.rmSync(temporary, { recursive: true, force: true }));
+  const lfRoot = path.join(temporary, 'lf');
+  const crlfRoot = path.join(temporary, 'crlf');
+  fs.mkdirSync(lfRoot);
+  fs.mkdirSync(crlfRoot);
+  for (const file of sourceIdentityFiles) {
+    const content = fs.readFileSync(path.join(__dirname, file), 'utf8').replaceAll('\r\n', '\n');
+    fs.writeFileSync(path.join(lfRoot, file), content);
+    fs.writeFileSync(path.join(crlfRoot, file), content.replaceAll('\n', '\r\n'));
+  }
+
+  const lfDigest = await computeSourceDigest(lfRoot);
+  assert.equal(await computeSourceDigest(crlfRoot), lfDigest);
+  fs.appendFileSync(path.join(crlfRoot, 'README.md'), 'content change\n');
+  assert.notEqual(await computeSourceDigest(crlfRoot), lfDigest);
+});
+
 test('bundle check rejects stale committed bytes without rewriting them', async t => {
   const { bundleDeck, checkBundle } = await import('./bundle.mjs');
   const { buildDeck } = await import('./build.mjs');
