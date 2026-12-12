@@ -3,10 +3,11 @@
   "version": "0.0.0",
   "private": true,
   "scripts": {
-    "start": "docusaurus start",
-    "build": "docusaurus build",
+    "start": "npm run slides:sync && docusaurus start",
+    "build": "npm run slides:sync && docusaurus build",
     "swizzle": "docusaurus swizzle",
-    "deploy": "docusaurus deploy",
+    "deploy": "npm run slides:sync && docusaurus deploy",
+    "slides:sync": "node scripts/slide-bundles.cjs",
     "clear": "docusaurus clear",
     "serve": "docusaurus serve",
     "write-translations": "docusaurus write-translations",
@@ -19,7 +20,8 @@
     "test:mermaid-a11y": "node --test scripts/validate-mermaid-accessibility.test.mjs && node scripts/validate-mermaid-accessibility.mjs",
     "generate:test-manifests": "node scripts/generate-deployed-routes.mjs && node scripts/validate-mermaid-accessibility.mjs --write-manifest",
     "serve:ci": "node e2e/static-server.mjs",
-    "ci:test:e2e": "npm run build && npm run generate:test-manifests && playwright test"
+    "ci:test:e2e": "npm run build && npm run ci:test:e2e:prebuilt",
+    "ci:test:e2e:prebuilt": "node -e \"const fs = require('node:fs'); for (const path of ['build/index.html', 'build/404.html']) fs.accessSync(path);\" && npm run generate:test-manifests && playwright test"
   },
   "dependencies": {
     "@docusaurus/core": "3.10.2",

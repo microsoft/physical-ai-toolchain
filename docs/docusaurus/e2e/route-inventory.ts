@@ -51,6 +51,46 @@ export interface TierRoute {
   route: string;
 }
 
+interface RuntimeEvidence {
+  journeyIds?: unknown;
+  method?: unknown;
+  methods?: unknown;
+}
+
+interface RuntimeState {
+  evidence?: RuntimeEvidence;
+  state?: unknown;
+}
+
+interface RuntimeSurface {
+  id?: unknown;
+  route?: unknown;
+  selector?: unknown;
+  states?: unknown;
+}
+
+interface RuntimeRoute {
+  path?: unknown;
+  surfaceIds?: unknown;
+}
+
+const runtimeMethods = new Set([
+  'AXE',
+  'COMPONENT_TEST',
+  'COGNITIVE_REVIEW',
+  'JAWS',
+  'MANUAL_KEYBOARD',
+  'MEDIA_EQUIVALENCE_REVIEW',
+  'NVDA',
+  'PLAYWRIGHT_KEYBOARD',
+  'PLAYWRIGHT_LIVE_REGION',
+  'PLAYWRIGHT_POINTER',
+  'PLAYWRIGHT_TREE',
+  'PLAYWRIGHT_VISUAL',
+  'SOURCE_INSPECTION',
+  'UNIT_TEST',
+]);
+
 export interface SourceDiscovery {
   baseUrl: string;
   documents: SourceDocument[];
@@ -213,6 +253,181 @@ export function validateTierRoutes(documents: SourceDocument[], tiers: TierRoute
       ? []
       : [`tier route ${route} does not match ${docId} source route ${document.route}`];
   });
+}
+
+export function validateRuntimeSurfaceInventory(
+  config: unknown,
+  deployedRoutes: string[],
+  requiredSurfaceIds: string[],
+): string[] {
+  if (!config || typeof config !== 'object') {
+    return ['runtime config must be an object'];
+  }
+
+  const value = config as {
+    baseUrl?: unknown;
+    routes?: unknown;
+    surfaces?: unknown;
+    visualReview?: unknown;
+  };
+  if (typeof value.baseUrl !== 'string') {
+    return ['runtime config baseUrl must be a string'];
+  }
+  if (!Array.isArray(value.routes) || !Array.isArray(value.surfaces)) {
+    return ['runtime config routes and surfaces must be arrays'];
+  }
+
+  const basePath = new URL(value.baseUrl).pathname;
+  const normalizeRuntimeRoute = (route: string) => normalizeRoute(route, basePath);
+  const routes = value.routes as RuntimeRoute[];
+  const surfaces = value.surfaces as RuntimeSurface[];
+  const routeByPath = new Map<string, RuntimeRoute>();
+  const failures: string[] = [];
+
+  for (const route of routes) {
+    if (typeof route.path !== 'string') {
+      failures.push('runtime route path must be a string');
+      continue;
+    }
+    const normalized = normalizeRuntimeRoute(route.path);
+    if (routeByPath.has(normalized)) {
+      failures.push(`runtime route is duplicated: ${normalized}`);
+    }
+    routeByPath.set(normalized, route);
+  }
+
+  const surfaceById = new Map<string, RuntimeSurface>();
+  for (const surface of surfaces) {
+    if (typeof surface.id !== 'string') {
+      failures.push('runtime surface ID must be a string');
+      continue;
+    }
+    if (surfaceById.has(surface.id)) {
+      failures.push(`runtime surface ID is duplicated: ${surface.id}`);
+    }
+    surfaceById.set(surface.id, surface);
+
+    if (typeof surface.route !== 'string' || typeof surface.selector !== 'string' || !surface.selector.trim()) {
+      failures.push(`runtime surface ${surface.id} requires route and selector strings`);
+      continue;
+    }
+    const normalized = normalizeRuntimeRoute(surface.route);
+    const route = routeByPath.get(normalized);
+    if (!route) {
+      failures.push(`runtime surface ${surface.id} references unknown route ${normalized}`);
+    } else if (!Array.isArray(route.surfaceIds) || !route.surfaceIds.includes(surface.id)) {
+      failures.push(`runtime route ${normalized} does not bind surface ${surface.id}`);
+    }
+
+    if (!Array.isArray(surface.states) || surface.states.length === 0) {
+      failures.push(`runtime surface ${surface.id} requires at least one state`);
+      continue;
+    }
+    const stateIds = new Set<string>();
+    for (const stateValue of surface.states as RuntimeState[]) {
+      if (typeof stateValue.state !== 'string' || !stateValue.state) {
+        failures.push(`runtime surface ${surface.id} has an invalid state ID`);
+        continue;
+      }
+      if (stateIds.has(stateValue.state)) {
+        failures.push(`runtime surface ${surface.id} duplicates state ${stateValue.state}`);
+      }
+      stateIds.add(stateValue.state);
+
+      const evidence = stateValue.evidence;
+      const methods = Array.isArray(evidence?.methods)
+        ? evidence.methods
+        : typeof evidence?.method === 'string'
+          ? [evidence.method]
+          : [];
+      if (
+        methods.length === 0 ||
+        methods.some((method) => typeof method !== 'string' || !runtimeMethods.has(method))
+      ) {
+        failures.push(
+          `runtime surface ${surface.id} state ${stateValue.state} requires recognized deciding evidence methods`,
+        );
+      }
+      if (
+        !Array.isArray(evidence?.journeyIds) ||
+        evidence.journeyIds.length === 0 ||
+        evidence.journeyIds.some((journeyId) => typeof journeyId !== 'string' || !journeyId)
+      ) {
+        failures.push(
+          `runtime surface ${surface.id} state ${stateValue.state} requires at least one journey ID`,
+        );
+      }
+    }
+  }
+
+  for (const requiredId of requiredSurfaceIds) {
+    if (!surfaceById.has(requiredId)) {
+      failures.push(`runtime config is missing required surface ${requiredId}`);
+    }
+  }
+
+  const deployed = new Set(deployedRoutes.map((route) => normalizeRoute(route)));
+  for (const [normalized, route] of routeByPath) {
+    if (!deployed.has(normalized)) {
+      failures.push(`runtime route is missing from the deployed manifest: ${normalized}`);
+    }
+    if (
+      !Array.isArray(route.surfaceIds) ||
+      route.surfaceIds.some((surfaceId) => typeof surfaceId !== 'string' || !surfaceById.has(surfaceId))
+    ) {
+      failures.push(`runtime route ${normalized} has an unknown or invalid surface binding`);
+    }
+  }
+
+  const visualReview = value.visualReview;
+  if (!visualReview || typeof visualReview !== 'object') {
+    return failures;
+  }
+  const visual = visualReview as { routes?: unknown; states?: unknown };
+  if (!Array.isArray(visual.routes) || !Array.isArray(visual.states)) {
+    failures.push('runtime visual review routes and states must be arrays');
+    return failures;
+  }
+  for (const visualRoute of visual.routes as Array<{ path?: unknown; state?: unknown; surfaceId?: unknown }>) {
+    if (
+      typeof visualRoute.path !== 'string' ||
+      typeof visualRoute.surfaceId !== 'string' ||
+      typeof visualRoute.state !== 'string'
+    ) {
+      failures.push('runtime visual review route requires path, state, and surfaceId strings');
+      continue;
+    }
+    const surface = surfaceById.get(visualRoute.surfaceId);
+    const normalized = normalizeRuntimeRoute(visualRoute.path);
+    if (!surface || typeof surface.route !== 'string' || normalizeRuntimeRoute(surface.route) !== normalized) {
+      failures.push(
+        `runtime visual review route ${normalized} does not match surface ${visualRoute.surfaceId}`,
+      );
+      continue;
+    }
+    if (!(surface.states as RuntimeState[]).some((state) => state.state === visualRoute.state)) {
+      failures.push(
+        `runtime visual review surface ${visualRoute.surfaceId} lacks state ${visualRoute.state}`,
+      );
+    }
+  }
+
+  const declaredVisualStates = new Set(
+    visual.states.filter((state): state is string => typeof state === 'string'),
+  );
+  for (const state of declaredVisualStates) {
+    if (
+      !surfaces.some(
+        (surface) =>
+          Array.isArray(surface.states) &&
+          (surface.states as RuntimeState[]).some((entry) => entry.state === state),
+      )
+    ) {
+      failures.push(`runtime visual review declares an unknown state ${state}`);
+    }
+  }
+
+  return failures;
 }
 
 function getDocsOptions(siteConfig: Record<string, unknown>): DocsOptions {

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+# cspell:words winerror
 import hashlib
 import json
 import re
@@ -14,7 +15,7 @@ from typing import Any
 import pytest
 import yaml
 
-from scripts.accessibility import promotion
+from scripts.accessibility import package_integrity, promotion, public_report
 from scripts.accessibility.evidence_gate import _hve_canonical_digest
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -73,6 +74,59 @@ def _review_package(root: Path) -> tuple[dict[str, Any], dict[str, Any]]:
         files.append({"path": name, "sizeBytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
     _write(root / "package-manifest.json", {"schemaVersion": "1.0.0", "sourceRevision": _SHA, "files": files})
     return registry, supplement
+
+
+class TestPackageIntegrity:
+    def test_require_fails_closed(self) -> None:
+        package_integrity.require(True, "not reached")
+        with pytest.raises(ValueError, match="required state"):
+            package_integrity.require(False, "required state")
+
+    @pytest.mark.parametrize("length", [40, 64])
+    def test_validates_exact_digest_length(self, length: int) -> None:
+        value = "a" * length
+        assert package_integrity.validate_sha(value, length=length) == value
+        with pytest.raises(ValueError, match="exact lowercase"):
+            package_integrity.validate_sha(value, length=length + 1)
+        with pytest.raises(ValueError, match="exact lowercase"):
+            package_integrity.validate_sha("A" * length, length=length)
+
+    def test_parses_only_offset_aware_times(self) -> None:
+        expected = datetime(2026, 9, 25, tzinfo=UTC)
+        assert package_integrity.parse_time("2026-09-25T00:00:00Z", label="Evidence") == expected
+        with pytest.raises(ValueError, match="Evidence time must include"):
+            package_integrity.parse_time("2026-09-25T00:00:00", label="Evidence")
+        with pytest.raises(ValueError, match="Report time must be"):
+            package_integrity.parse_time("not-a-time", label="Report")
+
+    def test_decodes_only_unique_key_objects(self) -> None:
+        assert package_integrity.decode_json('{"value":1}') == {"value": 1}
+        with pytest.raises(ValueError, match="Duplicate JSON"):
+            package_integrity.decode_json('{"value":1,"value":2}')
+        with pytest.raises(ValueError, match="unexpected root"):
+            package_integrity.decode_json("[]", object_message="unexpected root")
+
+    def test_writes_stable_json_and_inventories_regular_files(self, tmp_path: Path) -> None:
+        data = tmp_path / "package.json"
+        package_integrity.write_json(data, {"z": 2, "a": 1})
+        assert data.read_text() == '{\n  "a": 1,\n  "z": 2\n}\n'
+        assert package_integrity.read_json(data) == {"a": 1, "z": 2}
+
+        (tmp_path / "a.txt").write_bytes(b"alpha")
+        (tmp_path / "z.txt").write_bytes(b"zeta")
+        records = package_integrity.inventory(tmp_path, label="Package")
+        assert [record["path"] for record in records] == ["a.txt", "package.json", "z.txt"]
+        assert records[0] == {
+            "path": "a.txt",
+            "sizeBytes": 5,
+            "sha256": hashlib.sha256(b"alpha").hexdigest(),
+        }
+
+    def test_rejects_non_directory_inventory_root(self, tmp_path: Path) -> None:
+        root = tmp_path / "file.txt"
+        root.write_text("not a directory")
+        with pytest.raises(ValueError, match="Package root must be an ordinary directory"):
+            package_integrity.inventory(root, label="Package")
 
 
 class TestRunIdentity:
@@ -346,12 +400,12 @@ class TestReviewerBoundary:
         path = tmp_path / "bad.json"
         path.write_text('{"digest":"one","digest":"two"}')
         with pytest.raises(ValueError):
-            promotion.read_json(path)
+            package_integrity.read_json(path)
 
     def test_rejects_missing_supplements(self, tmp_path: Path) -> None:
         _review_package(tmp_path)
         (tmp_path / "supplements" / "review-1.json").unlink()
-        manifest = promotion.read_json(tmp_path / "package-manifest.json")
+        manifest = package_integrity.read_json(tmp_path / "package-manifest.json")
         manifest["files"] = manifest["files"][:1]
         _write(tmp_path / "package-manifest.json", manifest)
         with pytest.raises(ValueError):
@@ -363,7 +417,14 @@ class TestReviewerBoundary:
         target = tmp_path / "registry.json"
         registry = root / "review-registry.json"
         registry.rename(target)
-        registry.symlink_to(target)
+        try:
+            registry.symlink_to(target)
+        except OSError as error:
+            if getattr(error, "winerror", None) == 1314:
+                pytest.skip("Windows host lacks symlink privilege")
+            raise
+        with pytest.raises(ValueError, match="symlink"):
+            package_integrity.inventory(root, label="Package")
         with pytest.raises(ValueError, match="symlink"):
             promotion.verify_review_package(root, _SHA)
 
@@ -523,7 +584,7 @@ class TestDigestAnchors:
         assert command[command.index("--expected-review-registry-digest") + 1] == registry["digest"]
         assert (metadata / "evidence-bundle.json").read_bytes() == original
         assert (metadata / "inputs/evidence-source.json").read_bytes() == observation
-        assert promotion.read_json(tmp_path / "output/run-context.json")["composedAt"] == "2026-09-25T00:00:00Z"
+        assert package_integrity.read_json(tmp_path / "output/run-context.json")["composedAt"] == "2026-09-25T00:00:00Z"
         assert not (tmp_path / "output/validation-manifest.json").exists()
 
     def test_forged_prior_anchor_creates_no_composition_output(self, tmp_path: Path) -> None:
@@ -738,6 +799,182 @@ class TestDeploymentMetadata:
         assert promotion.release_valid_until(*deadline_documents, now=_NOW) == "2026-09-27T00:00:00Z"
 
 
+class TestPublicReportProjection:
+    @staticmethod
+    def documents() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], bytes]:
+        validation = {
+            "schemaVersion": "1.0.0",
+            "sourceRevision": _SHA,
+            "buildDigest": _DIGEST,
+            "bundleDigest": _DIGEST,
+            "priorBundleDigest": _DIGEST,
+            "reviewRegistryDigest": _DIGEST,
+            "reviewerRevision": _REVIEW_SHA,
+            "collectionRunId": "123",
+            "collectionArtifactId": "456",
+            "promotionRunId": "789",
+            "hveRevision": promotion._HVE_REF,
+            "hveTree": promotion._HVE_TREE,
+            "releaseEvidence": "complete",
+            "attestation": False,
+            "evaluatedAt": "2026-09-25T00:00:00Z",
+        }
+        bundle = {
+            "bundleDigest": _DIGEST,
+            "runManifest": {"sourceRevision": _SHA, "buildDigest": _DIGEST},
+            "scopeCompleteness": {"releaseEvidence": "complete"},
+            "evidenceResults": [
+                {"cellId": "automated-pass", "status": "PASS", "current": True},
+                {"cellId": "human-pass", "status": "PASS", "current": True},
+                {"cellId": "inapplicable", "status": "INAPPLICABLE", "current": True},
+                {"cellId": "superseded-failure", "status": "FAIL", "current": False},
+            ],
+        }
+        scope = {
+            "schemaVersion": "1.0.0",
+            "cadenceClass": "release",
+            "selectors": {"journeyIds": ["DCS01", "DCS02", "DCS14"]},
+        }
+        validation_bytes = (json.dumps(validation, indent=2, sort_keys=True) + "\n").encode()
+        return validation, bundle, scope, validation_bytes
+
+    def test_projects_only_approved_public_fields(self) -> None:
+        validation, bundle, scope, validation_bytes = self.documents()
+
+        report = public_report.project_public_report(
+            validation=validation,
+            bundle=bundle,
+            scope=scope,
+            validation_manifest=validation_bytes,
+            valid_until="2026-09-27T00:00:00Z",
+            release_verdict="PASS",
+            now=_NOW,
+        )
+
+        assert set(report) == {
+            "schemaVersion",
+            "attestation",
+            "sourceRevision",
+            "buildDigest",
+            "evaluatedAt",
+            "validUntil",
+            "scope",
+            "status",
+            "evidence",
+        }
+        assert report["attestation"] is False
+        assert report["status"] == {
+            "verdict": "PASS",
+            "counts": {"PASS": 2, "FAIL": 0, "CANT_TELL": 0, "NOT_ASSESSED": 0, "INAPPLICABLE": 1},
+        }
+        assert report["scope"]["journeyIds"] == ["DCS01", "DCS02", "DCS14"]
+        assert report["evidence"]["validationManifestDigest"] == hashlib.sha256(validation_bytes).hexdigest()
+        serialized = json.dumps(report)
+        for private_field in ("reviewerRevision", "supplement", "rawSpeech", "observed", "personal"):
+            assert private_field not in serialized
+
+    @pytest.mark.parametrize(
+        "mutation",
+        [
+            "attestation",
+            "incomplete",
+            "identity",
+            "expired",
+            "quarantine",
+            "conflict",
+            "failure",
+            "verdict",
+            "journey-order",
+        ],
+    )
+    def test_rejects_unapproved_projection_inputs(self, mutation: str) -> None:
+        validation, bundle, scope, validation_bytes = self.documents()
+        valid_until = "2026-09-27T00:00:00Z"
+        release_verdict = "PASS"
+        if mutation == "attestation":
+            validation["attestation"] = True
+        elif mutation == "incomplete":
+            bundle["scopeCompleteness"]["releaseEvidence"] = "incomplete"
+        elif mutation == "identity":
+            bundle["runManifest"]["sourceRevision"] = _REVIEW_SHA
+        elif mutation == "expired":
+            valid_until = "2026-09-24T00:00:00Z"
+        elif mutation == "quarantine":
+            bundle["evidenceResults"][0]["quarantined"] = True
+        elif mutation == "conflict":
+            bundle["evidenceResults"][0]["conflict"] = True
+        elif mutation == "failure":
+            bundle["evidenceResults"][0]["status"] = "FAIL"
+        elif mutation == "verdict":
+            release_verdict = "CANT_TELL"
+        else:
+            scope["selectors"]["journeyIds"] = ["DCS02", "DCS01"]
+
+        with pytest.raises(ValueError):
+            public_report.project_public_report(
+                validation=validation,
+                bundle=bundle,
+                scope=scope,
+                validation_manifest=validation_bytes,
+                valid_until=valid_until,
+                release_verdict=release_verdict,
+                now=_NOW,
+            )
+
+    def test_stages_exact_build_and_report_with_closed_manifest(self, tmp_path: Path) -> None:
+        package = tmp_path / "package"
+        build = package / "collection" / "docs" / "docusaurus" / "build"
+        build.mkdir(parents=True)
+        (build / "index.html").write_text("<main>Reviewed build</main>\n", encoding="utf-8")
+        (build / "asset.js").write_text("window.reviewed = true;\n", encoding="utf-8")
+        validation, bundle, scope, _validation_bytes = self.documents()
+        build_digest = public_report._build_digest(build)
+        validation["buildDigest"] = build_digest
+        bundle["runManifest"]["buildDigest"] = build_digest
+        promotion_dir = package / "promotion"
+        package_integrity.write_json(
+            promotion_dir / "validation-manifest.json",
+            validation,
+        )
+        package_integrity.write_json(
+            promotion_dir / "evidence-bundle.json",
+            bundle,
+        )
+        package_integrity.write_json(
+            package / "collection/artifacts/accessibility/docusaurus/inputs/evidence-scope.json",
+            scope,
+        )
+        report = public_report.project_public_report(
+            validation=validation,
+            bundle=bundle,
+            scope=scope,
+            validation_manifest=(promotion_dir / "validation-manifest.json").read_bytes(),
+            valid_until="2026-09-27T00:00:00Z",
+            release_verdict="PASS",
+            now=_NOW,
+        )
+        package_integrity.write_json(promotion_dir / "accessibility-report.json", report)
+        output = tmp_path / "publication"
+        manifest_path = tmp_path / "publication-manifest.json"
+
+        manifest = public_report.stage_publication(package, output, manifest_path, now=_NOW)
+
+        assert (output / "index.html").read_bytes() == (build / "index.html").read_bytes()
+        assert (output / "asset.js").read_bytes() == (build / "asset.js").read_bytes()
+        assert package_integrity.read_json(output / "accessibility-report.json") == report
+        assert package_integrity.read_json(manifest_path) == manifest
+        assert manifest["originalBuildDigest"] == manifest["publicationBuildDigest"] == build_digest
+        assert (
+            manifest["reportPayloadDigest"]
+            == hashlib.sha256((output / "accessibility-report.json").read_bytes()).hexdigest()
+        )
+        assert {item["path"] for item in manifest["files"]} == {
+            "accessibility-report.json",
+            "asset.js",
+            "index.html",
+        }
+
+
 class TestWorkflowBoundary:
     def test_promotion_has_protected_manual_entry_and_read_permissions(self) -> None:
         path = _ROOT / ".github" / "workflows" / "docusaurus-accessibility-promotion.yml"
@@ -763,7 +1000,9 @@ class TestWorkflowBoundary:
         text = path.read_text()
         assert "github.event.workflow_run.head_sha" in text
         assert "verify-promoted" in text and 'check-current --source-sha "$SOURCE_SHA"' in text
-        assert "collection/docs/docusaurus/build" in text
+        assert "stage-publication" in text
+        assert "public_report" in text
+        assert "artifacts/accessibility/publication" in text
         assert "npm run build" not in text and "docusaurus-tests.yml" not in text
         assert workflow["jobs"]["deploy"]["environment"]["name"] == "github-pages"
         assert workflow["jobs"]["deploy"]["permissions"] == {
@@ -785,6 +1024,11 @@ class TestWorkflowBoundary:
         assert workflow["jobs"]["deploy"]["env"]["ACCESSIBILITY_REVIEW_REGISTRY_DIGEST"] == (
             "${{ secrets.ACCESSIBILITY_REVIEW_REGISTRY_DIGEST }}"
         )
+        build_steps = {step["name"]: step for step in workflow["jobs"]["build"]["steps"]}
+        assert build_steps["Upload exact reviewed site bytes"]["with"]["path"] == "artifacts/accessibility/publication"
+        manifest_upload = build_steps["Upload accessibility publication manifest"]
+        assert manifest_upload["with"]["path"] == "artifacts/accessibility/publication-manifest.json"
+        assert manifest_upload["with"]["if-no-files-found"] == "error"
         assert 'check-current --source-sha "$SOURCE_SHA"' in deploy_steps[-2]["run"]
         assert deploy_steps[-1]["uses"].startswith("actions/deploy-pages@")
 

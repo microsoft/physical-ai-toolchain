@@ -1,0 +1,108 @@
+name: Accessibility barrier
+description: Report a documentation accessibility barrier
+title: "a11y: "
+labels: ["documentation", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ## Privacy and safety
+        Do not include credentials, personal data, private paths, restricted transcripts, raw
+        screen-reader speech, or recordings containing someone else's private information.
+        Share only the minimum sanitized information needed to reproduce the barrier.
+
+        **Title format**: `a11y: Brief description`
+
+  - type: input
+    id: location
+    attributes:
+      label: Page or route
+      description: Provide the affected public path or documentation URL
+      placeholder: "/contributing/accessibility/"
+    validations:
+      required: true
+
+  - type: textarea
+    id: action
+    attributes:
+      label: Action attempted
+      description: What were you trying to do, including the input sequence when relevant?
+      placeholder: "I tried to..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: observed
+    attributes:
+      label: Observed result
+      description: What happened? Include focus, announcement, visual, or interaction details.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+      description: What should have happened?
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Browser and operating system
+      description: Include versions when known
+      placeholder: "Microsoft Edge 140 on Windows 11"
+    validations:
+      required: true
+
+  - type: input
+    id: assistive_technology
+    attributes:
+      label: Assistive technology
+      description: Name the screen reader, magnifier, voice control, switch, or other tool and version
+      placeholder: "NVDA 2026.3, JAWS, VoiceOver, none"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: input_method
+    attributes:
+      label: Primary input method
+      options:
+        - Keyboard
+        - Pointer
+        - Touch
+        - Voice
+        - Screen reader commands
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: workaround
+    attributes:
+      label: Workaround
+      description: Is there a safe alternative that allowed the task to continue?
+    validations:
+      required: false
+
+  - type: textarea
+    id: artifacts
+    attributes:
+      label: Non-sensitive supporting artifacts
+      description: Optional sanitized screenshot description, console text, or attachment with personal data removed
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Submission checklist
+      options:
+        - label: I searched existing issues for duplicates
+          required: true
+        - label: I removed secrets and sensitive personal data from this report
+          required: true
+        - label: I did not include restricted transcripts, raw screen-reader speech, or private recordings
+          required: true

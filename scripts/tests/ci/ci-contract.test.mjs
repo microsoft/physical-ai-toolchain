@@ -895,6 +895,7 @@ const selectionCases = [
   ['root conftest selects every Python consumer', 'tests/conftest.py', pythonConsumers],
   ['shared fixtures select every Python consumer', 'tests/fixtures/episodes/sample.json', pythonConsumers],
   ['docs source outside the site selects Docusaurus', 'docs/training/overview.md', ['docusaurus']],
+  ['slide source selects Docusaurus', 'slides/architecture-and-tiered-adoption/content.js', ['docusaurus']],
   ['lint wrapper changes select every consumer', 'scripts/linting/Invoke-TerraformValidation.ps1', allSelectors],
   ['workflow changes select every consumer', '.github/workflows/python-lint.yml', allSelectors],
   ['local action changes select every consumer', '.github/actions/setup/action.yml', allSelectors],
@@ -1129,12 +1130,21 @@ test('workflow graph: Docusaurus retains evidence composition and build-first co
   const steps = graph['.github/workflows/docusaurus-tests.yml'].jobs.docusaurus.steps;
   const scripts = JSON.parse(readFileSync(join(root, 'docs/docusaurus/package.json'), 'utf8')).scripts;
   const coverage = steps.find(step => step.id === 'test-coverage').run;
-  assert.match(coverage, /^set -euo pipefail\nnpm run typecheck\nnpm run build\nnpx --no-install jest --coverage --json /);
+  assert.match(
+    coverage,
+    /^set -euo pipefail\nnpm run typecheck\nnpm --prefix \.\.\/\.\.\/slides\/architecture-and-tiered-adoption test\nnpm --prefix \.\.\/\.\.\/slides\/architecture-and-tiered-adoption run check\nnpm run build\nnpx --no-install jest --coverage --json /,
+  );
   assert.ok(coverage.includes('--outputFile="$GITHUB_WORKSPACE/logs/docusaurus-jest.json"'));
   assert.ok(coverage.includes('--test-reporter-destination="$GITHUB_WORKSPACE/logs/docusaurus-node.xml"'));
   assert.ok(coverage.includes('scripts/validate-mermaid-accessibility.test.mjs\nnode scripts/validate-mermaid-accessibility.mjs'));
   assert.match(scripts['test:coverage'], /^npm run typecheck && npm run build && jest --coverage\b/);
+  assert.equal(scripts['ci:test:e2e'], 'npm run build && npm run ci:test:e2e:prebuilt');
+  assert.match(scripts['ci:test:e2e:prebuilt'], /build\/index\.html/);
+  assert.match(scripts['ci:test:e2e:prebuilt'], /build\/404\.html/);
+  assert.match(scripts['ci:test:e2e:prebuilt'], /npm run generate:test-manifests && playwright test$/);
+  assert.doesNotMatch(scripts['ci:test:e2e:prebuilt'], /npm run build/);
   assert.equal(steps.find(step => step.id === 'label-consistency').run, 'npm run lint:label-registry');
+  assert.match(steps.find(step => step.id === 'browser').run, /^npm run ci:test:e2e:prebuilt -- /);
   assert.ok(steps.some(step => step.run?.includes('--prepare-docusaurus-composition')));
   assert.ok(steps.some(step => step.run?.includes('--prepare-docusaurus-source-manifest')));
   assert.equal(steps.some(step => step.name === 'Build verification'), false);
@@ -1651,6 +1661,10 @@ const graphMutations = [
   }, 'release-complete recomposition'],
   ['Pages uploads a different build directory', ({ docs }) => {
     docs.jobs.build.steps.find(step => step.uses?.startsWith('actions/upload-pages-artifact@')).with.path = 'docs/docusaurus/build';
+  }, 'verify the exact retained build before Pages upload'],
+  ['Pages staging omits the public accessibility report', ({ docs }) => {
+    docs.jobs.build.steps = docs.jobs.build.steps.filter(step =>
+      !step.run?.includes('scripts.accessibility.public_report stage-publication'));
   }, 'verify the exact retained build before Pages upload'],
   ['conditional retained build verification', ({ docs }) => {
     docs.jobs.build.steps.find(step => step.id === 'verify').if = 'false';

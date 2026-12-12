@@ -149,6 +149,7 @@ jobs:
 
           root = Path(os.environ["GITHUB_WORKSPACE"])
           inputs = (
+            (root / "docs/docusaurus/a11y-runtime.config.json", "config-schema.json"),
             (root / "docs/docusaurus/a11y-screen-reader-cases.json", "screen-reader-case.schema.json"),
             (root / "docs/docusaurus/a11y-screen-reader.bindings.json", "screen-reader-binding.schema.json"),
           )
@@ -178,7 +179,7 @@ jobs:
           const cases = resolveCaseCatalog(catalog, binding);
           const journeys = materializeExecutionJourneys(catalog, binding);
           const methods = materializeMethodCells(catalog, binding);
-          if (cases.length !== 5 || journeys.length !== 6 || methods.uncovered.length !== 0) {
+          if (cases.length !== 6 || journeys.length !== 8 || methods.uncovered.length !== 0) {
             throw new Error(
               `Screen-reader binding closure failed: cases=${cases.length}, ` +
                 `journeys=${journeys.length}, uncovered=${methods.uncovered.length}`,
@@ -199,6 +200,7 @@ jobs:
             tests/test_accessibility_evidence.py tests/test_accessibility_promotion.py
           uvx --from ruff==0.16.5 ruff check \
             scripts/accessibility/evidence_gate.py \
+            scripts/accessibility/package_integrity.py \
             scripts/accessibility/promotion.py \
             tests/test_accessibility_evidence.py tests/test_accessibility_promotion.py
 
@@ -228,7 +230,11 @@ jobs:
       - name: Install dependencies
         id: install
         working-directory: docs/docusaurus
-        run: npm ci
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          npm ci --prefix ../../slides/architecture-and-tiered-adoption
 
       - name: Accessibility lint
         id: accessibility-lint
@@ -250,6 +256,8 @@ jobs:
         run: |
           set -euo pipefail
           npm run typecheck
+          npm --prefix ../../slides/architecture-and-tiered-adoption test
+          npm --prefix ../../slides/architecture-and-tiered-adoption run check
           npm run build
           npx --no-install jest --coverage --json --outputFile="$GITHUB_WORKSPACE/logs/docusaurus-jest.json"
           node --test --test-reporter=junit \
@@ -289,7 +297,7 @@ jobs:
           PLAYWRIGHT_HTML_OPEN: never
           PLAYWRIGHT_JUNIT_OUTPUT_FILE: ${{ github.workspace }}/logs/docusaurus-browser.xml
         run: >-
-          npm run ci:test:e2e --
+          npm run ci:test:e2e:prebuilt --
           --reporter=./e2e/route-inventory.ts,./e2e/evidence-cell-reporter.ts,list,github,json,html,junit
         continue-on-error: ${{ inputs.soft-fail }}
 

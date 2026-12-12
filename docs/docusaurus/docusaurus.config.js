@@ -7,8 +7,10 @@ import rehypeFootnoteLinks from './plugins/rehype-footnote-links.mjs';
 import rehypeTableScope from './plugins/rehype-table-scope.mjs';
 import remarkTableCaption from './plugins/remark-table-caption.mjs';
 import labelData from './src/data/labelRegistry.cjs';
+import { loadSlideBundles } from './scripts/slide-bundles.cjs';
 
 const { labelRegistry, tierNavigation } = labelData;
+const slideDecks = loadSlideBundles();
 
 /** @type {import('@docusaurus/types').Config} */
 const config = {
@@ -25,6 +27,10 @@ const config = {
 
   organizationName: 'microsoft',
   projectName: 'physical-ai-toolchain',
+
+  customFields: {
+    slideDecks,
+  },
 
   onBrokenLinks: 'throw',
   onDuplicateRoutes: 'throw',
@@ -150,14 +156,30 @@ const config = {
                 label: labelRegistry.training,
                 to: '/training/',
               },
+              {
+                label: labelRegistry.presentations,
+                to: '/slides/',
+              },
             ],
           },
           {
             title: 'Community',
             items: [
               {
+                label: labelRegistry.accessibility,
+                to: '/accessibility/',
+              },
+              {
+                label: labelRegistry.accessibilityReport,
+                to: '/accessibility/report/',
+              },
+              {
                 label: labelRegistry.contributing,
                 to: '/contributing/',
+              },
+              {
+                label: labelRegistry.reportAccessibility,
+                href: 'https://github.com/microsoft/physical-ai-toolchain/issues/new?template=06-accessibility.yml',
               },
               {
                 label: labelRegistry.githubIssues,

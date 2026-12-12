@@ -14,6 +14,7 @@
         "A07",
         "DCS01",
         "DCS08",
+        "DCS14",
         "DCS13"
       ],
       "applicability": "APPLICABLE",
@@ -48,6 +49,7 @@
         "V06",
         "A08",
         "DCS12",
+        "DCS14",
         "DCS13"
       ],
       "applicability": "UNDETERMINED",
@@ -81,6 +83,7 @@
         "V06",
         "A08",
         "DCS12",
+        "DCS14",
         "DCS13"
       ],
       "applicability": "UNDETERMINED",
@@ -114,6 +117,7 @@
         "V06",
         "A08",
         "DCS12",
+        "DCS14",
         "DCS13"
       ],
       "applicability": "UNDETERMINED",
@@ -180,6 +184,7 @@
         "V06",
         "A08",
         "DCS12",
+        "DCS14",
         "DCS13"
       ],
       "applicability": "UNDETERMINED",
@@ -221,6 +226,7 @@
         "DCS05",
         "DCS06",
         "DCS07",
+        "DCS14",
         "DCS13"
       ],
       "applicability": "APPLICABLE",
@@ -264,6 +270,7 @@
         "DCS04",
         "DCS05",
         "DCS06",
+        "DCS14",
         "DCS13"
       ],
       "applicability": "APPLICABLE",
@@ -308,6 +315,7 @@
         "DCS02",
         "DCS07",
         "DCS08",
+        "DCS14",
         "DCS13"
       ],
       "applicability": "APPLICABLE",
@@ -344,7 +352,8 @@
         "G01",
         "D03",
         "DCS04",
-        "DCS09"
+        "DCS09",
+        "DCS14"
       ],
       "applicability": "APPLICABLE",
       "applicability_rationale": "Browser surfaces are expected to support orientation changes unless an essential exception is proved",
@@ -425,6 +434,7 @@
         "DCS08",
         "DCS09",
         "DCS11",
+        "DCS14",
         "DCS13"
       ],
       "applicability": "APPLICABLE",
@@ -461,6 +471,7 @@
         "A08",
         "J13",
         "DCS12",
+        "DCS14",
         "DCS13"
       ],
       "applicability": "UNDETERMINED",
@@ -502,6 +513,7 @@
         "DCS08",
         "DCS09",
         "DCS11",
+        "DCS14",
         "DCS13"
       ],
       "applicability": "APPLICABLE",
@@ -542,6 +554,7 @@
         "G01",
         "D03",
         "DCS09",
+        "DCS14",
         "DCS13"
       ],
       "applicability": "APPLICABLE",
@@ -582,6 +595,7 @@
         "J13",
         "DCS08",
         "DCS12",
+        "DCS14",
         "DCS13"
       ],
       "applicability": "UNDETERMINED",
@@ -621,6 +635,7 @@
         "DCS04",
         "DCS07",
         "DCS09",
+        "DCS14",
         "DCS13"
       ],
       "applicability": "APPLICABLE",
@@ -665,6 +680,7 @@
         "DCS09",
         "DCS10",
         "DCS11",
+        "DCS14",
         "DCS13"
       ],
       "applicability": "APPLICABLE",
@@ -705,6 +721,7 @@
         "A05",
         "DCS07",
         "DCS09",
+        "DCS14",
         "DCS13"
       ],
       "applicability": "APPLICABLE",
@@ -746,6 +763,7 @@
         "J13",
         "DCS03",
         "DCS11",
+        "DCS14",
         "DCS13"
       ],
       "applicability": "UNDETERMINED",
@@ -795,7 +813,8 @@
         "DCS06",
         "DCS07",
         "DCS10",
-        "DCS11"
+        "DCS11",
+        "DCS14"
       ],
       "applicability": "APPLICABLE",
       "applicability_rationale": "All active and conditional interactive surfaces expose keyboard-relevant functions",
@@ -845,7 +864,8 @@
         "DCS05",
         "DCS06",
         "DCS07",
-        "DCS10"
+        "DCS10",
+        "DCS14"
       ],
       "applicability": "APPLICABLE",
       "applicability_rationale": "Dialogs, menus, composite widgets, generated pages, provider forms, and remote sessions can trap focus",
@@ -886,6 +906,7 @@
         "A03",
         "A04",
         "DCS12",
+        "DCS14",
         "DCS13"
       ],
       "applicability": "UNDETERMINED",
@@ -966,6 +987,7 @@
         "P03",
         "DCS09",
         "DCS12",
+        "DCS14",
         "DCS13"
       ],
       "applicability": "UNDETERMINED",
@@ -1005,6 +1027,7 @@
         "DCS08",
         "DCS09",
         "DCS12",
+        "DCS14",
         "DCS13"
       ],
       "applicability": "UNDETERMINED",
@@ -1047,6 +1070,7 @@
         "DCS04",
         "DCS06",
         "DCS07",
+        "DCS14",
         "DCS13"
       ],
       "applicability": "APPLICABLE",
@@ -1086,7 +1110,8 @@
         "D03",
         "DCS01",
         "DCS05",
-        "DCS06"
+        "DCS06",
+        "DCS14"
       ],
       "applicability": "APPLICABLE",
       "applicability_rationale": "Browser and hosted surfaces expose page or view titles",
@@ -1137,6 +1162,7 @@
         "DCS06",
         "DCS07",
         "DCS10",
+        "DCS14",
         "DCS13"
       ],
       "applicability": "APPLICABLE",
@@ -1180,6 +1206,7 @@
         "DCS02",
         "DCS03",
         "DCS07",
+        "DCS14",
         "DCS13"
       ],
       "applicability": "APPLICABLE",
@@ -1219,6 +1246,7 @@
         "DCS02",
         "DCS05",
         "DCS06",
+        "DCS14",
         "DCS13"
       ],
       "applicability": "UNDETERMINED",
@@ -1262,6 +1290,7 @@
         "DCS03",
         "DCS04",
         "DCS07",
+        "DCS14",
         "DCS13"
       ],
       "applicability": "APPLICABLE",
@@ -1309,6 +1338,7 @@
         "DCS06",
         "DCS09",
         "DCS10",
+        "DCS14",
         "DCS13"
       ],
       "applicability": "APPLICABLE",
@@ -1357,6 +1387,7 @@
         "DCS06",
         "DCS09",
         "DCS10",
+        "DCS14",
         "DCS13"
       ],
       "applicability": "APPLICABLE",
@@ -1397,6 +1428,7 @@
         "D01",
         "D02",
         "DCS12",
+        "DCS14",
         "DCS13"
       ],
       "applicability": "UNDETERMINED",
@@ -1438,7 +1470,8 @@
         "DCS04",
         "DCS05",
         "DCS06",
-        "DCS10"
+        "DCS10",
+        "DCS14"
       ],
       "applicability": "APPLICABLE",
       "applicability_rationale": "Range selection, reorder, sliders, canvas, and native interactions use pointer input",
@@ -1484,7 +1517,8 @@
         "DCS05",
         "DCS06",
         "DCS07",
-        "DCS10"
+        "DCS10",
+        "DCS14"
       ],
       "applicability": "APPLICABLE",
       "applicability_rationale": "Application, generated, and provider forms contain visibly labelled controls",
@@ -1610,6 +1644,7 @@
         "DCS06",
         "DCS07",
         "DCS10",
+        "DCS14",
         "DCS13"
       ],
       "applicability": "APPLICABLE",
@@ -1649,7 +1684,8 @@
         "G01",
         "A05",
         "D03",
-        "DCS01"
+        "DCS01",
+        "DCS14"
       ],
       "applicability": "APPLICABLE",
       "applicability_rationale": "Web application, generated pages, hosted forms, documents, and conditional Web Access have a primary language",
@@ -1689,6 +1725,7 @@
         "A05",
         "J16",
         "DCS12",
+        "DCS14",
         "DCS13"
       ],
       "applicability": "UNDETERMINED",
@@ -1741,7 +1778,8 @@
         "DCS06",
         "DCS07",
         "DCS10",
-        "DCS11"
+        "DCS11",
+        "DCS14"
       ],
       "applicability": "APPLICABLE",
       "applicability_rationale": "Interactive application, generated, and hosted surfaces contain many keyboard-focus controls",
@@ -1787,7 +1825,8 @@
         "DCS04",
         "DCS05",
         "DCS06",
-        "DCS11"
+        "DCS11",
+        "DCS14"
       ],
       "applicability": "APPLICABLE",
       "applicability_rationale": "Selections, form controls, generated requests, and hosted forms can trigger context changes",
@@ -1832,6 +1871,7 @@
         "DCS04",
         "DCS07",
         "DCS11",
+        "DCS14",
         "DCS13"
       ],
       "applicability": "UNDETERMINED",
@@ -1876,6 +1916,7 @@
         "DCS04",
         "DCS07",
         "DCS11",
+        "DCS14",
         "DCS13"
       ],
       "applicability": "APPLICABLE",
@@ -1918,6 +1959,7 @@
         "DCS03",
         "DCS04",
         "DCS11",
+        "DCS14",
         "DCS13"
       ],
       "applicability": "UNDETERMINED",
@@ -2217,6 +2259,7 @@
         "DCS07",
         "DCS10",
         "DCS11",
+        "DCS14",
         "DCS13"
       ],
       "applicability": "APPLICABLE",
@@ -2277,6 +2320,7 @@
         "P03",
         "DCS05",
         "DCS06",
+        "DCS14",
         "DCS13"
       ],
       "applicability": "APPLICABLE",

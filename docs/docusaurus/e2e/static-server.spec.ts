@@ -113,10 +113,11 @@ test('static server rate limits repeated file-system requests', async () => {
   }
 });
 
-test('static server serves base assets and current 404 output after rebuilds', async () => {
-  const buildDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'docs-server-build-'));
+test('static server serves base assets and current 404 output from dotted workspaces after rebuilds', async () => {
+  const workspaceDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'docs-server-build-'));
+  const buildDirectory = path.join(workspaceDirectory, '.copilot', 'build');
   const assetsDirectory = path.join(buildDirectory, 'assets');
-  fs.mkdirSync(assetsDirectory);
+  fs.mkdirSync(assetsDirectory, { recursive: true });
   fs.writeFileSync(path.join(buildDirectory, 'index.html'), '<h1>Fixture home</h1>');
   fs.writeFileSync(path.join(buildDirectory, '404.html'), '<h1>Missing version one</h1>');
   fs.writeFileSync(path.join(assetsDirectory, 'site.css'), 'body { color: black; }');
@@ -147,6 +148,6 @@ test('static server serves base assets and current 404 output after rebuilds', a
     expect(await rebuiltMissing.text()).toContain('Missing version two');
   } finally {
     await stopFixtureServer(child);
-    fs.rmSync(buildDirectory, { recursive: true, force: true });
+    fs.rmSync(workspaceDirectory, { recursive: true, force: true });
   }
 });

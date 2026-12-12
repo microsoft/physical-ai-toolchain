@@ -90,13 +90,31 @@ jobs:
             --promotion-run-id "$PROMOTION_RUN_ID" --harness-root "$HVE_SKILL_ROOT" \
             --scratch artifacts/accessibility/deploy-expiry-check
 
+      - name: Stage exact site bytes with public accessibility report
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv run --no-project --with pydantic==2.13.5 python \
+            -m scripts.accessibility.public_report stage-publication \
+            --package artifacts/accessibility/publish \
+            --output artifacts/accessibility/publication \
+            --manifest artifacts/accessibility/publication-manifest.json
+
+      - name: Upload accessibility publication manifest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docusaurus-accessibility-publication-${{ github.run_id }}
+          path: artifacts/accessibility/publication-manifest.json
+          retention-days: 90
+          if-no-files-found: error
+
       - name: Configure Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 
       - name: Upload exact reviewed site bytes
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
-          path: artifacts/accessibility/publish/collection/docs/docusaurus/build
+          path: artifacts/accessibility/publication
 
   deploy:
     name: Deploy to GitHub Pages

@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
-import json
 import os
 import re
 import shutil
@@ -17,7 +16,18 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import quote
 
-from scripts.accessibility import evidence_gate
+from scripts.accessibility import evidence_gate, public_report
+from scripts.accessibility.package_integrity import (
+    decode_json,
+    inventory,
+    parse_time,
+    read_json,
+    validate_sha,
+    write_json,
+)
+from scripts.accessibility.package_integrity import (
+    require as _require,
+)
 
 _METADATA = Path("artifacts/accessibility/docusaurus")
 _HVE_REF = "56c30bcbbba1a8235970c44f5e79a9d83e296f54"
@@ -33,19 +43,6 @@ _MAX_REVIEW_FILES = 1000
 _MAX_REVIEW_BYTES = 16 * 1024 * 1024
 
 
-def _require(condition: bool, message: str) -> None:
-    if not condition:
-        raise ValueError(message)
-
-
-def _sha(value: str, length: int = 40) -> str:
-    _require(
-        isinstance(value, str) and re.fullmatch(rf"[0-9a-f]{{{length}}}", value) is not None,
-        "An exact lowercase digest or revision is required",
-    )
-    return value
-
-
 def _identifier(value: str) -> str:
     _require(
         isinstance(value, str) and re.fullmatch(r"[1-9][0-9]*", value) is not None,
@@ -54,39 +51,10 @@ def _identifier(value: str) -> str:
     return value
 
 
-def _time(value: str) -> datetime:
-    try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except (AttributeError, TypeError, ValueError) as error:
-        raise ValueError("Evidence time must be an ISO timestamp") from error
-    _require(parsed.tzinfo is not None, "Evidence time must include a UTC offset")
-    return parsed
-
-
-def _unique_json(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    result = {}
-    for key, value in pairs:
-        _require(key not in result, "Duplicate JSON keys are not allowed")
-        result[key] = value
-    return result
-
-
-def read_json(path: Path) -> dict[str, Any]:
-    """Read data without permitting ambiguous duplicate JSON keys."""
-    result = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_json)
-    _require(isinstance(result, dict), "Expected a JSON object")
-    return result
-
-
-def _write_json(path: Path, value: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-
-
 def validate_dispatch(ref: str, sha: str, current_main: str) -> None:
     """Reject manual dispatch outside the still-current main revision."""
-    _sha(sha)
-    _sha(current_main)
+    validate_sha(sha, length=40)
+    validate_sha(current_main, length=40)
     _require(ref == "refs/heads/main" and sha == current_main, "Dispatch must use current main")
 
 
@@ -100,7 +68,7 @@ def validate_run(
 ) -> None:
     """Bind a completed Actions run to this repository, workflow and current main."""
     _identifier(run_id)
-    _sha(current_main)
+    validate_sha(current_main, length=40)
     expected = {
         "id": int(run_id),
         "head_sha": current_main,
@@ -134,7 +102,7 @@ def validate_artifact(
         "Artifact identity does not match the eligible run",
     )
     _require(
-        artifact.get("expired") is False and _time(artifact.get("expires_at")) > now,
+        artifact.get("expired") is False and parse_time(artifact.get("expires_at"), label="Evidence") > now,
         "Artifact has expired or has unknown retention",
     )
     binding = artifact.get("workflow_run") or {}
@@ -168,12 +136,12 @@ def validate_review_ref(
 ) -> None:
     """Require the candidate to be an ancestor of the protected branch head."""
     validate_branch_name(branch_name)
-    _sha(revision)
+    validate_sha(revision, length=40)
     _require(
         branch.get("name") == branch_name and branch.get("protected") is True,
         "Reviewer-evidence branch protection is unavailable or disabled",
     )
-    _sha((branch.get("commit") or {}).get("sha"))
+    validate_sha((branch.get("commit") or {}).get("sha"), length=40)
     _require(
         comparison.get("status") in {"ahead", "identical"}
         and (comparison.get("merge_base_commit") or {}).get("sha") == revision,
@@ -209,31 +177,10 @@ def validate_review_entry(entry: dict[str, Any]) -> None:
     )
 
 
-def _inventory(root: Path) -> list[dict[str, Any]]:
-    _require(
-        root.is_dir() and not root.is_symlink() and not root.is_junction(), "Package root must be an ordinary directory"
-    )
-    files = []
-    for path in sorted(root.rglob("*")):
-        _require(not path.is_symlink() and not path.is_junction(), "Package symlinks and junctions are forbidden")
-        if path.is_dir():
-            continue
-        _require(path.is_file(), "Package entries must be regular files")
-        data = path.read_bytes()
-        files.append(
-            {
-                "path": path.relative_to(root).as_posix(),
-                "sizeBytes": len(data),
-                "sha256": hashlib.sha256(data).hexdigest(),
-            }
-        )
-    return files
-
-
 def verify_review_package(root: Path, source_sha: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Verify exact manifest closure before interpreting registry or supplements."""
-    _sha(source_sha)
-    actual = _inventory(root)
+    validate_sha(source_sha, length=40)
+    actual = inventory(root, label="Package")
     _require(
         all(path.relative_to(root).as_posix() == "supplements" for path in root.rglob("*") if path.is_dir()),
         "Unexpected reviewer evidence directory",
@@ -284,7 +231,7 @@ def validate_anchors(
         (prior, "bundleDigest", prior_digest, "hve-a11y:evidence-bundle:v1"),
         (registry, "digest", registry_digest, "hve-a11y:review-registry:v1"),
     ):
-        _sha(expected, 64)
+        validate_sha(expected, length=64)
         computed = evidence_gate._hve_canonical_digest(
             {key: value for key, value in document.items() if key != field},
             domain,
@@ -295,7 +242,7 @@ def validate_anchors(
 def evaluation_context(original: dict[str, Any], *, now: datetime) -> dict[str, Any]:
     """Advance evaluation time without altering collection identity or observations."""
     _require(
-        now.tzinfo is not None and _time(original.get("composedAt")) <= now,
+        now.tzinfo is not None and parse_time(original.get("composedAt"), label="Evidence") <= now,
         "Collection evaluation time is in the future",
     )
     result = deepcopy(original)
@@ -345,20 +292,18 @@ class GitHub:
 
     def get(self, route: str) -> dict[str, Any]:
         """Read repository metadata without printing response or credentials."""
-        result = json.loads(
+        return decode_json(
             _command(["gh", "api", "--method", "GET", f"repos/{self.repository}/{route}"]),
-            object_pairs_hook=_unique_json,
+            object_message="GitHub returned unexpected metadata",
         )
-        _require(isinstance(result, dict), "GitHub returned unexpected metadata")
-        return result
 
     def current_main(self) -> str:
         """Return the current main commit from the authoritative repository."""
-        return _sha(self.get("git/ref/heads/main")["object"]["sha"])
+        return validate_sha(self.get("git/ref/heads/main")["object"]["sha"], length=40)
 
 
 def _read_git_blob(api: GitHub, entry: dict[str, Any]) -> bytes:
-    blob = api.get(f"git/blobs/{_sha(entry['sha'])}")
+    blob = api.get(f"git/blobs/{validate_sha(entry['sha'], length=40)}")
     _require(blob.get("encoding") == "base64" and blob.get("sha") == entry["sha"], "Reviewer blob identity is invalid")
     data = base64.b64decode("".join(blob["content"].split()), validate=True)
     _require(len(data) == entry["size"] and len(data) <= _MAX_REVIEW_BYTES, "Reviewer blob size differs from its tree")
@@ -377,20 +322,20 @@ def verify_current_registry(
     expected_digest: str,
 ) -> None:
     """Reject registry revocations or changes after promotion and environment approval."""
-    _sha(expected_digest, 64)
-    _sha(promoted_digest, 64)
-    _sha(reviewer_revision)
-    _sha(source_sha)
+    validate_sha(expected_digest, length=64)
+    validate_sha(promoted_digest, length=64)
+    validate_sha(reviewer_revision, length=40)
+    validate_sha(source_sha, length=40)
     validate_branch_name(branch_name)
     _require(expected_digest == promoted_digest, "Current protected registry anchor invalidates this promotion")
     branch = api.get(f"branches/{quote(branch_name, safe='')}")
     _require(branch.get("protected") is True, "Reviewer branch protection cannot be verified")
-    head = _sha((branch.get("commit") or {}).get("sha"))
+    head = validate_sha((branch.get("commit") or {}).get("sha"), length=40)
     comparison = api.get(f"compare/{reviewer_revision}...{head}")
     validate_review_ref(branch, comparison, branch_name=branch_name, revision=reviewer_revision)
     commit = api.get(f"git/commits/{head}")
     _require(commit.get("sha") == head, "Reviewer branch commit identity changed")
-    tree = api.get(f"git/trees/{_sha(commit['tree']['sha'])}?recursive=1")
+    tree = api.get(f"git/trees/{validate_sha(commit['tree']['sha'], length=40)}?recursive=1")
     _require(tree.get("truncated") is False, "Current reviewer tree is incomplete")
     path = f"reviewer-evidence/docusaurus/{source_sha}/review-registry.json"
     entries = [item for item in tree.get("tree", []) if item.get("path") == path]
@@ -401,8 +346,10 @@ def verify_current_registry(
         isinstance(entry.get("size"), int) and 0 <= entry["size"] <= _MAX_REVIEW_BYTES,
         "Current reviewer registry exceeds the bounded data budget",
     )
-    registry = json.loads(_read_git_blob(api, entry), object_pairs_hook=_unique_json)
-    _require(isinstance(registry, dict), "Current reviewer registry must be a JSON object")
+    registry = decode_json(
+        _read_git_blob(api, entry),
+        object_message="Current reviewer registry must be a JSON object",
+    )
     digest = evidence_gate._hve_canonical_digest(
         {key: value for key, value in registry.items() if key != "digest"},
         "hve-a11y:review-registry:v1",
@@ -415,18 +362,18 @@ def verify_current_registry(
 
 def acquire_review(api: GitHub, *, revision: str, branch_name: str, source_sha: str, output: Path) -> None:
     """Fetch allowlisted Git blobs, never checking out or executing the evidence ref."""
-    _sha(revision)
-    _sha(source_sha)
+    validate_sha(revision, length=40)
+    validate_sha(source_sha, length=40)
     validate_branch_name(branch_name)
     _require(not output.exists(), "Reviewer acquisition requires a fresh directory")
     branch = api.get(f"branches/{quote(branch_name, safe='')}")
     _require(branch.get("protected") is True, "Reviewer branch protection cannot be verified")
-    head = _sha((branch.get("commit") or {}).get("sha"))
+    head = validate_sha((branch.get("commit") or {}).get("sha"), length=40)
     comparison = api.get(f"compare/{revision}...{head}")
     validate_review_ref(branch, comparison, branch_name=branch_name, revision=revision)
     commit = api.get(f"git/commits/{revision}")
     _require(commit.get("sha") == revision, "Reviewer commit lookup did not return the exact revision")
-    tree = api.get(f"git/trees/{_sha(commit['tree']['sha'])}?recursive=1")
+    tree = api.get(f"git/trees/{validate_sha(commit['tree']['sha'], length=40)}?recursive=1")
     _require(tree.get("truncated") is False, "Reviewer tree is incomplete")
     prefix = f"reviewer-evidence/docusaurus/{source_sha}/"
     selected = []
@@ -439,7 +386,7 @@ def acquire_review(api: GitHub, *, revision: str, branch_name: str, source_sha: 
             continue
         entry = {**item, "path": relative}
         validate_review_entry(entry)
-        _sha(entry.get("sha"))
+        validate_sha(entry.get("sha"), length=40)
         _require(
             isinstance(entry.get("size"), int) and 0 <= entry["size"] <= _MAX_REVIEW_BYTES,
             "Reviewer blob size is invalid",
@@ -555,7 +502,7 @@ def _compose(
     output.mkdir(parents=True)
     context_path = output / "run-context.json"
     evaluated = evaluation_context(original, now=now)
-    _write_json(context_path, evaluated)
+    write_json(context_path, evaluated)
     bundle_path = output / "evidence-bundle.json"
     arguments = [
         sys.executable,
@@ -607,7 +554,7 @@ def _compose(
         required_completeness="release",
     )
     _require(summary.get("verdict") == "PASS", "Project release validation is incomplete")
-    _write_json(output / "evidence-summary.json", summary)
+    write_json(output / "evidence-summary.json", summary)
     return bundle_path
 
 
@@ -629,7 +576,7 @@ def promote(
     """Recompose without modifying any retained observation or prior bundle."""
     for identifier in (collection_run_id, collection_artifact_id, promotion_run_id):
         _identifier(identifier)
-    _sha(reviewer_revision)
+    validate_sha(reviewer_revision, length=40)
     verify_harness(harness_root)
     prior = _validate_collection(collection, harness_root, source_sha)
     require_reviewed_contrast(collection, now=now)
@@ -666,8 +613,24 @@ def promote(
         "attestation": False,
         "evaluatedAt": promoted["composedAt"],
     }
-    _write_json(output / "promotion/validation-manifest.json", validation)
-    _write_json(output / "promotion-manifest.json", {"schemaVersion": "1.0.0", "files": _inventory(output)})
+    write_json(output / "promotion/validation-manifest.json", validation)
+    validation_manifest_path = output / "promotion" / "validation-manifest.json"
+    scope = read_json(output / "collection" / _METADATA / "inputs/evidence-scope.json")
+    valid_until = release_valid_until(registry, promoted, now=now)
+    report = public_report.project_public_report(
+        validation=validation,
+        bundle=promoted,
+        scope=scope,
+        validation_manifest=validation_manifest_path.read_bytes(),
+        valid_until=valid_until,
+        release_verdict="PASS",
+        now=now,
+    )
+    write_json(output / "promotion/accessibility-report.json", report)
+    write_json(
+        output / "promotion-manifest.json",
+        {"schemaVersion": "1.0.0", "files": inventory(output, label="Package")},
+    )
 
 
 def validate_promotion_manifest(
@@ -702,10 +665,10 @@ def validate_promotion_manifest(
     )
     for field in ("collectionRunId", "collectionArtifactId", "promotionRunId"):
         _identifier(validation[field])
-    _sha(validation["reviewerRevision"])
-    _sha(validation["reviewRegistryDigest"], 64)
+    validate_sha(validation["reviewerRevision"], length=40)
+    validate_sha(validation["reviewRegistryDigest"], length=64)
     _require(
-        validation["sourceRevision"] == _sha(source_sha) == prior["runManifest"]["sourceRevision"]
+        validation["sourceRevision"] == validate_sha(source_sha, length=40) == prior["runManifest"]["sourceRevision"]
         and validation["promotionRunId"] == _identifier(promotion_run_id)
         and validation["hveRevision"] == _HVE_REF
         and validation["hveTree"] == _HVE_TREE
@@ -737,16 +700,16 @@ def release_valid_until(registry: dict[str, Any], bundle: dict[str, Any], *, now
         if result.get("current") is False:
             continue
         if result.get("validUntil"):
-            deadlines.append(_time(result["validUntil"]))
+            deadlines.append(parse_time(result["validUntil"], label="Evidence"))
         if result["cellId"] not in human_cells:
             continue
         _require(result["cellId"] not in reviewed_cells, "Ambiguous current reviewer evidence")
         reviewed_cells.add(result["cellId"])
         supplement = supplements[result["resultId"]]
         if supplement.get("validUntil"):
-            deadlines.append(_time(supplement["validUntil"]))
+            deadlines.append(parse_time(supplement["validUntil"], label="Evidence"))
         for key in ("qualificationRecordId", "approvalRecordId"):
-            deadlines.append(_time(records[supplement[key]]["validUntil"]))
+            deadlines.append(parse_time(records[supplement[key]]["validUntil"], label="Evidence"))
     _require(reviewed_cells == human_cells and bool(deadlines), "Release validity deadline is unavailable")
     deadline = min(deadlines)
     _require(deadline > now, "Current release evidence has expired")
@@ -769,7 +732,7 @@ def verify_promoted(
         set(manifest) == {"schemaVersion", "files"} and manifest["schemaVersion"] == "1.0.0",
         "Promoted package manifest is invalid",
     )
-    actual = [item for item in _inventory(root) if item["path"] != "promotion-manifest.json"]
+    actual = [item for item in inventory(root, label="Package") if item["path"] != "promotion-manifest.json"]
     _require(manifest["files"] == actual, "Promoted package has missing, extra or modified bytes")
     for item in actual:
         path = _safe_path(item["path"])
@@ -815,6 +778,19 @@ def verify_promoted(
     finally:
         if scratch.is_dir():
             shutil.rmtree(scratch)
+    scope = read_json(root / "collection" / _METADATA / "inputs/evidence-scope.json")
+    report = read_json(root / "promotion/accessibility-report.json")
+    validation_manifest = (root / "promotion/validation-manifest.json").read_bytes()
+    public_report.validate_public_report(
+        report,
+        validation=read_json(root / "promotion/validation-manifest.json"),
+        bundle=bundle,
+        scope=scope,
+        validation_manifest=validation_manifest,
+        valid_until=deadline,
+        release_verdict=summary["verdict"],
+        now=now,
+    )
     return validation
 
 
@@ -905,7 +881,10 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         api = GitHub(args.repository)
         if args.operation == "check-current":
-            _require(api.current_main() == _sha(args.source_sha), "Main advanced; recollect and review the new build")
+            _require(
+                api.current_main() == validate_sha(args.source_sha, length=40),
+                "Main advanced; recollect and review the new build",
+            )
         elif args.operation == "check-collection":
             validate_dispatch(args.dispatch_ref, args.dispatch_sha, api.current_main())
             source = _check_run(api, args.run_id, promotion=False)
@@ -919,7 +898,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             _github_output(source_sha=source)
         elif args.operation == "acquire-review":
-            _sha(args.registry_digest, 64)
+            validate_sha(args.registry_digest, length=64)
             acquire_review(
                 api,
                 revision=args.reviewer_revision,

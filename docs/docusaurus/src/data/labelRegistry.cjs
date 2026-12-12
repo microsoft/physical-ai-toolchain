@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 const labelRegistry = Object.freeze({
+  accessibility: 'Accessibility',
+  accessibilityReport: 'Accessibility report',
   architectureGuide: 'Architecture Guide',
   contributing: 'Contributing',
   dataPipeline: 'Data Pipeline',
@@ -22,10 +24,12 @@ const labelRegistry = Object.freeze({
   models: 'Models',
   operations: 'Operations',
   platform: 'Platform',
+  presentations: 'Presentations',
   quickstart: 'Quickstart',
   recipes: 'Recipes',
   reference: 'Reference',
   referenceAndGovernance: 'Reference and Governance',
+  reportAccessibility: 'Report an accessibility barrier',
   security: 'Security',
   simulation: 'Simulation',
   syntheticData: 'Synthetic Data',

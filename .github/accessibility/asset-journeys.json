@@ -462,7 +462,7 @@
       "owner": "Documentation team",
       "role": "Documentation reader",
       "platform": "WEB",
-      "state": "All built routes, direct loads, client navigation, generated not-found, and content-feature inventory",
+      "state": "All built routes, accessibility statement and report states, direct loads, client navigation, generated not-found, and content-feature inventory",
       "task": "Reach and identify every documentation route",
       "expected_outcome": "Route, title, language, landmarks, headings, links, non-text content, controls, and activation triggers reconcile with the immutable build",
       "fixture_id": "FIXTURE-DOCUSAURUS",
@@ -470,7 +470,8 @@
       "successor_ids": [
         "DCS02",
         "DCS05",
-        "DCS12"
+        "DCS12",
+        "DCS14"
       ],
       "handoff": null,
       "activation": "The local production build and manifests exist",
@@ -481,6 +482,7 @@
         "PLAYWRIGHT_TREE"
       ],
       "evidence_refs": [
+        "docs/docusaurus/a11y-runtime.config.json",
         "docs/docusaurus/e2e/site-crawl.spec.ts",
         "docs/docusaurus/e2e/route-inventory.ts"
       ],
@@ -493,7 +495,7 @@
       "owner": "Documentation team",
       "role": "Documentation reader",
       "platform": "WEB",
-      "state": "Home, documentation hub, tier, article, in-page heading, pagination, breadcrumb return, and footer handoff",
+      "state": "Home, documentation hub, tier, article, accessibility statement and report, in-page heading, pagination, breadcrumb return, and footer feedback handoff",
       "task": "Browse and read documentation",
       "expected_outcome": "The complete browse process preserves meaning, order, location, and focus",
       "fixture_id": "FIXTURE-DOCUSAURUS",
@@ -518,7 +520,8 @@
       ],
       "evidence_refs": [
         "docs/docusaurus/e2e/navigation-search.spec.ts",
-        "docs/docusaurus/e2e/structure.spec.ts"
+        "docs/docusaurus/e2e/structure.spec.ts",
+        "docs/docusaurus/src/pages/accessibility"
       ],
       "dependency_refs": []
     },
@@ -529,7 +532,7 @@
       "owner": "Documentation team",
       "role": "Keyboard user",
       "platform": "WEB",
-      "state": "Desktop skip link, global navigation, Tiers menu, sidebar categories, color mode, edit link, footer, and external handoffs",
+      "state": "Desktop skip link, global navigation, Tiers menu, sidebar categories, color mode, edit link, footer accessibility links, and external handoffs",
       "task": "Operate desktop navigation",
       "expected_outcome": "Every control is reachable, role-correct, operable, escapable, and focus preserving",
       "fixture_id": "FIXTURE-DOCUSAURUS",
@@ -550,7 +553,8 @@
         "PLAYWRIGHT_POINTER"
       ],
       "evidence_refs": [
-        "docs/docusaurus/e2e/navigation-search.spec.ts"
+        "docs/docusaurus/e2e/navigation-search.spec.ts",
+        "docs/docusaurus/src/data/labelRegistry.cjs"
       ],
       "dependency_refs": []
     },
@@ -659,7 +663,7 @@
       "owner": "Documentation team",
       "role": "Technical documentation reader",
       "platform": "WEB",
-      "state": "Tables, captions, keyboard scroll, alerts, code, lists, task checkboxes, hash links, and article labels",
+      "state": "Tables, captions, keyboard scroll, alerts, code, lists, task checkboxes, hash links, article labels, and public accessibility disclosure",
       "task": "Read and operate rich article content",
       "expected_outcome": "Structure, controls, order, and labels remain available without visual-only interpretation",
       "fixture_id": "FIXTURE-DOCUSAURUS",
@@ -680,7 +684,8 @@
       ],
       "evidence_refs": [
         "docs/docusaurus/e2e/structure.spec.ts",
-        "docs/docusaurus/src/theme/MDXComponents/index.tsx"
+        "docs/docusaurus/src/theme/MDXComponents/index.tsx",
+        "docs/docusaurus/src/pages/accessibility"
       ],
       "dependency_refs": []
     },
@@ -723,7 +728,7 @@
       "owner": "Documentation team",
       "role": "Adaptive presentation user",
       "platform": "WEB",
-      "state": "Text resize, 320 CSS-pixel reflow, text spacing, orientation, light, dark, forced colors, reduced motion, and open disclosures",
+      "state": "Text resize, 320 CSS-pixel reflow, text spacing, orientation, light, dark, forced colors, reduced motion, open disclosures, and public accessibility routes",
       "task": "Complete representative tasks under adaptive conditions",
       "expected_outcome": "No required content, control, focus, or function is clipped, overlapped, hidden, or motion dependent",
       "fixture_id": "FIXTURE-DOCUSAURUS",
@@ -744,6 +749,7 @@
         "PLAYWRIGHT_KEYBOARD"
       ],
       "evidence_refs": [
+        "docs/docusaurus/a11y-runtime.config.json",
         "docs/docusaurus/e2e/adaptive.spec.ts"
       ],
       "dependency_refs": []
@@ -755,7 +761,7 @@
       "owner": "Documentation team",
       "role": "Keyboard and pointer user",
       "platform": "WEB",
-      "state": "Every expected keyboard stop and pointer target across desktop, mobile, text resize, reflow, themes, and open overlays",
+      "state": "Every expected keyboard stop and pointer target across desktop, mobile, public accessibility routes, text resize, reflow, themes, and open overlays",
       "task": "Reach focus and pointer controls",
       "expected_outcome": "Controls are reachable, visible, unobscured, named, and meet size or spacing requirements",
       "fixture_id": "FIXTURE-DOCUSAURUS",
@@ -778,6 +784,7 @@
         "PLAYWRIGHT_POINTER"
       ],
       "evidence_refs": [
+        "docs/docusaurus/a11y-runtime.config.json",
         "docs/docusaurus/e2e/adaptive.spec.ts",
         "docs/docusaurus/e2e/navigation-search.spec.ts"
       ],
@@ -824,7 +831,7 @@
       "owner": "Documentation and accessibility owners",
       "role": "Accessibility reviewer",
       "platform": "WEB",
-      "state": "Media, personal data, audio, shortcuts, timers, updates, gestures, motion APIs, dragging, language changes, validation, consequential mutation, repeated entry, authentication, and zoomable-image triggers",
+      "state": "Media, personal data, accessibility report payloads, audio, shortcuts, timers, updates, gestures, motion APIs, dragging, language changes, validation, consequential mutation, repeated entry, authentication, and zoomable-image triggers",
       "task": "Detect criterion and plugin activation",
       "expected_outcome": "Any new trigger makes the affected criterion or plugin journey explicit before release",
       "fixture_id": "FIXTURE-DOCUSAURUS",
@@ -844,6 +851,7 @@
       ],
       "evidence_refs": [
         "docs/docusaurus",
+        "docs/docusaurus/src/pages/accessibility/report.tsx",
         "docs/docusaurus/e2e/site-crawl.spec.ts"
       ],
       "dependency_refs": []
@@ -866,7 +874,8 @@
         "DCS09",
         "DCS10",
         "DCS11",
-        "DCS12"
+        "DCS12",
+        "DCS14"
       ],
       "successor_ids": [],
       "handoff": "Approved evidence enters release evaluation through the upstream qualified-human intake contract",
@@ -885,6 +894,51 @@
       ],
       "dependency_refs": [
         "Reviewed HVE Core qualified-human intake contract required for P05 bundle integration"
+      ]
+    },
+    {
+      "journey_id": "DCS14",
+      "asset_id": "ASSET-DOCUSAURUS",
+      "lifecycle": "ACTIVE",
+      "owner": "Documentation and accessibility owners",
+      "role": "Presentation reader",
+      "platform": "WEB",
+      "state": "Gallery discovery, committed bundle, initial and current slide, inactive-slide exclusion, reading, dialogs, fullscreen, keyboard, narrow reflow, zoom, text spacing, preferences, touch scrolling, download, text alternatives, and source-to-runtime parity",
+      "task": "Discover, read, navigate, and obtain a published presentation",
+      "expected_outcome": "The gallery and standalone player preserve structure, focus, announcements, controls, alternatives, adaptive behavior, and exact bundle identity from source through runtime",
+      "fixture_id": "FIXTURE-DOCUSAURUS",
+      "predecessor_ids": [
+        "DCS01"
+      ],
+      "successor_ids": [
+        "DCS13"
+      ],
+      "handoff": "Presentation evidence enters qualified human review through DCS13",
+      "activation": "An approved target deck and its committed standalone bundle are present",
+      "invalidation": "Deck source, metadata, bundle, route, gallery, controls, slide state, alternatives, media, staging, browser, or publication behavior changes",
+      "retest": "Rebuild, stage, verify source-to-runtime parity, and run the complete presentation method inventory",
+      "required_methods": [
+        "SOURCE_INSPECTION",
+        "PLAYWRIGHT_KEYBOARD",
+        "PLAYWRIGHT_LIVE_REGION",
+        "PLAYWRIGHT_TREE",
+        "PLAYWRIGHT_VISUAL",
+        "PLAYWRIGHT_POINTER",
+        "NVDA",
+        "COGNITIVE_REVIEW",
+        "MEDIA_EQUIVALENCE_REVIEW"
+      ],
+      "evidence_refs": [
+        "slides",
+        "docs/slides",
+        "docs/docusaurus/scripts/slide-bundles.cjs",
+        "docs/docusaurus/e2e/slides.spec.ts",
+        "docs/docusaurus/a11y-runtime.config.json",
+        "docs/docusaurus/a11y-screen-reader-cases.json",
+        "docs/docusaurus/a11y-screen-reader.bindings.json"
+      ],
+      "dependency_refs": [
+        "The current deck has no audio, video, narration, or timed media; qualified NVDA evidence remains release gated"
       ]
     },
     {

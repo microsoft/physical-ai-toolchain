@@ -86,6 +86,7 @@ _DOCUSAURUS_SCREEN_READER_CASES = (
     "HVE-NVDA-010",
     "HVE-NVDA-011",
     "HVE-NVDA-014",
+    "PRES-NVDA-001",
 )
 _DOCUSAURUS_EVIDENCE_ROOT = "artifacts/accessibility/docusaurus"
 _DOCUSAURUS_RESULTS_ROOT = "docs/docusaurus/test-results"
@@ -1358,13 +1359,17 @@ def prepare_docusaurus_source_manifest(
     if not output.is_relative_to(root):
         raise ValueError("Docusaurus source manifest must remain inside the repository")
     declared_roots = (
+        ".github/ISSUE_TEMPLATE",
         ".github/accessibility",
         ".github/workflows/docusaurus-tests.yml",
         ".github/workflows/deploy-docs.yml",
         ".github/workflows/docusaurus-accessibility-promotion.yml",
+        "slides",
+        "docs/slides",
         "docs/docusaurus",
         "scripts/accessibility/evidence_gate.py",
         "scripts/accessibility/promotion.py",
+        "scripts/accessibility/public_report.py",
         "tests/test_accessibility_evidence.py",
         "tests/test_accessibility_promotion.py",
     )
@@ -1373,6 +1378,7 @@ def prepare_docusaurus_source_manifest(
         "docs/docusaurus/coverage/",
         "docs/docusaurus/node_modules/",
         "docs/docusaurus/playwright-report/",
+        "docs/docusaurus/static/slides/",
         "docs/docusaurus/test-results/",
     )
     listed = (
@@ -1442,15 +1448,22 @@ def _playwright_run_limitation(report_path: Path) -> str | None:
     stats = report.get("stats") if isinstance(report, dict) else None
     errors = report.get("errors") if isinstance(report, dict) else None
     unexpected = stats.get("unexpected") if isinstance(stats, dict) else None
+    flaky = stats.get("flaky", 0) if isinstance(stats, dict) else None
     if (
         not isinstance(unexpected, int)
         or isinstance(unexpected, bool)
         or unexpected < 0
+        or not isinstance(flaky, int)
+        or isinstance(flaky, bool)
+        or flaky < 0
         or not isinstance(errors, list)
     ):
         return "Playwright run report lacks run statistics"
-    if unexpected or errors:
-        return f"Playwright run reported {unexpected} unexpected test results and {len(errors)} run errors"
+    if unexpected or flaky or errors:
+        return (
+            f"Playwright run reported {unexpected} unexpected test results, "
+            f"{flaky} flaky test results, and {len(errors)} run errors"
+        )
     return None
 
 
@@ -1531,8 +1544,8 @@ def _docusaurus_catalogs(
     requirement_ledger: RequirementEvidenceLedger,
     cadence: Literal["pull-request", "scheduled", "release"],
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
-    catalog_ids = {f"DCS{number:02d}" for number in range(1, 14)}
-    selected_ids = {f"DCS{number:02d}" for number in range(1, 14 if cadence == "release" else 13)}
+    catalog_ids = {f"DCS{number:02d}" for number in range(1, 15)}
+    selected_ids = catalog_ids if cadence == "release" else catalog_ids - {"DCS13"}
     journeys = [item for item in asset_ledger.journeys if item.journey_id in catalog_ids]
     if {item.journey_id for item in journeys} != catalog_ids:
         raise ValueError("Canonical asset ledger is missing required Docusaurus journeys")
@@ -2282,9 +2295,9 @@ def prepare_docusaurus_reviewer_handoff(
                     "triggerSequence": execution.get("triggerSequence") or [],
                 }
             )
-    if len(execution_recipes) != 6:
+    if len(execution_recipes) != 8:
         raise ValueError(
-            f"Reviewer handoff requires exactly 6 screen-reader recipes; received {len(execution_recipes)}"
+            f"Reviewer handoff requires exactly 8 screen-reader recipes; received {len(execution_recipes)}"
         )
 
     journeys = {
@@ -2446,14 +2459,78 @@ def validate_presentation_taxonomy(repository_root: Path) -> dict[str, Any]:
         return {"signals": [], "status": "inactive"}
 
     missing: list[str] = []
+    for relative_path in ("slides", "docs/slides"):
+        path = root / relative_path
+        if not path.is_dir() or not any(item.is_file() for item in path.rglob("*")):
+            missing.append(f"{relative_path} source lineage")
+
     binding_path = root / "docs" / "docusaurus" / "a11y-screen-reader.bindings.json"
     if not binding_path.is_file():
         missing.append("presentation binding")
     else:
         binding = json.loads(binding_path.read_text(encoding="utf-8"))
         profiles = (binding.get("product") or {}).get("surfaceProfiles") or []
-        if "presentation" not in profiles or not binding.get("bundleDiscovery"):
+        discovery = binding.get("bundleDiscovery") or {}
+        case_binding = (binding.get("caseBindings") or {}).get("PRES-NVDA-001") or {}
+        target_refs = set(case_binding.get("targetRefs") or [])
+        executions = case_binding.get("executions") or []
+        required_targets = {
+            "presentation.root",
+            "presentation.currentSlide",
+            "presentation.inactiveSlides",
+        }
+        required_parity_stages = {
+            "source",
+            "folder-build",
+            "committed-bundle",
+            "served-copy",
+            "runtime",
+        }
+        if (
+            "presentation" not in profiles
+            or not discovery
+            or not discovery.get("metadataSource")
+            or "{slug}" not in discovery.get("servedRouteTemplate", "")
+            or set(discovery.get("parityStages") or []) != required_parity_stages
+            or not target_refs.issuperset(required_targets)
+            or {item.get("state") for item in executions} != {"initial", "current"}
+        ):
             missing.append("presentation profile and bundle discovery")
+
+    catalog_path = root / "docs" / "docusaurus" / "a11y-screen-reader-cases.json"
+    if not catalog_path.is_file():
+        missing.append("presentation screen-reader case")
+    else:
+        catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+        presentation_case = next(
+            (item for item in catalog.get("cases") or [] if item.get("caseId") == "PRES-NVDA-001"),
+            None,
+        )
+        if (
+            not presentation_case
+            or not {"presentation", "real-nvda"}.issubset(presentation_case.get("requiredCapabilities") or [])
+            or set(presentation_case.get("states") or []) != {"initial", "current"}
+        ):
+            missing.append("complete presentation screen-reader case")
+
+    runtime_path = root / "docs" / "docusaurus" / "a11y-runtime.config.json"
+    if not runtime_path.is_file():
+        missing.append("presentation runtime inventory")
+    else:
+        runtime = json.loads(runtime_path.read_text(encoding="utf-8"))
+        routes = {item.get("path"): item for item in runtime.get("routes") or [] if item.get("path")}
+        surfaces = {item.get("id"): item for item in runtime.get("surfaces") or [] if item.get("id")}
+        for surface_id in ("presentation-gallery", "presentation-player"):
+            surface = surfaces.get(surface_id)
+            route = routes.get(surface.get("route")) if surface else None
+            if not surface or not route or surface_id not in (route.get("surfaceIds") or []):
+                missing.append(f"{surface_id} route")
+                continue
+            states = {item.get("state") for item in surface.get("states") or []}
+            if surface_id == "presentation-gallery" and "desktop" not in states:
+                missing.append("presentation gallery states")
+            if surface_id == "presentation-player" and not {"initial", "current"}.issubset(states):
+                missing.append("presentation player states")
 
     presentation_test = root / "docs" / "docusaurus" / "e2e" / "slides.spec.ts"
     if not presentation_test.is_file():
@@ -2611,6 +2688,8 @@ def _package_path(root: Path, relative: str) -> Path:
         "docs/docusaurus/.npmrc",
         "docs/docusaurus/static/.nojekyll",
         "docs/docusaurus/build/.nojekyll",
+        "slides/architecture-and-tiered-adoption/.gitignore",
+        "slides/architecture-and-tiered-adoption/.npmrc",
     }
     if relative not in hidden_exceptions and any(
         part.startswith(".") and not (index == 0 and part == ".github") for index, part in enumerate(parts)
@@ -2623,7 +2702,9 @@ def _package_path(root: Path, relative: str) -> Path:
     if PurePosixPath(relative).suffix.lower() in {".pem", ".key", ".pfx", ".p12", ".kubeconfig"}:
         raise ValueError(f"Restricted retained package file type: {relative}")
     allowed = (
-        relative.startswith(("docs/docusaurus/", ".github/accessibility/"))
+        relative.startswith(
+            ("docs/docusaurus/", "docs/slides/", "slides/", ".github/accessibility/", ".github/ISSUE_TEMPLATE/")
+        )
         or relative
         in {
             ".github/workflows/docusaurus-tests.yml",
@@ -2632,6 +2713,7 @@ def _package_path(root: Path, relative: str) -> Path:
             ".github/workflows/deploy-docs.yml",
             ".github/workflows/docusaurus-accessibility-promotion.yml",
             "scripts/accessibility/promotion.py",
+            "scripts/accessibility/public_report.py",
             "tests/test_accessibility_promotion.py",
         }
         or relative in {f"{_DOCUSAURUS_EVIDENCE_ROOT}/{name}" for name in _DOCUSAURUS_PACKAGE_OUTPUTS}
@@ -3053,6 +3135,7 @@ def validate_github_surfaces(repository_root: Path) -> dict[str, int | str]:
         "03-infrastructure-issue.yml",
         "04-training-issue.yml",
         "05-documentation.yml",
+        "06-accessibility.yml",
     }
     actual_forms = {path.name for path in issue_root.glob("*.yml") if path.name != "config.yml"}
     if actual_forms != issue_forms:
@@ -3098,6 +3181,28 @@ def validate_github_surfaces(repository_root: Path) -> dict[str, int | str]:
     infrastructure_text = (issue_root / "03-infrastructure-issue.yml").read_text(encoding="utf-8").lower()
     if "sanitized any secrets" not in infrastructure_text:
         raise ValueError("Infrastructure issue form lacks required secret-sanitization acknowledgment")
+
+    accessibility_form = _load_yaml(issue_root / "06-accessibility.yml")
+    accessibility_text = (issue_root / "06-accessibility.yml").read_text(encoding="utf-8").lower()
+    for required_language in ("credentials", "personal data", "raw screen-reader speech", "private recordings"):
+        if required_language not in accessibility_text:
+            raise ValueError(f"Accessibility issue form lacks privacy guidance for {required_language}")
+    accessibility_fields = {
+        item.get("id") for item in accessibility_form["body"] if isinstance(item, dict) and item.get("id")
+    }
+    required_accessibility_fields = {
+        "location",
+        "action",
+        "observed",
+        "expected",
+        "environment",
+        "assistive_technology",
+        "input_method",
+        "privacy",
+    }
+    if not required_accessibility_fields <= accessibility_fields:
+        missing = sorted(required_accessibility_fields - accessibility_fields)
+        raise ValueError(f"Accessibility issue form is missing reproduction fields: {missing}")
 
     markdown_template = issue_root / "00-general.md"
     markdown_text = markdown_template.read_text(encoding="utf-8")

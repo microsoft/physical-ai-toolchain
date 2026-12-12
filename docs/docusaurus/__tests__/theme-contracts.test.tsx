@@ -19,7 +19,17 @@ const mockFooter = {
   style: 'dark',
   links: [
     { title: 'Docs', items: [{ label: 'Quickstart', to: '/getting-started/' }] },
-    { title: 'Community', items: [{ label: 'Issues', href: 'https://example.test/issues' }] },
+    {
+      title: 'Community',
+      items: [
+        { label: 'Accessibility', to: '/accessibility/' },
+        { label: 'Accessibility report', to: '/accessibility/report/' },
+        {
+          label: 'Report an accessibility barrier',
+          href: 'https://example.test/issues/new?template=06-accessibility.yml',
+        },
+      ],
+    },
   ],
   copyright: 'Copyright Microsoft',
 }
@@ -186,6 +196,18 @@ describe('semantic theme contracts', () => {
       expect(screen.getByRole('list', { name })).toHaveAttribute('aria-labelledby', heading.id)
     }
     expect(await axe(container)).toHaveNoViolations()
+  })
+
+  it('exposes accessibility policy and barrier reporting from the footer', () => {
+    render(<Footer />)
+
+    expect(screen.getByRole('link', { name: 'Accessibility' })).toHaveAttribute('href', '/accessibility/')
+    expect(screen.getByRole('link', { name: 'Accessibility report' }))
+      .toHaveAttribute('href', '/accessibility/report/')
+    expect(screen.getByRole('link', { name: 'Report an accessibility barrier' })).toHaveAttribute(
+      'href',
+      'https://example.test/issues/new?template=06-accessibility.yml',
+    )
   })
 
   it('contains mobile navigation focus and restores the toggle on dismissal', async () => {

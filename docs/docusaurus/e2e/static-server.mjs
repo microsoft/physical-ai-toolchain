@@ -67,7 +67,7 @@ export function createStaticApp({
   }));
   app.use(basePath, express.static(buildDirectory, { extensions: ['html'], index: 'index.html' }));
   app.get('/', (_request, response) => response.redirect(basePath));
-  app.use((_request, response) => response.status(404).sendFile(path.join(buildDirectory, '404.html')));
+  app.use((_request, response) => response.status(404).sendFile('404.html', { root: buildDirectory }));
   return app;
 }
 

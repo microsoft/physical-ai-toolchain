@@ -1,0 +1,30 @@
+{
+  "title": "Physical AI Toolchain: Architecture and Tiered Adoption",
+  "description": "A target-owned, static presentation of the Physical AI Toolchain lifecycle, T0-T5 adoption model, architecture boundaries, and next actions.",
+  "sourceNote": "Sources are current public Physical AI Toolchain repository documentation at commit 46651e30db21d085b3e157c9af8a07270f1e2b9c. This static deck has no audio, video, narration, or timed media.",
+  "owner": "Documentation and accessibility owners",
+  "publicationStatus": "repository-documentation",
+  "language": "en",
+  "sourceRevision": "46651e30db21d085b3e157c9af8a07270f1e2b9c",
+  "rights": "MIT; preserve repository and third-party notices",
+  "allowedDownloads": ["standalone-html"],
+  "media": {
+    "audio": "inapplicable",
+    "video": "inapplicable",
+    "captions": "inapplicable",
+    "transcripts": "inapplicable",
+    "narration": "inapplicable"
+  },
+  "alternatives": [
+    "Slide text and notes preserve all decision-relevant content.",
+    "Architecture relationships are exposed as a text-equivalent flow, not only as a graphic."
+  ],
+  "sources": [
+    "README.md",
+    "docs/contributing/architecture.md",
+    "docs/design/tier-model.md",
+    "docs/getting-started/README.md",
+    "docs/images/physical-ai-toolchain-architecture-diagram.png",
+    "docs/images/Architecture.drawio.svg"
+  ]
+}

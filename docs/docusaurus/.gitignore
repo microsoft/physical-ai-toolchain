@@ -6,3 +6,4 @@ playwright-report/
 playwright-report-*/
 test-results/
 test-results-*/
+static/slides/*.html
