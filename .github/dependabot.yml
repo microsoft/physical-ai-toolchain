@@ -179,6 +179,13 @@ updates:
   - dependency-name: "numpy"
     versions:
     - ">2.5.1"
+  # The 0.15.x wheels require a newer torch than the beta2 image's 2.10.0.
+  # Their floors differ by patch release, and setup_isaac_runtime.sh uses --no-deps.
+  # Remove this rule once the RL image meets the selected wheel's torch requirement
+  # or aml-rl-lifecycle confirms the pair works on the target image (#2199).
+  - dependency-name: "tensordict"
+    versions:
+    - ">=0.15.0"
   - dependency-name: "packaging"
     versions:
     - ">=26.0"

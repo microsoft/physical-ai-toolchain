@@ -107,8 +107,13 @@ print_kv "Mount" "${REPO_ROOT} -> /workspace"
 # provides in CI; install it so C-extension sdists (e.g. evdev) compile locally.
 container_cmd="shared/ci/smoke-import.sh ${domain} --mode ${mode}"
 if [[ "$mode" == "cpu" ]]; then
+    cpu_packages="build-essential linux-libc-dev"
+    if [[ "$domain" == "rl" ]]; then
+        # RSL-RL's OnPolicyRunner imports GitPython, which needs git on PATH.
+        cpu_packages+=" git"
+    fi
     container_cmd="apt-get update -qq \
-        && apt-get install -y -qq --no-install-recommends build-essential linux-libc-dev >/dev/null \
+        && apt-get install -y -qq --no-install-recommends ${cpu_packages} >/dev/null \
         && ${container_cmd}"
 elif [[ "$domain" == "osmo-replay" ]]; then
     container_cmd="apt-get update -qq \
