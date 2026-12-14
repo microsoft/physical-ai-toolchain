@@ -19,8 +19,8 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: '0.12.20'
-          checksum: '6590717592ace991ff83a63fef799e3ad9d33ecc8f96c5d6bdd732496e79337f'
+          version: '0.13.15'
+          checksum: '0bfe1e1319fcf977189b2cae1e39de6525f9412714a580b5c6d209d03e7dceab'
           enable-cache: false
       - name: Regenerate workspace and replay locks
         run: |
@@ -32,6 +32,16 @@ jobs:
           git diff --check
           git diff --stat
           sha256sum uv.lock workflows/osmo/uv.lock
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: '0.12.20'
+          checksum: '6590717592ace991ff83a63fef799e3ad9d33ecc8f96c5d6bdd732496e79337f'
+          enable-cache: false
+      - name: Check with CI's uv version
+        run: |
+          uv --version
+          uv lock --check
+          (cd workflows/osmo && uv lock --check)
       - name: Check dependency sources
         run: npm run lint:public-dependency-feeds
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
