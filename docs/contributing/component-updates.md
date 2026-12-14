@@ -107,6 +107,8 @@ The [root uv workspace](pathname://../../CONTRIBUTING.md#python-workspace-and-pr
 
 ### Regenerate uv Locks on a Restricted Network
 
+<!-- cspell:ignore pythonhosted -->
+
 If `uv lock` fails with a TLS handshake error at `files.pythonhosted.org`, your network may allow the PyPI index but block wheel metadata. The project's public index takes precedence over your user-level default. An approved mirror can help with restores, but frozen installs can still use URLs recorded in the lock.
 
 Keep the [public dependency feed settings](pathname://../../.github/instructions/dependency-feeds.instructions.md#restricted-networks) intact. When generating locks, do not override the index, disable TLS verification or pass `--no-config`.
