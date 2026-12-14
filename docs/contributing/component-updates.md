@@ -3,7 +3,7 @@ sidebar_position: 12
 title: Updating External Components
 description: Process for identifying, updating, and vetting reused externally-maintained components
 author: Microsoft Robotics-AI Team
-ms.date: 2026-10-07
+ms.date: 2026-12-14
 ms.topic: how-to
 keywords:
   - component-updates
@@ -97,13 +97,37 @@ Maintainers remain the source of truth — the reviewer is advisory context, not
 
 ### Python Lockfiles
 
-Every Python subproject carries a committed `uv.lock` beside its `pyproject.toml`. The lock is the single resolution source of truth — runtime-flat `requirements.txt` files are not committed.
+The [root uv workspace](pathname://../../CONTRIBUTING.md#python-workspace-and-profiles) shares one `uv.lock` across its members. Standalone projects such as `workflows/osmo` own separate locks. Commit the owning lock, not a generated `requirements.txt` or a lock for each workspace member.
 
 * **Regenerate** a lock with `uv lock` (or `uv lock --upgrade`) after editing `pyproject.toml`. Never hand-edit `uv.lock` and never run `uv pip compile` to produce a committed flat file.
 * **Install** source-aware LeRobot runtimes with `uv sync --active --frozen --no-config --no-install-project` so `[tool.uv.sources]` package indexes remain part of the runtime contract.
 * **Derive** other runtime dependencies with `uv export --frozen --no-hashes --no-emit-project` piped into `uv pip install --no-deps`. Both forms read the lock without regenerating it. The OSMO replay mirror ([training/utils/replay-azureml.sh](pathname://../../training/utils/replay-azureml.sh)) uses the export form with `workflows/osmo/uv.lock`.
 * **Constrain** the universal lock to supported platforms with `[tool.uv] environments` (for example linux x86_64 for GPU and Isaac subprojects). Preserve these markers when regenerating.
-* Dependabot regenerates affected locks natively on dependency PRs. The read-only `uv lock --check` gate (see [CI Validation for Dependency PRs](#ci-validation-for-dependency-prs)) fails any PR whose lock drifts from its manifest, so no manual `uv lock` step is required on Dependabot PRs.
+* Dependabot regenerates locks for its own updates. [PR validation](#ci-validation-for-dependency-prs) runs `uv lock --check`. It rejects stale locks but does not update them.
+
+### Regenerate uv Locks on a Restricted Network
+
+If `uv lock` fails with a TLS handshake error at `files.pythonhosted.org`, your network may allow the PyPI index but block wheel metadata. The project's public index takes precedence over your user-level default. An approved mirror can help with restores, but frozen installs can still use URLs recorded in the lock.
+
+Keep the [public dependency feed settings](pathname://../../.github/instructions/dependency-feeds.instructions.md#restricted-networks) intact. When generating locks, do not override the index, disable TLS verification or pass `--no-config`.
+
+For a manual update, use an approved machine with direct access to the public package hosts. If none is available locally, a maintainer can use a temporary GitHub-hosted job:
+
+1. Commit the manifest changes on a feature branch. Adapt this [one-off workflow example](https://github.com/microsoft/physical-ai-toolchain/blob/0726704dd3200254d3e93c31ece6725f46f99d8a/.github/workflows/pandas-pr1-locks.yml) to your repository, branch and lock paths. Limit `push` to that branch and workflow file. Use `contents: read`, disable persisted checkout credentials, and follow the current [CI pins](pathname://../../.github/workflows/uv-lock-consistency.yml) for actions and uv.
+2. Run plain `uv lock` once per owning directory. Check each result with `uv lock --check` and run `npm run lint:public-dependency-feeds` at the root. Print SHA-256 hashes and upload only the generated locks as a short-lived artifact. The job needs no permission to push.
+3. Push the temporary workflow. Confirm the successful run's head SHA matches `git rev-parse HEAD`. Download that run's artifact into an empty directory with `gh run download RUN_ID --name ARTIFACT_NAME --dir OUTPUT_DIR`. Compare the hashes with the run log before copying the files back to their original paths.
+4. Review the diff. If uv rewrites unrelated markers, wheel lists or the lock format, regenerate with a pinned release compatible with the existing format and repeat `uv lock --check` with CI's pinned version. Do not splice the two outputs together.
+5. Remove the temporary workflow. Run `npm run lint:uvlock`, `npm run lint:public-dependency-feeds` and `git diff --check`. Commit the generated locks and workflow removal together. Confirm the final branch diff contains no workflow change, then run the [affected verification checks](dependabot-verification.md).
+
+For example, the workspace and OSMO replay update used these commands from the repository root on the runner:
+
+```bash
+uv lock
+(cd workflows/osmo && uv lock)
+uv lock --check
+(cd workflows/osmo && uv lock --check)
+sha256sum uv.lock workflows/osmo/uv.lock
+```
 
 ## Tool Checksums
 
