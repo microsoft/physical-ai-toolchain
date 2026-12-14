@@ -3,7 +3,7 @@ sidebar_position: 5
 title: Pull Request Process
 description: PR workflow, reviewer assignment, review cycles, approval criteria, and update process
 author: Microsoft Robotics-AI Team
-ms.date: 2026-10-28
+ms.date: 2026-12-14
 ms.topic: how-to
 keywords:
   - pull request
@@ -195,7 +195,8 @@ dependency additions or deliberate lock regeneration only from an approved
 environment with direct access to the public registry. Proxy-restricted
 contributors must not regenerate locks locally. Use `uv sync --frozen` as the
 local restore check. The read-only `uv lock --check` CI gate fails any PR whose
-lock drifts from its `pyproject.toml`.
+lock drifts from its `pyproject.toml`. If the package host is blocked, see
+[Regenerate uv Locks on a Restricted Network](component-updates.md#regenerate-uv-locks-on-a-restricted-network).
 
 ### Migration Approach
 
