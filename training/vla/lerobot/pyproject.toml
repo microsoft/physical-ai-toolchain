@@ -49,6 +49,9 @@ dependencies = [
     "pynvml==13.0.1",
     "pyperclip==1.11.0",
     "datasets==5.2.0",
+    # lerobot==0.6.1's `dataset` extra declares pandas<3.0.0; override it
+    # below to match the IL dataset and SIL runtime checks.
+    "pandas==3.1.2",
     "pyarrow==25.0.1",
     "huggingface-hub==1.33.0",
     # lerobot[dataset,pi,smolvla] supplies the dataset/video runtime plus
@@ -131,6 +134,8 @@ override-dependencies = [
     "packaging==26.3",
     # numpy: lerobot==0.6.1 caps below 2.3.0; mirror the direct 2.5.2 pin.
     "numpy==2.5.2",
+    # pandas: lerobot==0.6.1's `dataset` extra caps below 3.0.0; mirror the direct pin.
+    "pandas==3.1.2",
     # torchcodec: lerobot==0.6.1 caps below 0.12.0; 0.16.0 provides a CPython
     # 3.12 manylinux_2_28 x86_64 wheel for the target platform.
     "torchcodec==0.17.0",

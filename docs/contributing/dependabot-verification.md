@@ -3,7 +3,7 @@ sidebar_position: 12
 title: Verifying Dependabot Updates
 description: Verification categories, CPU and GPU tiers, and the commands that prove a Dependabot pull request safe without exposing a deployment environment
 author: Microsoft Robotics-AI Team
-ms.date: 2026-10-06
+ms.date: 2026-12-15
 ms.topic: how-to
 keywords:
   - dependabot
@@ -108,6 +108,8 @@ Before submitting, the runner confirms that the Azure CLI is signed in to the bu
 Jobs run one at a time with unique names, and their test models are archived afterward. Each job is submitted with the bundle's workspace and compute as explicit flags, so a `.env.local` that names another compute can't redirect it. Each job holds a GPU node for several minutes or more, so run only the categories a pull request touches. Don't run local builds while a job uploads its snapshot.
 
 The VLA check runs the calibration sweep and the training pipeline with the public SmolVLA base model, so it needs no Hugging Face token. Both jobs upload `training/` and bind calibration to that code, so the check fails while `training/` has uncommitted changes.
+
+The check selects TorchCodec instead of the default PyAV backend. Both stages decode a frame from the mounted synthetic video and record the imported pandas version in the workload they compare. The check verifies the VLA lock digest and pandas version, a CUDA optimizer step at the selected batch size, and the checkpoint's model weights and configuration in the candidate manifest. The evaluation CPU smoke checks the separate evaluation lock.
 
 Tests marked `requires_hf_token` read `HF_TOKEN` from the untracked repository-root `.env.local`, and a value there takes precedence over an exported one. Every submission script loads `.env.local`, and the LeRobot evaluation script passes the token to every evaluation job as an environment variable that anyone who can read those jobs can see. Use a fine-grained token that can only read the gated models those jobs need.
 

@@ -299,10 +299,13 @@ run_probe() {
         return
     fi
     PYTHONPATH="${REPO_ROOT}:${PYTHONPATH:-}" "$python_exec" "${probe[@]}"
-    if [[ "$domain" == "il" ]]; then
-        local runtime_check="$REPO_ROOT/training/il/lerobot/tests/validate_dataset_runtime.py"
-        info "Dataset runtime check: ${python_exec} ${runtime_check}"
-        PYTHONPATH="${REPO_ROOT}:${PYTHONPATH:-}" "$python_exec" "$runtime_check"
+    if [[ "$domain" == "il" || "$domain" == "vla" ]]; then
+        local -a runtime_check=("$REPO_ROOT/training/il/lerobot/tests/validate_dataset_runtime.py")
+        if [[ "$domain" == "vla" && "$mode" == "image" ]]; then
+            runtime_check+=(--check-torchcodec)
+        fi
+        info "Dataset runtime check: ${python_exec} ${runtime_check[*]}"
+        PYTHONPATH="${REPO_ROOT}:${PYTHONPATH:-}" "$python_exec" "${runtime_check[@]}"
     fi
 }
 

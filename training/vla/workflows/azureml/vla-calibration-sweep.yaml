@@ -31,6 +31,7 @@ inputs:
     mode: ro_mount
   dataset_asset_id: azureml:placeholder-dataset:1
   dataset_repo_id: placeholder/dataset
+  video_backend: pyav
   policy_type: placeholder
   init_from_policy_hf_repo_id: placeholder/model
   init_from_policy_hf_revision: 0000000000000000000000000000000000000000
@@ -68,6 +69,7 @@ trial:
   command: >-
     env AZUREML_PARAMETER_adapter_name='${{inputs.adapter_name}}'
     AZUREML_PARAMETER_dataset_repo_id='${{inputs.dataset_repo_id}}'
+    AZUREML_PARAMETER_video_backend='${{inputs.video_backend}}'
     AZUREML_PARAMETER_dataset_asset_id='${{inputs.dataset_asset_id}}'
     AZUREML_PARAMETER_policy_type='${{inputs.policy_type}}'
     AZUREML_PARAMETER_mixed_precision='${{inputs.mixed_precision}}'

@@ -28,6 +28,9 @@ inputs:
     type: string
   dataset_repo_id:
     type: string
+  video_backend:
+    type: string
+    default: pyav
   policy_type:
     type: string
   init_from_policy_hf_repo_id:

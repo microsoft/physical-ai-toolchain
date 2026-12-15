@@ -5,9 +5,8 @@ changes (Copy-on-Write, ``StringDtype`` indices, ``aggregate_datasets`` merges,
 ``dataset_tools`` nested stats unpacking, and ``pyarrow.parquet`` cross-reader
 compatibility in SIL evaluation). Also replays the batched video metadata
 ``combine_first`` sequence, whose upstream method cannot run on a fresh dataset.
-Uses only the Python standard library plus packages locked in
-``training/il/lerobot/uv.lock`` so it runs inside both CPU and container image
-smokes without adding ``pytest`` to the production lock.
+IL and VLA smokes use PyAV with their own locked packages. The VLA image
+also checks TorchCodec decoding on the same synthetic videos.
 """
 
 from __future__ import annotations
@@ -17,6 +16,7 @@ import json
 import sys
 import tempfile
 import time
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
@@ -314,7 +314,7 @@ def _check_episode_stats_unpacking(tmp_root: Path) -> dict[str, Any]:
     }
 
 
-def _check_batched_video_metadata_merge(tmp_root: Path) -> dict[str, Any]:
+def _check_batched_video_metadata_merge(tmp_root: Path, *, check_torchcodec: bool) -> dict[str, Any]:
     batched_dir = tmp_root / "batched_video"
     # Replays the pandas/pyarrow merge sequence from
     # DatasetWriter._batch_save_episode_video (convert_dtypes(dtype_backend="pyarrow")
@@ -379,15 +379,15 @@ def _check_batched_video_metadata_merge(tmp_root: Path) -> dict[str, Any]:
         assert col in final_ep_df.columns, f"Missing video metadata column {col}"
         assert final_ep_df[col].isna().sum() == 0, f"Unexpected nulls in {col}"
 
-    reloaded = LeRobotDataset("local/batched-video", root=batched_dir, video_backend="pyav")
-    assert reloaded.num_episodes == 2
-    assert len(reloaded) == 8
-    first_item = reloaded[0]
-    last_item = reloaded[7]
-    assert first_item[_VIDEO_KEY].shape == (3, _IMG_HEIGHT, _IMG_WIDTH)
-    assert last_item[_VIDEO_KEY].shape == (3, _IMG_HEIGHT, _IMG_WIDTH)
-    assert type(first_item["task"]) is str and first_item["task"] == "batch ep 0"
-    assert type(last_item["task"]) is str and last_item["task"] == "batch ep 1"
+    backends = ("pyav", "torchcodec") if check_torchcodec else ("pyav",)
+    for backend in backends:
+        reloaded = LeRobotDataset("local/batched-video", root=batched_dir, video_backend=backend)
+        assert reloaded.num_episodes == 2
+        assert len(reloaded) == 8
+        for index, task in ((0, "batch ep 0"), (7, "batch ep 1")):
+            item = reloaded[index]
+            assert item[_VIDEO_KEY].shape == (3, _IMG_HEIGHT, _IMG_WIDTH)
+            assert type(item["task"]) is str and item["task"] == task
 
     return {
         "num_episodes": reloaded.num_episodes,
@@ -451,6 +451,8 @@ def _check_sil_cross_reader_and_parquet_roundtrip(merged_dir: Path, tmp_root: Pa
 def run_all_checks(
     write_tasks_out: Path | None = None,
     cross_read_tasks: Path | None = None,
+    *,
+    check_torchcodec: bool = False,
 ) -> dict[str, Any]:
     start = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="lerobot-dataset-runtime-") as tmp_str:
@@ -459,7 +461,7 @@ def run_all_checks(
         incremental_res = _check_incremental_task_insertion(tmp_root)
         merged_dir, merge_res = _check_multi_dataset_merge(tmp_root)
         stats_res = _check_episode_stats_unpacking(tmp_root)
-        batched_res = _check_batched_video_metadata_merge(tmp_root)
+        batched_res = _check_batched_video_metadata_merge(tmp_root, check_torchcodec=check_torchcodec)
         sil_res = _check_sil_cross_reader_and_parquet_roundtrip(merged_dir, tmp_root)
 
         if write_tasks_out is not None:
@@ -504,6 +506,11 @@ def run_all_checks(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Validate LeRobot dataset runtime and Parquet/SIL compatibility.")
+    parser.add_argument(
+        "--check-torchcodec",
+        action="store_true",
+        help="Also decode the first and last frames with TorchCodec in the VLA runtime image.",
+    )
     parser.add_argument("--dump-summary", type=Path, default=None, help="Write JSON check summary to this path.")
     parser.add_argument(
         "--write-tasks-out",
@@ -518,7 +525,14 @@ def main(argv: list[str] | None = None) -> int:
         help="Read a meta/tasks.parquet written by another pandas version and verify parity.",
     )
     args = parser.parse_args(argv)
-    summary = run_all_checks(write_tasks_out=args.write_tasks_out, cross_read_tasks=args.cross_read_tasks)
+    summary = run_all_checks(
+        write_tasks_out=args.write_tasks_out,
+        cross_read_tasks=args.cross_read_tasks,
+        check_torchcodec=args.check_torchcodec,
+    )
+    if args.check_torchcodec:
+        summary["versions"]["torchcodec"] = version("torchcodec")
+        print(f"TorchCodec video decode passed (torchcodec={summary['versions']['torchcodec']})")
     if args.dump_summary is not None:
         args.dump_summary.parent.mkdir(parents=True, exist_ok=True)
         args.dump_summary.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")

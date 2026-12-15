@@ -110,6 +110,11 @@ if [[ "$mode" == "cpu" ]]; then
     container_cmd="apt-get update -qq \
         && apt-get install -y -qq --no-install-recommends build-essential linux-libc-dev >/dev/null \
         && ${container_cmd}"
+elif [[ "$domain" == "vla" ]]; then
+    # TorchCodec loads FFmpeg at decode time. Match azureml-train-entry.sh.
+    container_cmd="apt-get update -qq \
+        && apt-get install -y -qq --no-install-recommends ffmpeg >/dev/null \
+        && ${container_cmd}"
 elif [[ "$domain" == "osmo-replay" ]]; then
     container_cmd="apt-get update -qq \
         && apt-get install -y -qq --no-install-recommends ca-certificates curl >/dev/null \

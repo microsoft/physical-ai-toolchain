@@ -2,7 +2,7 @@
 title: CI Smoke Scripts
 description: GPU-free import smoke scripts and Arc edge hardware verification helpers, runnable locally and in CI.
 author: Microsoft Robotics-AI Team
-ms.date: 2026-12-07
+ms.date: 2026-12-15
 ---
 
 GPU-free import smoke checks that catch syntax, import, dependency-resolution, and interpreter/ABI regressions before they reach a GPU job. The same scripts run in CI (`.github/workflows/smoke-cpu.yml`) and locally.
@@ -88,7 +88,9 @@ CPU import smoke installs exported locked versions with CPU torch wheels and omi
 
 The runtime-image smoke installs the committed lock exactly as production does and imports the domain on the real interpreter. It catches the interpreter and ABI-at-import class. It does not prove CUDA, Vulkan, MIG, or a real training loop.
 
-For the `il` domain, both the CPU and runtime-image probes also run `training/il/lerobot/tests/validate_dataset_runtime.py` on synthetic datasets to verify LeRobot task indexing, Parquet round-trips, multi-dataset merges, episode stats unpacking, batched video metadata merges, and SIL `pyarrow.parquet` readers.
+The `il` and `vla` probes run [validate_dataset_runtime.py](../../training/il/lerobot/tests/validate_dataset_runtime.py) with each domain's locked dependencies. Both CPU and runtime-image probes use synthetic datasets to verify LeRobot task indexing, Parquet round-trips, multi-dataset merges, episode stats unpacking, batched video metadata merges, and SIL `pyarrow.parquet` readers.
+
+Both domains read video with PyAV. The x86_64 VLA runtime-image smoke installs FFmpeg as the Azure ML entrypoint does, then passes `--check-torchcodec` to decode the first and last frames with TorchCodec and verify their shapes and task labels. CPU smokes omit TorchCodec.
 
 ## 🔧 CI integration
 

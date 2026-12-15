@@ -23,7 +23,7 @@ from pytest_mock import MockerFixture
 from tests.e2e._lerobot_dataset import _info_json as e2e_fixture_info
 from tests.e2e.test_e2e_aml_vla_training import _RENAME_MAP as E2E_RENAME_MAP
 from training.il.scripts.lerobot import _env
-from training.vla.scripts import calibrate_vla
+from training.vla.scripts import calibrate_vla, vla_contracts
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _CALIBRATION_SWEEP = _REPO_ROOT / "training/vla/workflows/azureml/vla-calibration-sweep.yaml"
@@ -897,6 +897,33 @@ def _configure_workload_inputs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) 
     monkeypatch.setattr(calibrate_vla, "_CODE_ROOT", code_root)
     rename_map = calibrate_vla.canonical_json({"observation.image": "observation.images.base_0_rgb"})
     return code_root, (f"--dataset.root={dataset}", f"--rename_map={rename_map}")
+
+
+def test_torchcodec_workload_requires_matching_video_evidence(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str], mocker: MockerFixture
+) -> None:
+    _, arguments = _configure_workload_inputs(monkeypatch, tmp_path)
+    baseline = calibrate_vla._build_workload(arguments)
+    frame = SimpleNamespace(ndim=3, numel=lambda: 3 * 96 * 96)
+
+    reader = mocker.MagicMock()
+    reader.return_value.meta.video_keys = ["observation.image"]
+    reader.return_value.__getitem__.return_value = {"observation.image": frame}
+    monkeypatch.setitem(sys.modules, "lerobot.datasets.lerobot_dataset", SimpleNamespace(LeRobotDataset=reader))
+    monkeypatch.setitem(sys.modules, "pandas", SimpleNamespace(__version__="3.1.2"))
+    args = (*arguments, "--dataset.video_backend=torchcodec")
+    workload = calibrate_vla._build_workload(args)
+    assert reader.call_args.kwargs["video_backend"] == "torchcodec"
+    reader.return_value.__getitem__.assert_called_once_with(0)
+    assert workload["runtime"]["pandas"] == "3.1.2"
+    assert workload["runtime"]["video_backend"] == "torchcodec"
+    assert capsys.readouterr().out == ""
+    with pytest.raises(calibrate_vla.ContractError, match="effective training inputs"):
+        vla_contracts.verify_workload_expectations(workload, baseline)
+
+    frame.ndim = 0
+    with pytest.raises(calibrate_vla.CalibrationError, match="invalid frame"):
+        calibrate_vla._build_workload(args)
 
 
 def test_given_unchanged_uploaded_code_when_calibration_reused_then_batch_is_resolved(
