@@ -33,6 +33,7 @@ from tests.e2e._aml import (
     AzureMLWorkspace,
     cancel_aml_job,
     download_aml_job_output,
+    require_gpu_instance_type,
     resolve_aml_pipeline_step,
     resolve_aml_sweep_best_child,
     submit_aml_vla_calibration_sweep,
@@ -78,8 +79,9 @@ def test_aml_vla_calibrated_training_e2e(
     tmp_path: Path,
 ) -> None:
     revision = _repository_revision(repo_root)
-    if aml_compute_target.instance_types is not None and "gpu-high-memory" not in aml_compute_target.gpu_instance_types:
-        pytest.fail("VLA verification requires a GPU-backed gpu-high-memory instance type", pytrace=False)
+    instance_type = require_gpu_instance_type(aml_compute_target, repo_root, category="vla", scripts=())
+    if not instance_type:
+        pytest.fail("VLA verification requires a named GPU instance type; set E2E_AML_INSTANCE_TYPE_VLA", pytrace=False)
     dataset_asset = register_synthetic_lerobot_data_asset(request, repo_root, aml_workspace)
     pipeline_path = repo_root / "training/vla/workflows/azureml/vla-training-pipeline.yaml"
     vla_inputs = {
@@ -112,6 +114,7 @@ def test_aml_vla_calibrated_training_e2e(
         repo_root,
         aml_workspace,
         compute_target=aml_compute_target.name,
+        instance_type=instance_type,
         vla_inputs=vla_inputs,
         headroom_fraction=0.1,
     )
@@ -124,6 +127,7 @@ def test_aml_vla_calibrated_training_e2e(
         repo_root,
         aml_workspace,
         compute_target=aml_compute_target.name,
+        instance_type=instance_type,
         vla_inputs=vla_inputs,
         calibration_trial=calibration_trial,
         pipeline_contract_fingerprint=hashlib.sha256(pipeline_path.read_bytes()).hexdigest(),

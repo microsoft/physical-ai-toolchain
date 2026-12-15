@@ -328,8 +328,10 @@ def _instance_type_has_gpu(spec: object) -> bool:
 def aml_compute_from_payload(name: str, payload: Mapping[str, Any]) -> AzureMLCompute:
     """Build an ``AzureMLCompute`` from ``az ml compute show`` JSON without keeping its other properties."""
     properties = payload.get("properties")
-    types = properties.get("instance_types") if isinstance(properties, Mapping) else None
-    if payload.get("type") != "kubernetes" or not isinstance(types, Mapping):
+    if payload.get("type") != "kubernetes" or not isinstance(properties, Mapping):
+        return AzureMLCompute(name)
+    types = properties.get("instance_types", properties.get("instanceTypes"))
+    if not isinstance(types, Mapping):
         return AzureMLCompute(name)
     gpu_types = frozenset(str(type_name) for type_name, spec in types.items() if _instance_type_has_gpu(spec))
     return AzureMLCompute(name, frozenset(str(type_name) for type_name in types), gpu_types)
@@ -579,6 +581,7 @@ def submit_aml_vla_calibration_sweep(
     aml_workspace: AzureMLWorkspace,
     *,
     compute_target: str,
+    instance_type: str,
     vla_inputs: Mapping[str, str],
     headroom_fraction: float,
 ) -> AzureMLJob:
@@ -588,6 +591,8 @@ def submit_aml_vla_calibration_sweep(
     log_e2e(f"Submitting AzureML VLA calibration sweep for experiment={experiment_name}")
     overrides = {
         "compute": compute_reference,
+        "resources.instance_type": instance_type,
+        "trial.resources.instance_type": instance_type,
         "experiment_name": experiment_name,
         "inputs.compute_target": compute_reference,
         "inputs.headroom_fraction": str(headroom_fraction),
@@ -624,6 +629,7 @@ def submit_aml_vla_pipeline(
     aml_workspace: AzureMLWorkspace,
     *,
     compute_target: str,
+    instance_type: str,
     vla_inputs: Mapping[str, str],
     calibration_trial: AzureMLJob,
     pipeline_contract_fingerprint: str,
@@ -652,6 +658,7 @@ def submit_aml_vla_pipeline(
         "inputs.workspace_name": aml_workspace.workspace_name,
         "inputs.compute_preflight": compute_reference,
         "inputs.compute_train": compute_reference,
+        "jobs.training_step.resources.instance_type": instance_type,
         **_vla_common_overrides(vla_inputs),
     }
     return _submit_aml_job_file(

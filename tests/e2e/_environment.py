@@ -234,8 +234,9 @@ def read_local_env(repo_root: Path, names: Iterable[str]) -> dict[str, str]:
 class InstanceTypeChoice:
     """The GPU instance type a category's Azure ML jobs request and the variable that chose it.
 
-    ``value`` is ``None`` when no variable is set, so each submission script keeps its own
-    default, and empty when an exported variable asks the scripts to omit the instance type.
+    ``value`` is ``None`` for a submission script's own default, and empty when an
+    exported variable asks the scripts to omit the instance type. VLA uses a named
+    template default so preview and preflight can check it before uploading data.
     """
 
     value: str | None
@@ -275,4 +276,6 @@ def resolve_instance_type(repo_root: Path, category: str, environ: Mapping[str, 
             return InstanceTypeChoice(value, name, LOCAL_ENV_FILE)
         if name in environ:
             return InstanceTypeChoice(environ[name].strip(), name, "environment")
+    if category == "vla":
+        return InstanceTypeChoice("gpu-high-memory", "instance_type", "VLA templates")
     return InstanceTypeChoice(None)

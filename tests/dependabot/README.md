@@ -2,7 +2,7 @@
 title: Dependabot Verification Suite
 description: Category manifest, runner, and tests that verify Dependabot dependency updates on CPU and against a deployed Azure ML environment.
 author: Microsoft Robotics-AI Team
-ms.date: 2026-10-06
+ms.date: 2026-12-15
 ---
 
 Every Dependabot update maps to a verification category. A category lists the checks that prove the update safe in two tiers: CPU checks that run on any workstation (and in CI), and environment checks that submit Azure ML jobs to a deployed environment, most of them on GPU nodes. One command selects the categories a branch touches and runs them.
@@ -78,7 +78,7 @@ The bundle must declare `schema_version` 1 and an `environment` equal to `<name>
 
 With a named environment, the tests never consult local Terraform state, and a missing value fails the run. Every job is submitted with the validated workspace and compute as explicit flags, so a `.env.local` that names another compute can't redirect it.
 
-Set `E2E_AML_INSTANCE_TYPE` in `.env.local` to choose the instance type for every GPU job in the `rl`, `il`, and `gpu-smoke` checks, and `E2E_AML_INSTANCE_TYPE_<CATEGORY>`, such as `E2E_AML_INSTANCE_TYPE_RL`, to override one category. A value in `.env.local` wins over an exported one; with neither, each submission script's default applies. The `vla` check requests the `gpu-high-memory` instance type pinned in its sweep and pipeline.
+Set `E2E_AML_INSTANCE_TYPE` in `.env.local` to choose the instance type for all GPU checks. A category-specific setting takes precedence. For example, `E2E_AML_INSTANCE_TYPE_VLA` selects one GPU type for the calibration sweep, its trials, and the training step. If neither variable is set, VLA uses `gpu-high-memory`. For the same variable, `.env.local` wins over an exported value.
 
 Each GPU check confirms the compute defines its type before submitting, and `--dry-run` shows the type each check will request. [Choose GPU Instance Types](../../docs/contributing/dependabot-verification.md#choose-gpu-instance-types) covers RT cores for Isaac Lab, HiL targets, and managed AmlCompute.
 

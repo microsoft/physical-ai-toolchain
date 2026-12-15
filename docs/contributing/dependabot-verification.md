@@ -123,20 +123,21 @@ Every job a GPU check submits requests an Azure ML instance type. Set the types 
 
 | Variable                          | Applies to                                       |
 |-----------------------------------|--------------------------------------------------|
-| `E2E_AML_INSTANCE_TYPE`           | GPU checks: `rl`, `il`, `gpu-smoke`              |
+| `E2E_AML_INSTANCE_TYPE`           | GPU checks: `rl`, `il`, `vla`, `gpu-smoke`       |
 | `E2E_AML_INSTANCE_TYPE_RL`        | RL training and Isaac Lab evaluation             |
 | `E2E_AML_INSTANCE_TYPE_IL`        | LeRobot training and evaluation in the lifecycle |
+| `E2E_AML_INSTANCE_TYPE_VLA`       | VLA calibration sweep, trials and training       |
 | `E2E_AML_INSTANCE_TYPE_GPU_SMOKE` | The GPU smoke job                                |
 
-A category's own variable wins over `E2E_AML_INSTANCE_TYPE`, and for each variable, a value in `.env.local` wins over an exported one, the same rule the submission scripts follow when they load that file. With neither set, each submission script uses its default, `gpuspot`. The IL pipeline checks run on CPU and ignore these variables.
+A category's own variable wins over `E2E_AML_INSTANCE_TYPE`, and for each variable, a value in `.env.local` wins over an exported one. With neither set, VLA uses `gpu-high-memory` and other GPU checks use `gpuspot`. The IL pipeline checks run on CPU and ignore these variables.
 
-The VLA check ignores these variables: its sweep and pipeline request the `gpu-high-memory` instance type that their calibration contract is bound to, so the compute must define it.
+For VLA, choose a named type with one GPU and enough host memory for the model. The check uses the same type for all calibration trials and the training step. The pipeline's CPU preflight is unchanged. Use `--dry-run` to confirm the selection before submitting.
 
 List the instance types your compute defines:
 
 ```bash
 az ml compute show --name <compute> --resource-group <resource-group> --workspace-name <workspace> \
-  --query "keys(properties.instance_types)" -o tsv
+  --query "keys(properties.instance_types || properties.instanceTypes)" -o tsv
 ```
 
 Then match them to the jobs:
