@@ -131,7 +131,7 @@ Every job a GPU check submits requests an Azure ML instance type. Set the types 
 
 A category's own variable wins over `E2E_AML_INSTANCE_TYPE`, and for each variable, a value in `.env.local` wins over an exported one. With neither set, VLA uses `gpu-high-memory` and other GPU checks use `gpuspot`. The IL pipeline checks run on CPU and ignore these variables.
 
-For VLA, choose a named type with one GPU and enough host memory for the model. The check uses the same type for all calibration trials and the training step. The pipeline's CPU preflight is unchanged. Use `--dry-run` to confirm the selection before submitting.
+For VLA, choose a named type with exactly one GPU and enough host memory for the model. Before uploading the dataset, the verifier rejects types that Kubernetes reports as requesting multiple GPUs. The check uses the same type for all calibration trials and the training step. The pipeline's CPU preflight is unchanged. Use `--dry-run` to preview the selection, not to validate live capacity.
 
 List the instance types your compute defines:
 

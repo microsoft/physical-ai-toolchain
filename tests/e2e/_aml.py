@@ -310,19 +310,21 @@ class AzureMLCompute:
     name: str
     instance_types: frozenset[str] | None = None
     gpu_instance_types: frozenset[str] = frozenset()
+    multi_gpu_instance_types: frozenset[str] = frozenset()
 
 
-def _instance_type_has_gpu(spec: object) -> bool:
+def _instance_type_gpu_count(spec: object) -> int:
     resources = spec.get("resources") if isinstance(spec, Mapping) else None
     if not isinstance(resources, Mapping):
-        return False
+        return 0
+    gpu_count = 0
     for section in ("limits", "requests"):
         values = resources.get(section)
         # Azure ML reports CPU-only instance types with a null GPU count.
         count = str(values.get("nvidia.com/gpu") or "").strip() if isinstance(values, Mapping) else ""
-        if count.isdigit() and int(count) > 0:
-            return True
-    return False
+        if count.isdecimal():
+            gpu_count = max(gpu_count, int(count))
+    return gpu_count
 
 
 def aml_compute_from_payload(name: str, payload: Mapping[str, Any]) -> AzureMLCompute:
@@ -333,8 +335,13 @@ def aml_compute_from_payload(name: str, payload: Mapping[str, Any]) -> AzureMLCo
     types = properties.get("instance_types", properties.get("instanceTypes"))
     if not isinstance(types, Mapping):
         return AzureMLCompute(name)
-    gpu_types = frozenset(str(type_name) for type_name, spec in types.items() if _instance_type_has_gpu(spec))
-    return AzureMLCompute(name, frozenset(str(type_name) for type_name in types), gpu_types)
+    counts = {str(key): _instance_type_gpu_count(spec) for key, spec in types.items()}
+    return AzureMLCompute(
+        name=name,
+        instance_types=frozenset(counts),
+        gpu_instance_types=frozenset(key for key, count in counts.items() if count > 0),
+        multi_gpu_instance_types=frozenset(key for key, count in counts.items() if count > 1),
+    )
 
 
 def instance_type_problem(
@@ -344,8 +351,13 @@ def instance_type_problem(
     if compute.instance_types is None:
         return None
     category_variable = instance_type_variables(category)[0]
-    if compute.gpu_instance_types:
-        available = f"one of its GPU instance types: {', '.join(sorted(compute.gpu_instance_types))}"
+    eligible = compute.gpu_instance_types
+    if category == "vla":
+        eligible = eligible - compute.multi_gpu_instance_types
+    if eligible:
+        available = f"one of its GPU instance types: {', '.join(sorted(eligible))}"
+    elif compute.gpu_instance_types:
+        available = "a single-GPU instance type; this compute defines none"
     else:
         defined = ", ".join(sorted(compute.instance_types)) or "no types"
         available = f"a GPU instance type; it defines none, only {defined}"
@@ -356,14 +368,16 @@ def instance_type_problem(
             f"on Kubernetes compute {compute.name} the jobs would run without a GPU. {fix}"
         )
     if choice.value:
-        if choice.value in compute.gpu_instance_types:
+        if choice.value in eligible:
             return None
+        if choice.value in compute.multi_gpu_instance_types:
+            return f"VLA calibration requires exactly one GPU, but {choice.value} requests multiple GPUs. {fix}"
         defined = "defines without a GPU" if choice.value in compute.instance_types else "doesn't define"
         return (
             f"{choice.variable} in {choice.source} requests instance type {choice.value}, which compute "
             f"{compute.name} {defined}. {fix}"
         )
-    missing = sorted({SCRIPT_DEFAULT_INSTANCE_TYPES[script] for script in scripts} - compute.gpu_instance_types)
+    missing = sorted({SCRIPT_DEFAULT_INSTANCE_TYPES[script] for script in scripts} - eligible)
     if not missing:
         return None
     script_names = ", ".join(Path(script).name for script in scripts)

@@ -335,6 +335,32 @@ def test_vla_rejects_unavailable_default_before_dataset_upload(tmp_path: Path, m
         _aml.require_gpu_instance_type(_compute(_AKS_TYPES), tmp_path, category="vla", scripts=())
 
 
+@pytest.mark.parametrize(
+    ("variable", "section", "count"),
+    [("E2E_AML_INSTANCE_TYPE_VLA", "limits", 2), (INSTANCE_TYPE_VARIABLE, "requests", "4")],
+)
+def test_vla_rejects_multi_gpu_before_dataset_upload(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+    variable: str,
+    section: str,
+    count: int | str,
+) -> None:
+    compute = _compute({"single": _GPU_TYPE, "multi": {"resources": {section: {"nvidia.com/gpu": count}}}})
+    monkeypatch.setenv(variable, "multi")
+    monkeypatch.setattr(vla, "_repository_revision", lambda root: "a" * 40)
+    monkeypatch.setattr(vla, "register_synthetic_lerobot_data_asset", lambda *args: pytest.fail("unexpected upload"))
+    commands, _ = _record_submissions(monkeypatch)
+
+    with pytest.raises(pytest.fail.Exception, match="exactly one GPU") as failure:
+        vla.test_aml_vla_calibrated_training_e2e(request, _WORKSPACE, compute, tmp_path, tmp_path)
+
+    assert "single" in str(failure.value)
+    assert commands == []
+    assert _aml.instance_type_problem(InstanceTypeChoice("multi"), compute, category="il", scripts=()) is None
+
+
 def _instance_type_argument(command: list[str]) -> str | None:
     if "--instance-type" not in command:
         return None
