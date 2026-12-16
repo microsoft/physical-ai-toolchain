@@ -49,7 +49,7 @@ dependencies = [
     "pynvml==13.0.1",
     "pyperclip==1.11.0",
     "datasets==5.2.0",
-    "pyarrow==25.0.1",
+    "pyarrow==26.0.1",
     "huggingface-hub==1.33.0",
     # lerobot[dataset,pi,smolvla] supplies the dataset/video runtime plus
     # dependencies required by the pi0 / pi0_fast / pi05 and SmolVLA policy
