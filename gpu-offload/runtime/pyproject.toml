@@ -29,13 +29,13 @@ zenoh = [
 # workload image already carries the framework's own torch, so it is not a base dependency
 batching = [
     "numpy==2.2.6",
-    "torch==2.11.0",
+    "torch==2.13.0",
 ]
 test = [
     "eclipse-zenoh==1.10.1",
     "numpy==2.2.6",
     "pytest==9.2.0",
-    "torch==2.11.0",
+    "torch==2.13.0",
 ]
 
 # tests and local development resolve torch from the CPU index to keep the environment small
