@@ -235,10 +235,14 @@ def test_given_failed_sweep_smoke_trial_when_run_then_it_fails_without_metric(
     log_metric.assert_not_called()
 
 
-def test_given_successful_trainer_when_entrypoint_returns_then_run_record_exists(tmp_path: Path) -> None:
+@pytest.mark.parametrize("video_backend", [None, "torchcodec"])
+def test_given_successful_trainer_when_entrypoint_returns_then_run_record_exists(
+    tmp_path: Path, video_backend: str | None
+) -> None:
     trainer = tmp_path / "trainer.sh"
     trainer.write_text(
         '#!/usr/bin/env bash\nset -euo pipefail\nmkdir -p "${AZURE_ML_OUTPUT_CHECKPOINTS}/last/pretrained_model"\n'
+        '[[ "$VLA_VIDEO_BACKEND" == "$EXPECTED_BACKEND" ]]\n'
         "printf '4\\n' >\"${RESOLVED_BATCH_SIZE_OUTPUT}\"\n"
         'printf \'{"type":"policy"}\\n\' >"${AZURE_ML_OUTPUT_CHECKPOINTS}/last/pretrained_model/config.json"\n'
         'printf model >"${AZURE_ML_OUTPUT_CHECKPOINTS}/last/pretrained_model/model.safetensors"\n',
@@ -246,6 +250,11 @@ def test_given_successful_trainer_when_entrypoint_returns_then_run_record_exists
     )
     trainer.chmod(0o755)
     environment, training_record = _training_environment(tmp_path, trainer)
+    environment["EXPECTED_BACKEND"] = video_backend or "pyav"
+    if video_backend:
+        environment["AZUREML_PARAMETER_video_backend"] = video_backend
+    else:
+        environment.pop("AZUREML_PARAMETER_video_backend", None)
 
     result = subprocess.run(["bash", str(_ENTRYPOINT), "train"], cwd=_REPO_ROOT, env=environment, check=False)
 

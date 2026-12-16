@@ -5,8 +5,10 @@ description = "Evaluation workflow runtime dependencies"
 requires-python = ">=3.12"
 license = "MIT"
 dependencies = [
-    # Held below 2.3 because lerobot==0.6.1 declares numpy<2.3.
-    "numpy==2.2.6",
+    # pandas 3.1.2 requires numpy>=2.3.3 on Python 3.14+. Keep the existing
+    # LeRobot-compatible pin on earlier Python versions.
+    "numpy==2.2.6; python_version < '3.14'",
+    "numpy==2.5.2; python_version >= '3.14'",
     "azure-core==1.41.0",
     "azure-storage-blob==12.30.3",
     "azure-identity==1.25.3",
@@ -33,6 +35,9 @@ dependencies = [
     # and loads ACT checkpoints, so the [dataset] extra is required to
     # restore av, pyarrow, pandas, datasets, and torchcodec.
     "lerobot[dataset,diffusion]==0.6.1",
+    # lerobot==0.6.1's `dataset` extra declares pandas<3.0.0; override it
+    # below to match the IL and VLA locks used by SIL evaluation.
+    "pandas==3.1.2",
     # lerobot==0.6.1 permits diffusers releases affected by
     # GHSA-98h9-4798-4q5v; keep the runtime on the patched release.
     "diffusers==0.40.0",
@@ -57,11 +62,17 @@ environments = [
 # `override-dependencies` forces uv to ignore upstream upper bounds. Each entry
 # repeats a direct pin above and must be removed when the upstream cap is lifted.
 override-dependencies = [
+    # lerobot==0.6.1 caps numpy below 2.3.0. Mirror both markers so uv
+    # retains NumPy on Python 3.12 and 3.13 as well as 3.14+.
+    "numpy==2.2.6; python_version < '3.14'",
+    "numpy==2.5.2; python_version >= '3.14'",
     # lerobot==0.6.1 caps diffusers below 0.40.0; use the patched release.
     "diffusers==0.40.0",
     # lerobot==0.6.1 caps Pillow below 13.0.0; use the release that fixes
     # GHSA-v9pv-5gc8-w2m6 and related advisories.
     "Pillow==13.0.0",
+    # lerobot==0.6.1's `dataset` extra caps pandas below 3.0.0; mirror the direct pin.
+    "pandas==3.1.2",
     # lerobot==0.6.1 caps torch below 2.12.0; use the validated patched release.
     "torch==2.14.0",
     # lerobot==0.6.1 caps torchvision below 0.27.0; Torch 2.14 requires 0.29.0.
@@ -108,7 +119,8 @@ dev = [
     # Keep aligned with the root constraint used by CPU smoke resolution.
     "pygments==2.21.0",
     "matplotlib==3.11.2",
-    "numpy==2.2.6",
+    "numpy==2.2.6; python_version < '3.14'",
+    "numpy==2.5.2; python_version >= '3.14'",
     "torch==2.14.0",
     "pyarrow==25.0.1",
 ]

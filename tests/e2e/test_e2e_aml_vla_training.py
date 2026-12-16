@@ -21,6 +21,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,7 @@ from tests.e2e._aml import (
     AzureMLWorkspace,
     cancel_aml_job,
     download_aml_job_output,
+    require_gpu_instance_type,
     resolve_aml_pipeline_step,
     resolve_aml_sweep_best_child,
     submit_aml_vla_calibration_sweep,
@@ -76,18 +78,23 @@ def test_aml_vla_calibrated_training_e2e(
     repo_root: Path,
     tmp_path: Path,
 ) -> None:
+    revision = _repository_revision(repo_root)
+    instance_type = require_gpu_instance_type(aml_compute_target, repo_root, category="vla", scripts=())
+    if not instance_type:
+        pytest.fail("VLA verification requires a named GPU instance type; set E2E_AML_INSTANCE_TYPE_VLA", pytrace=False)
     dataset_asset = register_synthetic_lerobot_data_asset(request, repo_root, aml_workspace)
     pipeline_path = repo_root / "training/vla/workflows/azureml/vla-training-pipeline.yaml"
     vla_inputs = {
         "dataset.path": dataset_asset,
         "dataset_asset_id": dataset_asset,
         "dataset_repo_id": "e2e/synthetic-pusht",
+        "video_backend": "torchcodec",
         "policy_type": "smolvla",
         "init_from_policy_hf_repo_id": _SMOLVLA_REPO_ID,
         "init_from_policy_hf_revision": _SMOLVLA_REVISION,
         "adapter_name": "lerobot-smolvla",
         "code_repository": _CODE_REPOSITORY,
-        "code_revision": _repository_revision(repo_root),
+        "code_revision": revision,
         "train_expert_only": "true",
         "gradient_checkpointing": "false",
         "use_imagenet_stats": "false",
@@ -107,6 +114,7 @@ def test_aml_vla_calibrated_training_e2e(
         repo_root,
         aml_workspace,
         compute_target=aml_compute_target.name,
+        instance_type=instance_type,
         vla_inputs=vla_inputs,
         headroom_fraction=0.1,
     )
@@ -119,6 +127,7 @@ def test_aml_vla_calibrated_training_e2e(
         repo_root,
         aml_workspace,
         compute_target=aml_compute_target.name,
+        instance_type=instance_type,
         vla_inputs=vla_inputs,
         calibration_trial=calibration_trial,
         pipeline_contract_fingerprint=hashlib.sha256(pipeline_path.read_bytes()).hexdigest(),
@@ -143,10 +152,26 @@ def _verify_training_outputs(
         training_step, repo_root, "candidate_manifest", "candidate-manifest.json", tmp_path
     )
 
+    lock = (repo_root / "training/vla/lerobot/uv.lock").read_bytes()
+    runtime = calibration_report["workload"]["runtime"]
+    assert runtime["lock_sha256"] == hashlib.sha256(lock).hexdigest()
+    (pandas_version,) = (p["version"] for p in tomllib.loads(lock.decode())["package"] if p["name"] == "pandas")
+    assert runtime["pandas"] == pandas_version
+    assert runtime["video_backend"] == "torchcodec"
     recommended_batch = calibration_report["recommendation"]["micro_batch_size"]
+    assert any(
+        trial["outcome"] == "success"
+        and trial["micro_batch_size"] == recommended_batch
+        and trial["optimizer_steps"] == 1
+        and trial["peak_allocated_bytes"] > 0
+        for trial in calibration_report["candidate_results"]
+    )
     assert training_record["kind"] == "run"
     assert training_record["effective_batch"]["micro_batch_per_rank"] == recommended_batch
     assert candidate_manifest["kind"] == "candidate"
     assert candidate_manifest["policy_type"] == "smolvla"
-    assert candidate_manifest["files"]
-    log_e2e(f"AzureML VLA calibrated training passed: micro_batch_size={recommended_batch}")
+    assert training_record["identities"]["checkpoints"]
+    files = {entry["path"]: entry["sha256"] for entry in candidate_manifest["files"]}
+    for name in ("config.json", "model.safetensors"):
+        assert files[name] and files[name] != hashlib.sha256(b"").hexdigest(), f"Empty checkpoint file: {name}"
+    log_e2e(f"AzureML VLA training passed: pandas={pandas_version}, torchcodec, micro_batch_size={recommended_batch}")

@@ -286,14 +286,18 @@ if [[ ${total_sources} -eq 0 ]]; then
   )
 elif [[ ${total_sources} -eq 1 ]]; then
   # Single source — use directly, no merge needed.
-  # video_backend=pyav is the most reliable decoder for the AzureML container.
+  # VLA verification requests TorchCodec for both calibration and training.
+  video_backend=pyav
+  if [[ -n "${VLA_MODEL_ADAPTER:-}" ]]; then
+    video_backend="${VLA_VIDEO_BACKEND:-pyav}"
+  fi
   # tolerance_s=0.04 (~1 frame at 30fps) accommodates real-world recording jitter;
   # the lerobot default 1e-4s is unrealistically tight and rejects most non-synthetic
   # videos. The flag is top-level (--tolerance_s), not under --dataset.
   train_args+=(
     --dataset.root="${all_sources[0]}"
     --dataset.use_imagenet_stats="${use_imagenet_stats}"
-    --dataset.video_backend=pyav
+    --dataset.video_backend="${video_backend}"
     --tolerance_s=0.04
   )
 else

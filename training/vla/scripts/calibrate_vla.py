@@ -231,6 +231,26 @@ def _dataset_contract(
     return dataset, dict(sorted(input_shapes.items()))
 
 
+def _verify_video_runtime(repository: str, training_arguments: Sequence[str]) -> dict[str, str]:
+    """Bind the mounted video's decoder and imported pandas version to the workload."""
+    import pandas as pd
+    from lerobot.datasets.lerobot_dataset import LeRobotDataset
+
+    root = _argument_value(training_arguments, "--dataset.root")
+    if not root:
+        raise CalibrationError("TorchCodec verification requires a mounted dataset")
+    dataset = LeRobotDataset(repository, root=Path(root), video_backend="torchcodec")
+    if not dataset.meta.video_keys:
+        raise CalibrationError("TorchCodec verification requires a video feature")
+    sample = dataset[0]
+    for key in dataset.meta.video_keys:
+        if sample[key].ndim != 3 or sample[key].numel() == 0:
+            raise CalibrationError(f"TorchCodec returned an invalid frame for {key}")
+    # The training entrypoint captures stdout as the recommended batch size.
+    print(f"Decoded dataset video with torchcodec, pandas=={pd.__version__}", file=sys.stderr, flush=True)
+    return {"pandas": pd.__version__, "video_backend": "torchcodec"}
+
+
 def _build_workload(training_arguments: Sequence[str]) -> dict[str, Any]:
     import torch
 
@@ -298,6 +318,9 @@ def _build_workload(training_arguments: Sequence[str]) -> dict[str, Any]:
         raise CalibrationError(f"LeRobot lockfile is missing: {lock_path}")
     train_expert_only = resolution.environment.get("TRAIN_EXPERT_ONLY") == "true"
     gradient_checkpointing = resolution.environment.get("GRADIENT_CHECKPOINTING") == "true"
+    runtime = {"image": runtime_image, "lock_sha256": sha256_file(lock_path)}
+    if _argument_value(training_arguments, "--dataset.video_backend") == "torchcodec":
+        runtime.update(_verify_video_runtime(repository, training_arguments))
     workload = {
         "schema_version": CALIBRATION_WORKLOAD_SCHEMA_VERSION,
         "source_model": {"repository": source_repository, "revision": source_revision},
@@ -307,7 +330,7 @@ def _build_workload(training_arguments: Sequence[str]) -> dict[str, Any]:
             "revision": code_revision,
             "content_sha256": code_content_fingerprint(_CODE_ROOT),
         },
-        "runtime": {"image": runtime_image, "lock_sha256": sha256_file(lock_path)},
+        "runtime": runtime,
         "adapter": {
             "name": resolution.adapter_name,
             "version": resolution.adapter_version,

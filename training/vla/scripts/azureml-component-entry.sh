@@ -41,6 +41,11 @@ export_parameter() {
 }
 
 export LEROBOT_PROJECT="${training_root}/vla/lerobot"
+export VLA_VIDEO_BACKEND="${AZUREML_PARAMETER_video_backend:-pyav}"
+case "$VLA_VIDEO_BACKEND" in
+  pyav|torchcodec) ;;
+  *) echo "ERROR: unsupported VLA video backend" >&2; exit 1 ;;
+esac
 
 case "${mode}" in
   calibrate)

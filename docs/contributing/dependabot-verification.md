@@ -3,7 +3,7 @@ sidebar_position: 12
 title: Verifying Dependabot Updates
 description: Verification categories, CPU and GPU tiers, and the commands that prove a Dependabot pull request safe without exposing a deployment environment
 author: Microsoft Robotics-AI Team
-ms.date: 2026-10-06
+ms.date: 2026-12-15
 ms.topic: how-to
 keywords:
   - dependabot
@@ -109,6 +109,8 @@ Jobs run one at a time with unique names, and their test models are archived aft
 
 The VLA check runs the calibration sweep and the training pipeline with the public SmolVLA base model, so it needs no Hugging Face token. Both jobs upload `training/` and bind calibration to that code, so the check fails while `training/` has uncommitted changes.
 
+The check selects TorchCodec instead of the default PyAV backend. Both stages decode a frame from the mounted synthetic video and record the imported pandas version in the workload they compare. The check verifies the VLA lock digest and pandas version, a CUDA optimizer step at the selected batch size, and the checkpoint's model weights and configuration in the candidate manifest. The evaluation CPU smoke checks the separate evaluation lock.
+
 Tests marked `requires_hf_token` read `HF_TOKEN` from the untracked repository-root `.env.local`, and a value there takes precedence over an exported one. Every submission script loads `.env.local`, and the LeRobot evaluation script passes the token to every evaluation job as an environment variable that anyone who can read those jobs can see. Use a fine-grained token that can only read the gated models those jobs need.
 
 Each environment check has a time limit, set by `timeout_minutes` in the manifest, so a hung Azure call can't stall the run. When a check runs past its limit, the runner interrupts it and gives the test up to 15 minutes to cancel its jobs and archive its models, then stops every process the check started. The check then reports `failed` with a `timed out` reason.
@@ -121,20 +123,21 @@ Every job a GPU check submits requests an Azure ML instance type. Set the types 
 
 | Variable                          | Applies to                                       |
 |-----------------------------------|--------------------------------------------------|
-| `E2E_AML_INSTANCE_TYPE`           | GPU checks: `rl`, `il`, `gpu-smoke`              |
+| `E2E_AML_INSTANCE_TYPE`           | GPU checks: `rl`, `il`, `vla`, `gpu-smoke`       |
 | `E2E_AML_INSTANCE_TYPE_RL`        | RL training and Isaac Lab evaluation             |
 | `E2E_AML_INSTANCE_TYPE_IL`        | LeRobot training and evaluation in the lifecycle |
+| `E2E_AML_INSTANCE_TYPE_VLA`       | VLA calibration sweep, trials and training       |
 | `E2E_AML_INSTANCE_TYPE_GPU_SMOKE` | The GPU smoke job                                |
 
-A category's own variable wins over `E2E_AML_INSTANCE_TYPE`, and for each variable, a value in `.env.local` wins over an exported one, the same rule the submission scripts follow when they load that file. With neither set, each submission script uses its default, `gpuspot`. The IL pipeline checks run on CPU and ignore these variables.
+A category's own variable wins over `E2E_AML_INSTANCE_TYPE`, and for each variable, a value in `.env.local` wins over an exported one. With neither set, VLA uses `gpu-high-memory` and other GPU checks use `gpuspot`. The IL pipeline checks run on CPU and ignore these variables.
 
-The VLA check ignores these variables: its sweep and pipeline request the `gpu-high-memory` instance type that their calibration contract is bound to, so the compute must define it.
+For VLA, choose a named type with exactly one GPU and enough host memory for the model. Before uploading the dataset, the verifier rejects types that Kubernetes reports as requesting multiple GPUs. The check uses the same type for all calibration trials and the training step. The pipeline's CPU preflight is unchanged. Use `--dry-run` to preview the selection, not to validate live capacity.
 
 List the instance types your compute defines:
 
 ```bash
 az ml compute show --name <compute> --resource-group <resource-group> --workspace-name <workspace> \
-  --query "keys(properties.instance_types)" -o tsv
+  --query "keys(properties.instance_types || properties.instanceTypes)" -o tsv
 ```
 
 Then match them to the jobs:

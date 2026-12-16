@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 
 from tests.e2e import _aml
+from tests.e2e import test_e2e_aml_vla_training as vla
 from tests.e2e._common import RegisteredModel
 from tests.e2e._environment import (
     INSTANCE_TYPE_VARIABLE,
@@ -156,6 +157,11 @@ def test_the_compute_keeps_only_its_instance_types() -> None:
     assert _compute(None) == _aml.AzureMLCompute("k8s-sample")
 
 
+def test_azure_cli_camel_case_types_are_checked() -> None:
+    payload = {"type": "kubernetes", "properties": {"instanceTypes": _AKS_TYPES}}
+    assert _aml.aml_compute_from_payload(_COMPUTE_NAME, payload) == _compute(_AKS_TYPES)
+
+
 @pytest.mark.parametrize(
     ("count", "has_gpu"),
     [(None, False), (0, False), ("0", False), ("", False), ("one", False), (1, True), ("2", True)],
@@ -288,6 +294,71 @@ def test_the_preflight_returns_and_logs_the_choice(tmp_path: Path, monkeypatch: 
 
 
 # Submission
+
+
+@pytest.mark.parametrize("override", [None, "gpu-sample-1x"])
+def test_vla_uses_one_type_for_sweep_trial_and_training(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest, override: str | None
+) -> None:
+    expected = override or "gpu-high-memory"
+    if override:
+        _write_local_env(tmp_path, f"E2E_AML_INSTANCE_TYPE_VLA={override}\n")
+        monkeypatch.setenv(INSTANCE_TYPE_VARIABLE, "gpu-other")
+    pipeline = tmp_path / "training/vla/workflows/azureml/vla-training-pipeline.yaml"
+    pipeline.parent.mkdir(parents=True)
+    pipeline.write_text("type: pipeline\n", encoding="utf-8")
+    monkeypatch.setattr(vla, "_repository_revision", lambda root: "a" * 40)
+    monkeypatch.setattr(vla, "register_synthetic_lerobot_data_asset", lambda *args: "azureml:fixture:1")
+    monkeypatch.setattr(vla, "cancel_aml_job", lambda *args: None)
+    monkeypatch.setattr(vla, "wait_until_aml_started", lambda *args, **kwargs: None)
+    monkeypatch.setattr(vla, "wait_until_aml_completed", lambda *args, **kwargs: None)
+    monkeypatch.setattr(vla, "resolve_aml_sweep_best_child", lambda job, root: job)
+    monkeypatch.setattr(vla, "_verify_training_outputs", lambda *args: None)
+    commands = []
+
+    def capture(args: list[str], *, cwd: Path) -> subprocess.CompletedProcess[str]:
+        commands.append(args)
+        return subprocess.CompletedProcess(args, 0, stdout='{"name":"sample-job"}', stderr="")
+
+    monkeypatch.setattr(_aml, "run_command", capture)
+    vla.test_aml_vla_calibrated_training_e2e(request, _WORKSPACE, _compute({expected: _GPU_TYPE}), tmp_path, tmp_path)
+    sweep, training = commands
+    assert f"resources.instance_type={expected}" in sweep
+    assert f"trial.resources.instance_type={expected}" in sweep
+    assert f"jobs.training_step.resources.instance_type={expected}" in training
+    assert not any("preflight_step.resources" in arg for arg in training)
+
+
+def test_vla_rejects_unavailable_default_before_dataset_upload(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _record_submissions(monkeypatch)
+    with pytest.raises(pytest.fail.Exception, match="gpu-high-memory"):
+        _aml.require_gpu_instance_type(_compute(_AKS_TYPES), tmp_path, category="vla", scripts=())
+
+
+@pytest.mark.parametrize(
+    ("variable", "section", "count"),
+    [("E2E_AML_INSTANCE_TYPE_VLA", "limits", 2), (INSTANCE_TYPE_VARIABLE, "requests", "4")],
+)
+def test_vla_rejects_multi_gpu_before_dataset_upload(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+    variable: str,
+    section: str,
+    count: int | str,
+) -> None:
+    compute = _compute({"single": _GPU_TYPE, "multi": {"resources": {section: {"nvidia.com/gpu": count}}}})
+    monkeypatch.setenv(variable, "multi")
+    monkeypatch.setattr(vla, "_repository_revision", lambda root: "a" * 40)
+    monkeypatch.setattr(vla, "register_synthetic_lerobot_data_asset", lambda *args: pytest.fail("unexpected upload"))
+    commands, _ = _record_submissions(monkeypatch)
+
+    with pytest.raises(pytest.fail.Exception, match="exactly one GPU") as failure:
+        vla.test_aml_vla_calibrated_training_e2e(request, _WORKSPACE, compute, tmp_path, tmp_path)
+
+    assert "single" in str(failure.value)
+    assert commands == []
+    assert _aml.instance_type_problem(InstanceTypeChoice("multi"), compute, category="il", scripts=()) is None
 
 
 def _instance_type_argument(command: list[str]) -> str | None:
