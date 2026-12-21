@@ -24,8 +24,8 @@ dependencies = [
     "numpy==2.5.2",
     "azure-core==1.41.0",
     "azure-storage-blob==12.31.1",
-    "azure-identity==1.27.0",
-    "azure-keyvault-secrets==4.10.0",
+    "azure-identity==1.27.1",
+    "azure-keyvault-secrets==4.12.0",
     "azure-ai-ml==1.35.2",
     "azureml-mlflow==1.62.0.post6",
     # azure-ai-ml allows newer prerelease storage clients when prerelease
@@ -36,7 +36,7 @@ dependencies = [
     # marshmallow 4.x removed (e.g. marshmallow.utils.EXCLUDE was relocated).
     # Track azure-ai-ml release notes; bump together when 4.x support lands.
     "marshmallow==3.26.2",
-    "mlflow-skinny==3.18.0",
+    "mlflow-skinny==3.18.1",
     "matplotlib==3.11.2",
     "packaging==26.3",
     # Global prerelease resolution would otherwise select pydantic, sentry-sdk,
@@ -44,7 +44,7 @@ dependencies = [
     # dependency requires them.
     "pydantic==2.14.4",
     "sentry-sdk==2.75.0",
-    "hf-xet==1.8.0",
+    "hf-xet==1.8.2",
     "psutil==7.2.2",
     "pynvml==13.0.1",
     "pyperclip==1.11.0",
@@ -126,7 +126,7 @@ override-dependencies = [
     # cryptography: azureml-mlflow caps below 49.0.0; mirror the direct pin.
     "cryptography==50.0.2",
     # mlflow-skinny: azureml-mlflow caps at <=3.13.0; mirror the direct pin.
-    "mlflow-skinny==3.18.0",
+    "mlflow-skinny==3.18.1",
     # packaging: azureml-mlflow caps below 26.x; mirror the direct pin.
     "packaging==26.3",
     # numpy: lerobot==0.6.1 caps below 2.3.0; mirror the direct 2.5.2 pin.
