@@ -6,7 +6,7 @@ requires-python = ">=3.12"
 
 dependencies = [
     "cryptography==50.0.1",
-    "eclipse-zenoh==1.10.1",
+    "eclipse-zenoh==1.10.2",
     "kubernetes==35.0.0",
     "PyYAML==6.0.2",
 ]
