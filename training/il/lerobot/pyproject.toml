@@ -23,7 +23,7 @@ dependencies = [
     # marshmallow 4.x removed (e.g. marshmallow.utils.EXCLUDE was relocated).
     # Track azure-ai-ml release notes; bump together when 4.x support lands.
     "marshmallow==3.26.2",
-    "mlflow-skinny==3.16.1",
+    "mlflow-skinny==3.18.0",
     "packaging==26.3",
     # Global prerelease resolution would otherwise select pydantic and sentry-sdk
     # alpha releases; pin stable versions unless a direct dependency requires them.
@@ -115,7 +115,7 @@ override-dependencies = [
     "cryptography==50.0.1",
     # mlflow-skinny: azureml-mlflow==1.62.0.post5 caps at <=3.13.0; mirror the
     # direct pin to take 3.16.0.
-    "mlflow-skinny==3.16.1",
+    "mlflow-skinny==3.18.0",
     # packaging: lerobot==0.6.1 caps below 26.0 and azureml-mlflow caps below
     # 26.x; mirror the direct pin.
     "packaging==26.3",
