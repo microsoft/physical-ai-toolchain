@@ -31,7 +31,7 @@ qwen3-vl = [
     "hf-xet==1.6.0",
     "torch==2.14.1",
     "torchvision==0.29.1",
-    "transformers==5.20.2",
+    "transformers==5.25.0",
 ]
 
 [build-system]
