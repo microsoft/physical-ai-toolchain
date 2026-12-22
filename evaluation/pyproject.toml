@@ -13,7 +13,7 @@ dependencies = [
     "azure-ai-ml==1.35.0",
     # Held at 3.x because azure-ai-ml==1.35.0 imports APIs removed in marshmallow 4.
     "marshmallow==3.26.2",
-    "mlflow-skinny==3.16.1",
+    "mlflow-skinny==3.18.0",
     "matplotlib==3.11.2",
     # Held below 26 because lerobot==0.6.1 declares packaging<26.
     "packaging==25.0",
