@@ -15,13 +15,15 @@ LeRobot v3.0 dataset:
   (more negative = less smooth; -1.6 to -2.0 is a smooth human reach)
 
 Outputs a JSON summary with per-episode rows + aggregate stats so it can be
-shared with reviewers without rerunning the analysis.
+shared with reviewers without rerunning the analysis. Unavailable metrics
+are represented as null in the JSON output.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from collections.abc import Iterable
 from pathlib import Path
@@ -337,6 +339,17 @@ def _analyze_dataset(root: Path, fps: float) -> dict[str, Any]:
     }
 
 
+def _json_safe(value: Any) -> Any:
+    """Keep non-finite numbers out of JSON without changing the statistics used for aggregation."""
+    if isinstance(value, dict):
+        return {key: _json_safe(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_json_safe(item) for item in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    return value
+
+
 def main() -> int:
     args = _parse_args()
     args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -349,7 +362,7 @@ def main() -> int:
             return 2
         results["datasets"].append(_analyze_dataset(root, args.fps))
 
-    args.output.write_text(json.dumps(results, indent=2))
+    args.output.write_text(json.dumps(_json_safe(results), indent=2, allow_nan=False))
     print(f"[INFO] Wrote summary to {args.output}")
 
     print("\n=== Aggregate summary ===")
