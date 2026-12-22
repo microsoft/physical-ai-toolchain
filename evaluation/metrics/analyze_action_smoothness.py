@@ -239,6 +239,7 @@ def _aggregate(rows: Iterable[dict[str, Any]]) -> dict[str, Any]:
             "p25": float(series.quantile(0.25)),
             "p50": float(series.quantile(0.50)),
             "p75": float(series.quantile(0.75)),
+            "p95": float(series.quantile(0.95)),
             "max": float(series.max()),
         }
     return summary
@@ -362,7 +363,7 @@ def main() -> int:
                 continue
             print(
                 f"  {key:24s} mean={stats['mean']:.4f}  std={stats['std']:.4f}  "
-                f"p50={stats['p50']:.4f}  p95={stats['max']:.4f}"
+                f"p50={stats['p50']:.4f}  p95={stats['p95']:.4f}"
             )
     return 0
 
