@@ -243,6 +243,7 @@ class TestPolicyExporters:
             "obs": {0: "batch_size"},
             "actions": {0: "batch_size"},
         }
+        assert kwargs["dynamo"] is False
 
 
 class TestExportPolicy:

@@ -80,6 +80,7 @@ class _OnnxPolicyExporter(_BasePolicyExporter):
             input_names=["obs"],
             output_names=["actions"],
             dynamic_axes={"obs": {0: "batch_size"}, "actions": {0: "batch_size"}},
+            dynamo=False,
         )
         return filepath
 
