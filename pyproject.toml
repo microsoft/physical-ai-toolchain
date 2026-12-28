@@ -20,12 +20,12 @@ packages = ["training/rl"]
 dev = [
     "physical-ai-curation==0.1.0",
     "physical-ai-dataset-io==0.1.0",
-    "hypothesis==6.170.15",
+    "hypothesis==6.177.1",
     "numpy==2.5.4",
     "ruff==0.17.1",
     "pyarrow==26.0.0",
-    "imageio==2.38.1",
-    "imageio-ffmpeg==0.8.1",
+    "imageio==2.38.2",
+    "imageio-ffmpeg==0.8.2",
     "pytest==9.1.1",
     "pytest-mock==3.17.0",
     "pytest-cov==7.1.0",
@@ -33,10 +33,10 @@ dev = [
     "ipykernel==7.4.0",
     "ipywidgets==8.1.9",
     "jsonschema[format]==4.26.0",
-    "tqdm==4.70.1",
+    "tqdm==4.70.2",
     "matplotlib==3.11.2",
     "torch==2.14.1",
-    "azure-ai-ml==1.35.2",
+    "azure-ai-ml==1.36.0",
 ]
 azureml-tracking = ["azureml-mlflow==1.62.0.post6"]
 fuzz = ["atheris==3.1.0; sys_platform == 'linux' and platform_machine == 'x86_64'"]
