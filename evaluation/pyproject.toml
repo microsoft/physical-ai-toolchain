@@ -110,7 +110,7 @@ dev = [
     "matplotlib==3.11.2",
     "numpy==2.2.6",
     "torch==2.14.0",
-    "pyarrow==25.0.1",
+    "pyarrow==26.0.1",
 ]
 
 [tool.pytest.ini_options]
